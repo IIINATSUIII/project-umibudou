@@ -54,7 +54,7 @@ const RESERVATION_EMAIL_PATCH_FIELDS = RESERVATION_EMAIL_FIELDS.filter(
   (field) => !['id', 'reservationId', 'requestKey', 'recipientEmail', 'createdAt'].includes(field),
 )
 
-const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
+export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'id', 'reservationId', 'submittedAt', 'customerId', 'submissionId',
   'lastName', 'firstName', 'lastNameKana', 'firstNameKana', 'birthDate', 'gender',
   'postalCode', 'address', 'phone', 'email', 'emergencyName', 'emergencyRelation', 'emergencyPhone',
@@ -67,7 +67,7 @@ const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
 ]
 
-const CUSTOMER_FIELDS: (keyof Customer)[] = [
+export const CUSTOMER_FIELDS: (keyof Customer)[] = [
   'id', 'lastName', 'firstName', 'lastNameKana', 'firstNameKana', 'phone', 'email', 'lastVisit',
   'visitCount', 'hasCCard', 'cCardType', 'totalDives', 'healthNotes', 'guideNotes', 'registeredAt',
   'updatedAt', 'birthDate', 'gender', 'postalCode', 'address', 'emergencyName', 'emergencyRelation',
@@ -80,8 +80,9 @@ const DATE_TIME_FIELDS = new Set([
   'cancellationRequestedAt', 'cancellationRequestResolvedAt',
 ])
 
-function columnName(field: string): string {
-  return field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+/** 項目名（camelCase）を列名（snake_case）にする。数字の前も区切る（flightWithin48h → flight_within_48h）。 */
+export function columnName(field: string): string {
+  return field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).replace(/([a-z])(\d)/g, '$1_$2')
 }
 
 function timestampValue(field: string, value: unknown): unknown {
