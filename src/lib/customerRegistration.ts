@@ -134,8 +134,9 @@ export function buildNewCustomer(
     firstNameKana: text(source.firstNameKana),
     phone: text(source.phone),
     email: text(source.email),
-    lastVisit: timestamp.slice(0, 10),
-    visitCount: 1,
+    // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）。
+    lastVisit: '',
+    visitCount: 0,
     hasCCard: !!source.hasCCard,
     cCardType: text(source.cCardType),
     totalDives: source.totalDives ?? null,
@@ -157,7 +158,8 @@ export function buildNewCustomer(
 
 /**
  * 既存顧客の更新内容を組み立てる（詳細設計書 4-4「該当がある場合」）。
- * 来店回数を加算し、最終ダイブ日・Cカード種別・認定団体・総ダイビング本数を最新の問診内容で更新する。
+ * 最終ダイブ日・Cカード種別・認定団体・総ダイビング本数を最新の問診内容で更新する。
+ * 来店回数・最終来店日は問診では変えず、当日受付（名簿追加）で記録する（Issue #96）。
  * それ以外の列はスタッフが手で直した内容を尊重し、台帳側が空のときだけ問診票の値で補完する。
  */
 export function buildCustomerUpdate(
@@ -167,8 +169,6 @@ export function buildCustomerUpdate(
 ): Partial<Customer> {
   const timestamp = now.toISOString()
   const delta: Partial<Customer> = {
-    visitCount: (Number(existing.visitCount) || 0) + 1,
-    lastVisit: timestamp.slice(0, 10),
     hasCCard: !!source.hasCCard,
     cCardType: text(source.cCardType),
     cCardOrg: text(source.cCardOrg),

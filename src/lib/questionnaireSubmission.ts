@@ -16,7 +16,7 @@ import {
   type CustomerSource,
 } from './customerRegistration'
 import { getQuestionnaireExpiry, generateQrToken } from './questionnaireToken'
-import type { QuestionnaireData, Reservation, Customer } from '@/types'
+import type { QuestionnaireData, Reservation } from '@/types'
 
 export function validateSubmission(value: unknown): Record<string, string> {
   const errors = {
@@ -37,14 +37,11 @@ export class SubmissionValidationError extends Error {
     super('入力内容を確認してください')
   }
 }
-function countedIds(c: Customer): string[] {
-  const ids: unknown = JSON.parse(c.countedQuestionnaireIds || '[]')
-  if (!Array.isArray(ids) || ids.some((v) => typeof v !== 'string'))
-    throw new Error('顧客の処理済み問診IDが不正です')
-  return ids
-}
-
-/** 問診の保存済みスナップショットから不足する処理を再開する。来店加算と処理済みIDは同時保存。 */
+/**
+ * 問診の保存済みスナップショットから不足する処理を再開する。
+ * 顧客台帳は問診内容で登録・更新するだけで、来店回数は当日受付（名簿追加）で加算する（Issue #96）。
+ * 更新内容は同じ問診から毎回同じになるため、再試行しても結果は変わらない。
+ */
 export async function saveSubmission(
   reservation: Reservation,
   input: Record<string, unknown>
@@ -125,19 +122,15 @@ export async function saveSubmission(
       )
       newCustomer.postalCode = q.postalCode
       newCustomer.lastDivePeriod = q.lastDivePeriod
-      newCustomer.countedQuestionnaireIds = JSON.stringify([q.id])
+      newCustomer.countedReservationIds = '[]'
       await store.addCustomer(newCustomer)
       q = { ...q, customerId: newCustomer.id }
     } else {
-      const ids = countedIds(customer)
-      if (!ids.includes(q.id)) {
-        await store.updateCustomer(customer.id, {
-          ...buildCustomerUpdate(source, customer, now),
-          postalCode: customer.postalCode || q.postalCode,
-          lastDivePeriod: q.lastDivePeriod,
-          countedQuestionnaireIds: JSON.stringify([...ids, q.id]),
-        })
-      }
+      await store.updateCustomer(customer.id, {
+        ...buildCustomerUpdate(source, customer, now),
+        postalCode: customer.postalCode || q.postalCode,
+        lastDivePeriod: q.lastDivePeriod,
+      })
       q = { ...q, customerId: customer.id }
     }
     await store.updateQuestionnaire(q.id, { customerId: q.customerId })
@@ -147,7 +140,7 @@ export async function saveSubmission(
       questionnaireCompleted: true,
       updatedAt: nextUpdatedAt(reservation.updatedAt),
     })
-    // 成功応答の前に両関連保存と処理済みIDを確認する。
+    // 成功応答の前に顧客・予約の両関連保存を確認する。
     customers = await store.getCustomers()
     const savedCustomer = customers.find((c) => c.id === q!.customerId)
     const savedReservation = (await store.getReservations()).find(
@@ -155,7 +148,6 @@ export async function saveSubmission(
     )
     if (
       !savedCustomer ||
-      !countedIds(savedCustomer).includes(q.id) ||
       savedReservation?.questionnaireId !== q.id ||
       savedReservation.customerId !== q.customerId
     )

@@ -8,6 +8,7 @@ import type { Customer, QuestionnaireData, QuestionnaireFormData, Reservation, R
 import * as sheets from './sheets'
 import * as local from './localStore'
 import * as postgres from './postgresStore'
+import type { CheckinVisitResult } from './visitCount'
 export { DataStoreError } from './dataStoreErrors'
 
 export interface PublicQuestionnaireSubmission {
@@ -69,6 +70,8 @@ export interface DataStore {
   /** Staff submissions use the same atomic identity review and linking flow without guest-link expiry checks. */
   submitStaffQuestionnaire?(input: StaffQuestionnaireSubmission): Promise<PublicQuestionnaireSubmissionResult>
   resolveQuestionnaireForCustomer?(questionnaireId: string, customerId: string): Promise<QuestionnaireResolutionResult>
+  /** 名簿追加済み・本人確認済みの問診票について来店回数を1回だけ加算する（Issue #96）。未実装のストアは lib/visitCount を共有ロック内で使う。 */
+  recordCheckinVisit?(questionnaireId: string): Promise<CheckinVisitResult>
 }
 
 export const USE_SHEETS = !!(

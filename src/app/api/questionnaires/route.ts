@@ -2,7 +2,7 @@ import { NextRequest, type NextResponse } from 'next/server'
 import { requireStaffSession, staffJson } from '@/lib/staffAuth'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
-import type { Customer, QuestionnaireData, QuestionnaireFormData } from '@/types'
+import type { QuestionnaireData, QuestionnaireFormData } from '@/types'
 import { saveSubmission, SubmissionValidationError, validateSubmission } from '@/lib/questionnaireSubmission'
 import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
@@ -10,30 +10,11 @@ import { getQrError } from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const runtime = 'nodejs'
 
 export const dynamic = 'force-dynamic'
-
-function parseIdList(value?: string): string[] {
-  try {
-    const ids: unknown = JSON.parse(value ?? '[]')
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function countedReservations(customer: Customer, questionnaires: QuestionnaireData[]): string[] {
-  const reservationByQuestionnaireId = new Map(
-    questionnaires.map((questionnaire) => [questionnaire.id, questionnaire.reservationId] as const)
-  )
-  const reservationIds = [
-    ...parseIdList(customer.countedReservationIds),
-    ...parseIdList(customer.countedQuestionnaireIds),
-  ].map((id) => reservationByQuestionnaireId.get(id) ?? id)
-  return reservationIds.filter((id, index) => reservationIds.indexOf(id) === index)
-}
 
 function healthNotes(questionnaire: QuestionnaireData): string {
   return [
@@ -388,14 +369,11 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     }
 
     // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても
-    // 別顧客へ誤って紐付けず、来店回数の処理済み予約IDで二重加算を防ぐ。
+    // 別顧客へ誤って紐付けない。来店回数は本人確認ではなく受付（名簿追加）で加算する（Issue #96）。
     if (!questionnaire.customerId) {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
 
-    const countedIds = countedReservations(customer, questionnaires)
-    const alreadyCounted = countedIds.includes(questionnaire.reservationId)
-    const visitDate = questionnaire.submittedAt.slice(0, 10)
     await store.updateCustomer(customer.id, {
       lastName: questionnaire.lastName,
       firstName: questionnaire.firstName,
@@ -415,12 +393,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       cCardType: questionnaire.cCardType,
       cCardOrg: questionnaire.cCardOrg,
       totalDives: questionnaire.totalDives,
-      lastDivePeriod: questionnaire.lastDiveDate,
-      visitCount: alreadyCounted ? customer.visitCount : customer.visitCount + 1,
-      countedReservationIds: alreadyCounted
-        ? JSON.stringify(countedIds)
-        : JSON.stringify([...countedIds, questionnaire.reservationId]),
-      lastVisit: customer.lastVisit > visitDate ? customer.lastVisit : visitDate,
+      lastDivePeriod: questionnaire.lastDivePeriod || questionnaire.lastDiveDate,
       updatedAt: new Date().toISOString(),
     })
 
@@ -429,6 +402,8 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       staffReviewStatus: '確認済',
       staffReviewNotes: `本人確認済み。顧客ID ${customerId} へ反映しました。`,
     })
+    // 先に名簿へ追加（受付）済みなら、本人確認がそろったこの時点で1回だけ加算する。
+    await recordCheckinVisitInLock(store, questionnaire.id)
     return staffJson({ ok: true, questionnaire: resolved })
   } catch (err) {
     console.error('[PATCH /api/questionnaires]', err)

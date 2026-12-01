@@ -62,8 +62,9 @@ for(const afterWrite of [false,true]) {
     await saveSubmission(memory.reservations[0],validAnswers)
     expect(memory.qs).toHaveLength(1)
     expect(memory.customers).toHaveLength(1)
-    expect(memory.customers[0]).toMatchObject({visitCount:1,totalDives:null})
-    expect(JSON.parse(memory.customers[0].countedQuestionnaireIds!)).toEqual([q.id])
+    // 来店回数は当日受付（名簿追加）で加算する。問診の保存・再送では増やさない（Issue #96）。
+    expect(memory.customers[0]).toMatchObject({visitCount:0,lastVisit:'',totalDives:null})
+    expect(memory.customers[0].countedQuestionnaireIds).toBeUndefined()
     expect(memory.reservations[0]).toMatchObject({questionnaireCompleted:true,questionnaireId:q.id,customerId:q.customerId})
     expect(memory.qs[0].submissionState).toBe('complete')
   })
@@ -73,7 +74,7 @@ it('同一連絡先の別予約を同時提出しても顧客を二重作成し�
   memory.reservations.push(second)
   const qs=await Promise.all([saveSubmission(memory.reservations[0],validAnswers),saveSubmission(second,validAnswers)])
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0].visitCount).toBe(2)
+  expect(memory.customers[0].visitCount).toBe(0)
   expect(qs[0].customerId).toBe(qs[1].customerId)
 })
 it('旧回答のID・健康情報・同意を保持して欠落する受付QRを補完する', async () => {
@@ -83,15 +84,15 @@ it('旧回答のID・健康情報・同意を保持して欠落する受付QRを
   expect(restored).toMatchObject({id:first.id,customerId:first.customerId,agreePhoto:false})
   expect(restored.qrToken).toBeTruthy()
   expect(Number.isFinite(Date.parse(restored.qrExpiresAt!))).toBe(true)
-  expect(memory.customers[0].visitCount).toBe(1)
+  expect(memory.customers[0].visitCount).toBe(0)
 })
-it.each([false,true])('既存顧客の加算失敗も再開して一回だけ加算する %s', async afterWrite => {
+it.each([false,true])('既存顧客の更新失敗も再開し、問診では来店回数を加算しない %s', async afterWrite => {
   const first=await saveSubmission(memory.reservations[0],validAnswers)
   const second={id:'R-2',diveDate:'2026-10-06'} as Reservation
   memory.reservations.push(second);memory.fail='updateCustomer';memory.afterWrite=afterWrite
   await expect(saveSubmission(second,validAnswers)).rejects.toThrow()
   await saveSubmission(second,validAnswers)
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0].visitCount).toBe(2)
+  expect(memory.customers[0].visitCount).toBe(0)
   expect(memory.qs[1].customerId).toBe(first.customerId)
 })

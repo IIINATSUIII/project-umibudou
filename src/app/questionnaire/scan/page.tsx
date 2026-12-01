@@ -330,7 +330,7 @@ function ScanContent() {
     const guestName = `${result.lastName} ${result.firstName}`
     const customerName = `${customer.lastName} ${customer.firstName}`
     if (!window.confirm(
-      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。健康情報と顧客プロフィールを更新し、この予約の来店回数を一度だけ加算します。よろしいですか？`
+      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。健康情報と顧客プロフィールを更新します。来店回数は名簿へ追加（受付）した予約だけ一度加算します。よろしいですか？`
     )) return
 
     setResolving(true)
@@ -604,6 +604,11 @@ function ScanContent() {
                   ? '✅ 名簿に追加しました'
                   : '名簿へ追加'}
             </button>
+            <p className="text-xs text-gray-500">
+              {result.staffReviewStatus === '要対応'
+                ? '名簿への追加（受付）はできます。来店回数は、上で本人確認して顧客台帳へ反映した時点で加算されます。'
+                : '名簿へ追加（受付）すると、この予約の来店回数を顧客台帳へ一度だけ加算します。'}
+            </p>
           </section>
         )}
       </main>

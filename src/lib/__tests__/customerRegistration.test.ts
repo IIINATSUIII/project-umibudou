@@ -109,15 +109,17 @@ describe('upsertCustomerFromQuestionnaire', () => {
     const result = await upsertCustomerFromQuestionnaire(store, validSource, new Date('2026-09-11'))
     expect(result).toEqual({ customerId: expect.stringMatching(/^C-[0-9a-f-]{36}$/), created: true })
     expect(store.added).toHaveLength(1)
-    expect(store.added[0].visitCount).toBe(1)
+    // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）
+    expect(store.added[0]).toMatchObject({ visitCount: 0, lastVisit: '' })
   })
 
-  it('メール一致する顧客がいれば更新する（来店回数を加算）', async () => {
+  it('メール一致する顧客がいれば更新する（来店回数・最終来店日は変えない）', async () => {
     const existing = fakeCustomer({ id: 'C-0002', email: validSource.email, visitCount: 3 })
     const store = makeStore([existing])
     const result = await upsertCustomerFromQuestionnaire(store, validSource, new Date('2026-09-11'))
     expect(result).toEqual({ customerId: 'C-0002', created: false })
     expect(store.updated).toHaveLength(1)
-    expect(store.updated[0].data.visitCount).toBe(4)
+    expect(store.updated[0].data).not.toHaveProperty('visitCount')
+    expect(store.updated[0].data).not.toHaveProperty('lastVisit')
   })
 })

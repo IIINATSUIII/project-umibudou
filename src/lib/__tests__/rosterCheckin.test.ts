@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 
@@ -13,9 +13,11 @@ const memory = vi.hoisted(() => ({
   getRoster: vi.fn(),
   addRoster: vi.fn(),
   updateQuestionnaire: vi.fn(),
+  updateCustomer: vi.fn(),
 }))
 
 vi.mock('@/lib/dataStore', () => ({
+  USE_POSTGRES: false,
   store: {
     getQuestionnaires: memory.getQuestionnaires,
     getReservations: memory.getReservations,
@@ -23,6 +25,7 @@ vi.mock('@/lib/dataStore', () => ({
     getRoster: memory.getRoster,
     addRoster: memory.addRoster,
     updateQuestionnaire: memory.updateQuestionnaire,
+    updateCustomer: memory.updateCustomer,
   },
 }))
 
@@ -80,7 +83,10 @@ beforeEach(() => {
   memory.reservations = [{
     id: 'R-1', diveDate: '2026-10-06', status: 'STS-03', courseName: '体験ダイビング', staffName: 'スタッフ',
   } as Reservation]
-  memory.customers = [{ id: 'C-1', phone: '090-1234-5678' } as Customer]
+  memory.customers = [{
+    id: 'C-1', lastName: '山田', firstName: '太郎', phone: '090-1234-5678',
+    visitCount: 2, lastVisit: '2026-09-01', countedReservationIds: '["R-0"]',
+  } as Customer]
   memory.roster = []
   memory.getQuestionnaires.mockReset().mockImplementation(async () => memory.questionnaires)
   memory.getReservations.mockReset().mockImplementation(async () => memory.reservations)
@@ -89,6 +95,9 @@ beforeEach(() => {
   memory.addRoster.mockReset().mockImplementation(async (entry: RosterEntry) => {
     memory.roster.push(entry)
     return entry
+  })
+  memory.updateCustomer.mockReset().mockImplementation(async (id: string, delta: Partial<Customer>) => {
+    Object.assign(memory.customers.find((item) => item.id === id)!, delta)
   })
   memory.updateQuestionnaire.mockReset().mockImplementation(async (id: string, delta: Partial<QuestionnaireData>) => {
     const questionnaire = memory.questionnaires.find((item) => item.id === id)!
@@ -145,4 +154,67 @@ it('rejects a QR token that does not match the questionnaire', async () => {
   expect(response.status).toBe(400)
   expect(memory.roster).toHaveLength(0)
   expect(memory.addRoster).not.toHaveBeenCalled()
+})
+
+describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）', () => {
+  it('名簿追加で来店回数を加算し、最終来店日をダイビング日にする', async () => {
+    const response = await POST(request())
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ visit: 'counted' })
+    expect(memory.customers[0]).toMatchObject({ visitCount: 3, lastVisit: '2026-10-06' })
+    expect(JSON.parse(memory.customers[0].countedReservationIds!)).toEqual(['R-0', 'R-1'])
+  })
+
+  it('同じ問診で再度受付しても二重に加算しない', async () => {
+    await POST(request())
+    const again = await POST(request('手動照合'))
+
+    expect(again.status).toBe(200)
+    expect(await again.json()).toMatchObject({ alreadyExists: true, visit: 'already_counted' })
+    expect(memory.roster).toHaveLength(1)
+    expect(memory.customers[0].visitCount).toBe(3)
+  })
+
+  it('加算が途中で失敗しても、再操作で1回だけ加算して収束する', async () => {
+    memory.updateCustomer.mockRejectedValueOnce(new Error('injected failure'))
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    expect((await POST(request())).status).toBe(500)
+    expect(memory.roster).toHaveLength(1)
+    expect(memory.customers[0].visitCount).toBe(2)
+
+    const retry = await POST(request('手動照合'))
+    expect(await retry.json()).toMatchObject({ alreadyExists: true, visit: 'counted' })
+    expect(memory.customers[0].visitCount).toBe(3)
+  })
+
+  it('旧版で問診送信時に加算済みの予約は、受付時に重ねて加算しない', async () => {
+    memory.customers[0].countedReservationIds = '["R-0","R-1"]'
+
+    await POST(request())
+
+    expect(memory.customers[0].visitCount).toBe(2)
+    expect(memory.updateCustomer).not.toHaveBeenCalled()
+  })
+
+  it('本人確認が要対応の問診は受付できるが、来店回数は加算しない', async () => {
+    Object.assign(memory.questionnaires[0], { customerId: undefined, staffReviewStatus: '要対応' })
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ visit: 'unconfirmed' })
+    expect(memory.roster[0].customerId).toBe('')
+    expect(memory.customers[0].visitCount).toBe(2)
+  })
+
+  it('氏名や電話番号が同じだけの顧客には名簿を紐付けない', async () => {
+    memory.questionnaires[0].customerId = undefined
+
+    await POST(request())
+
+    expect(memory.roster[0].customerId).toBe('')
+    expect(memory.updateCustomer).not.toHaveBeenCalled()
+  })
 })

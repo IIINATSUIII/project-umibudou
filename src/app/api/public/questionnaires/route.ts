@@ -31,26 +31,6 @@ function isValidPhone(value: string): boolean {
   return /^\+?\d{4,15}$/.test(compact)
 }
 
-function countedReservationIds(customer: Customer, questionnaires: QuestionnaireData[]): string[] {
-  const reservationByQuestionnaireId = new Map(
-    questionnaires.map((questionnaire) => [questionnaire.id, questionnaire.reservationId] as const)
-  )
-  const parseIds = (value?: string): string[] => {
-    try {
-      const ids: unknown = JSON.parse(value ?? '[]')
-      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
-    } catch {
-      return []
-    }
-  }
-  // 旧版は問診IDを保存していたため、問診行から予約IDへ変換してから重複判定する。
-  const reservationIds = [
-    ...parseIds(customer.countedReservationIds),
-    ...parseIds(customer.countedQuestionnaireIds),
-  ].map((id) => reservationByQuestionnaireId.get(id) ?? id)
-  return reservationIds.filter((id, index) => reservationIds.indexOf(id) === index)
-}
-
 function healthNotes(questionnaire: QuestionnaireData): string {
   return [
     questionnaire.heartDisease       && '心臓疾患',
@@ -415,8 +395,6 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         })
 
     // 公開フォームのメール一致だけでは本人確認にならないため、既存顧客への反映は保留する。
-    const today = qData.submittedAt.slice(0, 10)
-
     if (emailIdentityConflict) {
       // メール一致だけでは本人確認にならないため、既存顧客の情報を公開フォームから変更しない。
     } else if (!existing) {
@@ -428,9 +406,10 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         firstNameKana: qData.firstNameKana,
         phone: qData.phone,
         email: source.email ?? '',
-        lastVisit: today,
-        visitCount: 1,
-        countedReservationIds: JSON.stringify([resolvedReservationId]),
+        // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）。
+        lastVisit: '',
+        visitCount: 0,
+        countedReservationIds: '[]',
         hasCCard: qData.hasCCard,
         cCardType: qData.cCardType,
         totalDives: qData.totalDives,
@@ -451,8 +430,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       }
       await store.addCustomer(newCustomer)
     } else {
-      const countedIds = countedReservationIds(existing, questionnaires)
-      const alreadyCounted = countedIds.includes(resolvedReservationId)
+      // 同じ送信IDの再試行で、自分が作った顧客を最新の回答で整える。来店回数は受付時に加算する。
       await store.updateCustomer(existing.id, {
         lastName: qData.lastName,
         firstName: qData.firstName,
@@ -473,11 +451,6 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         cCardOrg: qData.cCardOrg,
         totalDives: qData.totalDives,
         lastDivePeriod: qData.lastDivePeriod || qData.lastDiveDate,
-        visitCount: alreadyCounted ? existing.visitCount : existing.visitCount + 1,
-        countedReservationIds: JSON.stringify(
-          alreadyCounted ? countedIds : [...countedIds, resolvedReservationId]
-        ),
-        lastVisit: existing.lastVisit > today ? existing.lastVisit : today,
         updatedAt: submittedAt,
       })
     }

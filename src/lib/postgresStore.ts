@@ -18,6 +18,7 @@ import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDat
 import { isQuestionnaireReservationAllowed } from './reservationStatus'
 import { query, withTransaction } from './db'
 import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
+import { hasConfirmedCustomer, type CheckinVisitResult } from './visitCount'
 import type {
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
@@ -558,7 +559,6 @@ function questionnaireForInsert(
 async function createPublicCustomer(
   client: PoolClient,
   questionnaire: QuestionnaireData,
-  reservationId: string,
 ): Promise<Customer> {
   const id = await allocateCustomerId(client)
   const customer: Customer = {
@@ -569,9 +569,9 @@ async function createPublicCustomer(
     firstNameKana: questionnaire.firstNameKana,
     phone: questionnaire.phone,
     email: questionnaire.email ?? '',
-    lastVisit: questionnaire.submittedAt.slice(0, 10),
-    visitCount: 1,
-    countedReservationIds: JSON.stringify([reservationId]),
+    // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）。
+    lastVisit: '',
+    visitCount: 0,
     hasCCard: questionnaire.hasCCard,
     cCardType: questionnaire.cCardType,
     totalDives: questionnaire.totalDives,
@@ -591,8 +591,41 @@ async function createPublicCustomer(
     dmConsent: '',
   }
   await insertEntity(client, 'customers', 'customer', customer, CUSTOMER_FIELDS as readonly string[])
-  await insertCountMarker(client, id, reservationId)
   return customer
+}
+
+/**
+ * 名簿追加済み・本人確認済みの問診票について来店回数を1回だけ加算する（Issue #96）。
+ * 問診票の行ロックで名簿追加と本人確認の順序を直列化し、どちらが後でも取りこぼさない。
+ */
+async function recordCheckinVisitInTransaction(
+  client: PoolClient,
+  questionnaireId: string,
+): Promise<CheckinVisitResult> {
+  const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
+  if (!questionnaireResult.rows[0]) return 'unconfirmed'
+  const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+  if (!hasConfirmedCustomer(questionnaire) || !questionnaire.customerId) return 'unconfirmed'
+  const checkedIn = await client.query('SELECT 1 FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaireId])
+  if (!checkedIn.rowCount) return 'not_checked_in'
+  const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1', [questionnaire.reservationId])
+  if (!reservationResult.rows[0]) return 'unconfirmed'
+  const reservation = mapReservation(reservationResult.rows[0])
+  const customer = await readCustomer(client, questionnaire.customerId, true)
+  if (!customer) return 'unconfirmed'
+  if (!await insertCountMarker(client, customer.id, reservation.id)) return 'already_counted'
+  const lastVisit = customer.lastVisit && customer.lastVisit > reservation.diveDate
+    ? customer.lastVisit
+    : reservation.diveDate
+  await updateEntity(client, 'customers', 'customer', customer.id, {
+    visitCount: customer.visitCount + 1,
+    lastVisit,
+  }, CUSTOMER_FIELDS as readonly string[])
+  return 'counted'
+}
+
+export async function recordCheckinVisit(questionnaireId: string): Promise<CheckinVisitResult> {
+  return withTransaction((client) => recordCheckinVisitInTransaction(client, questionnaireId))
 }
 
 export async function getReservations(): Promise<Reservation[]> {
@@ -1005,7 +1038,7 @@ async function submitQuestionnaire(
 
     let createdCustomer: Customer | undefined
     if (!requiresStaffReview) {
-      createdCustomer = await createPublicCustomer(client, questionnaire, input.reservationId)
+      createdCustomer = await createPublicCustomer(client, questionnaire)
       questionnaire.customerId = createdCustomer.id
     }
 
@@ -1060,8 +1093,7 @@ export async function resolveQuestionnaireForCustomer(
     )
     if (!updateResult.rows[0]) return { status: 'not_pending' }
 
-    const visitCounted = await insertCountMarker(client, customerId, questionnaire.reservationId)
-    const visitDate = questionnaire.submittedAt.slice(0, 10)
+    // 本人確認では来店回数を加算しない。受付（名簿追加）済みなら下で1回だけ加算する（Issue #96）。
     const resolvedCustomer: Customer = {
       ...customer,
       lastName: questionnaire.lastName,
@@ -1083,16 +1115,12 @@ export async function resolveQuestionnaireForCustomer(
       cCardOrg: questionnaire.cCardOrg,
       totalDives: questionnaire.totalDives,
       lastDivePeriod: questionnaire.lastDivePeriod || questionnaire.lastDiveDate,
-      visitCount: customer.visitCount + (visitCounted ? 1 : 0),
-      lastVisit: customer.lastVisit > visitDate ? customer.lastVisit : visitDate,
       updatedAt: new Date().toISOString(),
-      countedReservationIds: JSON.stringify([
-        ...Array.from(new Set([...parseIdList(customer.countedReservationIds), questionnaire.reservationId])),
-      ]),
     }
     await updateEntity(client, 'customers', 'customer', customerId, resolvedCustomer, CUSTOMER_FIELDS as readonly string[])
     const resolvedQuestionnaire = mapQuestionnaire(updateResult.rows[0])
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
+    await recordCheckinVisitInTransaction(client, questionnaireId)
     return { status: 'resolved', questionnaire: resolvedQuestionnaire }
   })
 }
