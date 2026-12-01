@@ -17,6 +17,11 @@ import { normalizeReservationInput, normalizeReservationPatch } from './reservat
 import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDate } from './reservationQuestionnaireToken'
 import { isQuestionnaireReservationAllowed } from './reservationStatus'
 import { query, withTransaction } from './db'
+import { isReservationRepresentative } from './customerMatching'
+import {
+  newCustomerFromQuestionnaire,
+  staffConfirmedCustomerUpdate,
+} from './customerLedger'
 import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
 import type {
   PublicQuestionnaireSubmission,
@@ -471,21 +476,6 @@ async function insertCountMarker(client: PoolClient, customerId: string, reserva
   return Boolean(result.rowCount)
 }
 
-function healthSummary(questionnaire: QuestionnaireData): string {
-  return [
-    questionnaire.heartDisease && '心臓疾患',
-    questionnaire.highBloodPressure && '高血圧',
-    questionnaire.respiratoryDisease && '呼吸器疾患',
-    questionnaire.earDisease && '耳の疾患',
-    questionnaire.epilepsy && 'てんかん',
-    questionnaire.diabetes && '糖尿病',
-    questionnaire.pregnant && '妊娠中',
-    questionnaire.panicDisorder && 'パニック障害',
-    questionnaire.medication && `服薬：${questionnaire.medicationName}`,
-    questionnaire.latexAllergy && 'ラテックスアレルギー',
-  ].filter(Boolean).join('、') || '特記なし'
-}
-
 function normalizedPhone(value: string): string {
   return value.normalize('NFKC').replace(/\D/g, '')
 }
@@ -561,38 +551,27 @@ async function createPublicCustomer(
   reservationId: string,
 ): Promise<Customer> {
   const id = await allocateCustomerId(client)
-  const customer: Customer = {
-    id,
-    lastName: questionnaire.lastName,
-    firstName: questionnaire.firstName,
-    lastNameKana: questionnaire.lastNameKana,
-    firstNameKana: questionnaire.firstNameKana,
-    phone: questionnaire.phone,
-    email: questionnaire.email ?? '',
-    lastVisit: questionnaire.submittedAt.slice(0, 10),
-    visitCount: 1,
-    countedReservationIds: JSON.stringify([reservationId]),
-    hasCCard: questionnaire.hasCCard,
-    cCardType: questionnaire.cCardType,
-    totalDives: questionnaire.totalDives,
-    healthNotes: healthSummary(questionnaire),
-    guideNotes: '',
-    registeredAt: questionnaire.submittedAt,
-    updatedAt: questionnaire.submittedAt,
-    birthDate: questionnaire.birthDate,
-    gender: questionnaire.gender,
-    postalCode: questionnaire.postalCode ?? '',
-    address: questionnaire.address,
-    emergencyName: questionnaire.emergencyName,
-    emergencyRelation: questionnaire.emergencyRelation,
-    emergencyPhone: questionnaire.emergencyPhone,
-    cCardOrg: questionnaire.cCardOrg,
-    lastDivePeriod: questionnaire.lastDivePeriod || questionnaire.lastDiveDate,
-    dmConsent: '',
-  }
+  const customer = newCustomerFromQuestionnaire({ ...questionnaire, reservationId }, id)
   await insertEntity(client, 'customers', 'customer', customer, CUSTOMER_FIELDS as readonly string[])
   await insertCountMarker(client, id, reservationId)
   return customer
+}
+
+/** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
+async function linkReservationRepresentative(
+  client: PoolClient,
+  questionnaire: QuestionnaireData,
+  customerId: string,
+): Promise<void> {
+  const result = await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [questionnaire.reservationId])
+  if (!result.rows[0]) return
+  const reservation = mapReservation(result.rows[0])
+  if (reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  await client.query(
+    'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2 AND customer_id IS NULL',
+    [customerId, reservation.id],
+  )
+  await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
 }
 
 export async function getReservations(): Promise<Reservation[]> {
@@ -1012,6 +991,9 @@ async function submitQuestionnaire(
     // Insert the final questionnaire only after the customer has been created so its FK is valid.
     await insertEntity(client, 'questionnaires', 'questionnaire', questionnaire, QUESTIONNAIRE_FIELDS as readonly string[])
     await linkQuestionnaire(client, questionnaire)
+    if (questionnaire.customerId) {
+      await linkReservationRepresentative(client, questionnaire, questionnaire.customerId)
+    }
 
     return {
       status: 'saved',
@@ -1060,37 +1042,15 @@ export async function resolveQuestionnaireForCustomer(
     )
     if (!updateResult.rows[0]) return { status: 'not_pending' }
 
-    const visitCounted = await insertCountMarker(client, customerId, questionnaire.reservationId)
-    const visitDate = questionnaire.submittedAt.slice(0, 10)
-    const resolvedCustomer: Customer = {
-      ...customer,
-      lastName: questionnaire.lastName,
-      firstName: questionnaire.firstName,
-      lastNameKana: questionnaire.lastNameKana,
-      firstNameKana: questionnaire.firstNameKana,
-      birthDate: questionnaire.birthDate,
-      gender: questionnaire.gender,
-      postalCode: questionnaire.postalCode,
-      address: questionnaire.address,
-      phone: questionnaire.phone,
-      email: questionnaire.email ?? customer.email,
-      emergencyName: questionnaire.emergencyName,
-      emergencyRelation: questionnaire.emergencyRelation,
-      emergencyPhone: questionnaire.emergencyPhone,
-      healthNotes: healthSummary(questionnaire),
-      hasCCard: questionnaire.hasCCard,
-      cCardType: questionnaire.cCardType,
-      cCardOrg: questionnaire.cCardOrg,
-      totalDives: questionnaire.totalDives,
-      lastDivePeriod: questionnaire.lastDivePeriod || questionnaire.lastDiveDate,
-      visitCount: customer.visitCount + (visitCounted ? 1 : 0),
-      lastVisit: customer.lastVisit > visitDate ? customer.lastVisit : visitDate,
-      updatedAt: new Date().toISOString(),
-      countedReservationIds: JSON.stringify([
-        ...Array.from(new Set([...parseIdList(customer.countedReservationIds), questionnaire.reservationId])),
-      ]),
-    }
-    await updateEntity(client, 'customers', 'customer', customerId, resolvedCustomer, CUSTOMER_FIELDS as readonly string[])
+    // スタッフが本人確認した反映なので、プロフィールも問診の値で更新する（docs/12）。
+    const delta = staffConfirmedCustomerUpdate(customer, questionnaire)
+    await insertCountMarker(client, customerId, questionnaire.reservationId)
+    const updatedAt = new Date().toISOString()
+    await updateEntity(
+      client, 'customers', 'customer', customerId, { ...customer, ...delta, updatedAt },
+      CUSTOMER_FIELDS as readonly string[], { ...delta, updatedAt }, updatedAt,
+    )
+    await linkReservationRepresentative(client, questionnaire, customerId)
     const resolvedQuestionnaire = mapQuestionnaire(updateResult.rows[0])
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
     return { status: 'resolved', questionnaire: resolvedQuestionnaire }
