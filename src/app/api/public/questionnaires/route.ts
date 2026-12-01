@@ -15,7 +15,12 @@ import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
-import { isReservationRepresentative } from '@/lib/customerMatching'
+import {
+  isReservationRepresentative,
+  matchCustomer,
+  profileChangeNote,
+  reviewNote,
+} from '@/lib/customerMatching'
 import {
   autoLinkedCustomerUpdate,
   countedReservationIds,
@@ -27,10 +32,6 @@ export const runtime = 'nodejs'
 
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
-}
-
-function normalizedPhone(value: string): string {
-  return value.normalize('NFKC').replace(/\D/g, '')
 }
 
 function isValidPhone(value: string): boolean {
@@ -340,72 +341,58 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
 
     const customers = await store.getCustomers()
     // 送信IDで同じ参加者の再試行だけを識別し、同じ予約の別参加者は別票として保存する。
-    const source = priorQuestionnaire ?? formData
-    const email = (source.email ?? '').trim().toLocaleLowerCase('ja-JP')
-    const phone = normalizedPhone(source.phone)
-    const existingById = priorQuestionnaire?.customerId
-      ? customers.find((customer) => customer.id === priorQuestionnaire.customerId)
-      : undefined
-    const existingByEmail = email
-      ? customers.find((customer) => (customer.email ?? '').trim().toLocaleLowerCase('ja-JP') === email)
-      : undefined
-    const existingByPhone = customers.find((customer) =>
-      !(customer.email ?? '').trim() &&
-      normalizedPhone(customer.phone) === phone &&
-      customer.lastName === source.lastName &&
-      customer.firstName === source.firstName
-    )
-    const emailIdentityConflict = Boolean(!existingById && (existingByEmail || existingByPhone))
-    const existing = existingById ?? (emailIdentityConflict ? undefined : existingByEmail ?? existingByPhone)
-    const customerId = priorQuestionnaire?.customerId ?? (emailIdentityConflict
-      ? undefined
-      : existing?.id ?? nextCustomerId(customers.map((customer) => customer.id)))
-    // 顧客IDを記録せずに保存済みの問診（本人確認待ち・旧データ）は、再送で新規顧客を作らない。
-    // 作っても問診へ顧客IDを書き戻せず、再送のたびに紐付かない顧客が増えるため、本人確認へ回す。
-    const unlinkedReplay = Boolean(priorQuestionnaire && !priorQuestionnaire.customerId)
-    const holdForReview = emailIdentityConflict || unlinkedReplay
-    const submittedAt = priorQuestionnaire?.submittedAt ?? new Date().toISOString()
-    const qData = priorQuestionnaire
-      ? holdForReview && priorQuestionnaire.staffReviewStatus !== '要対応'
+    // 顧客との照合結果は初回保存時に問診票へ記録し、再試行では記録済みの結果に従う。
+    let qData: QuestionnaireData
+    if (priorQuestionnaire) {
+      // 顧客IDを記録せずに保存済みの問診（本人確認待ち・旧データ）は、再送で新規顧客を作らない。
+      // 作っても問診へ顧客IDを書き戻せず、再送のたびに紐付かない顧客が増えるため、本人確認へ回す。
+      qData = !priorQuestionnaire.customerId && priorQuestionnaire.staffReviewStatus !== '要対応'
         ? await store.updateQuestionnaire(priorQuestionnaire.id, {
             staffReviewStatus: '要対応',
-            staffReviewNotes: emailIdentityConflict
-              ? '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。'
-              : '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+            staffReviewNotes: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
           })
         : priorQuestionnaire
-      : await store.addQuestionnaire({
-          ...formData,
-          reservationId: resolvedReservationId,
-          customerId,
-          submissionId,
-          submittedAt,
-          consentAt: submittedAt,
-          qrToken: randomBytes(16).toString('base64url'),
-          qrExpiresAt: qrExpiryForDiveDate(reservation.diveDate),
-          qrUsed: false,
-          submissionState: 'pending',
-          doctorDivingPermit: '',
-          staffReviewStatus: emailIdentityConflict ? '要対応' : '未確認',
-          staffReviewNotes: emailIdentityConflict
-            ? '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。'
+    } else {
+      const match = matchCustomer(customers, formData)
+      const customerId = match.kind === 'auto'
+        ? match.customer.id
+        : match.kind === 'new'
+          ? nextCustomerId(customers.map((customer) => customer.id))
+          : undefined
+      const needsReview = match.kind === 'review' || (match.kind === 'auto' && match.profileChanges.length > 0)
+      const submittedAt = new Date().toISOString()
+      qData = await store.addQuestionnaire({
+        ...formData,
+        reservationId: resolvedReservationId,
+        customerId,
+        submissionId,
+        submittedAt,
+        consentAt: submittedAt,
+        qrToken: randomBytes(16).toString('base64url'),
+        qrExpiresAt: qrExpiryForDiveDate(reservation.diveDate),
+        qrUsed: false,
+        submissionState: 'pending',
+        doctorDivingPermit: '',
+        staffReviewStatus: needsReview ? '要対応' : '未確認',
+        staffReviewNotes: match.kind === 'review'
+          ? reviewNote(match)
+          : match.kind === 'auto' && needsReview
+            ? profileChangeNote(match.customer.id, match.profileChanges)
             : '',
-        })
-
-    // 公開フォームのメール一致だけでは本人確認にならないため、既存顧客への反映は保留する。
-    // 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
-    if (holdForReview) {
-      // メール一致だけでは本人確認にならないため、既存顧客の情報を公開フォームから変更しない。
-    } else if (!existing) {
-      await store.addCustomer(newCustomerFromQuestionnaire(
-        qData,
-        customerId ?? nextCustomerId(customers.map((customer) => customer.id)),
-      ))
-    } else if (!countedReservationIds(existing, questionnaires).includes(resolvedReservationId)) {
-      await store.updateCustomer(existing.id, {
-        ...autoLinkedCustomerUpdate(existing, qData, questionnaires),
-        updatedAt: nextUpdatedAt(existing.updatedAt),
       })
+    }
+
+    // 本人確認待ち（顧客ID空欄）の問診は、スタッフが反映先を決めるまで台帳を変更しない。
+    if (qData.customerId) {
+      const linked = customers.find((customer) => customer.id === qData.customerId)
+      if (!linked) {
+        await store.addCustomer(newCustomerFromQuestionnaire(qData, qData.customerId))
+      } else if (!countedReservationIds(linked, questionnaires).includes(resolvedReservationId)) {
+        await store.updateCustomer(linked.id, {
+          ...autoLinkedCustomerUpdate(linked, qData, questionnaires),
+          updatedAt: nextUpdatedAt(linked.updatedAt),
+        })
+      }
     }
 
     // 予約に全参加者の問診票IDを保持し、従来画面向けの単一IDも最新票へ更新する。

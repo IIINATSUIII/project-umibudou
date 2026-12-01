@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  findCustomerCandidates,
   isReservationRepresentative,
+  matchCustomer,
   normalizeKana,
   normalizePhoneNumber,
+  reviewNote,
   type MatchSource,
 } from '../customerMatching'
-import { reservationFor, taroForm } from './identityFixtures'
+import { otherCustomer, reservationFor, taroCustomer, taroForm } from './identityFixtures'
 
 const source = (overrides: Partial<MatchSource> = {}): MatchSource => ({ ...(taroForm as unknown as MatchSource), ...overrides })
 
@@ -20,6 +23,77 @@ describe('正規化', () => {
   it('カナ氏名はひらがな・半角カナ・空白の差を吸収する', () => {
     expect(normalizeKana('やまだ', 'たろう')).toBe(normalizeKana('ヤマダ', 'タロウ'))
     expect(normalizeKana('ﾔﾏﾀﾞ ﾀﾛｳ')).toBe('ヤマダタロウ')
+  })
+})
+
+describe('matchCustomer', () => {
+  it('一致する顧客がいなければ新規登録', () => {
+    expect(matchCustomer([otherCustomer()], source())).toEqual({ kind: 'new' })
+    expect(matchCustomer([], source())).toEqual({ kind: 'new' })
+  })
+
+  it('メール＋生年月日＋氏名の3点一致が1人だけなら自動紐付け（表記ゆれは差分にしない）', () => {
+    const match = matchCustomer([taroCustomer(), otherCustomer()], source({ email: ' TARO@example.com ' }))
+    expect(match).toMatchObject({ kind: 'auto', customer: { id: 'C-0001' }, profileChanges: [] })
+  })
+
+  it('漢字が違ってもカナが一致すれば同一人物として扱い、氏名の違いを差分として返す', () => {
+    const match = matchCustomer([taroCustomer({ firstName: '多朗' })], source())
+    expect(match).toMatchObject({ kind: 'auto', profileChanges: ['name'] })
+  })
+
+  it('3点一致でも電話番号・住所・緊急連絡先が変わっていれば差分として返す', () => {
+    const match = matchCustomer([taroCustomer()], source({
+      phone: '070-0000-1111', address: '沖縄県恩納村', emergencyPhone: '080-2222-3333',
+    }))
+    expect(match).toMatchObject({ kind: 'auto', profileChanges: ['phone', 'address', 'emergencyContact'] })
+  })
+
+  it('家族の共有メール（氏名も生年月日も違う）は本人確認へ回す', () => {
+    const match = matchCustomer([taroCustomer()], source({
+      firstName: '花子', firstNameKana: 'ハナコ', birthDate: '1992-02-02',
+    }))
+    expect(match).toMatchObject({ kind: 'review', reason: 'sharedContact' })
+  })
+
+  it('電話番号だけが一致する場合も本人確認へ回す', () => {
+    const match = matchCustomer([taroCustomer({ email: 'other@example.com' })], source({
+      lastName: '新垣', lastNameKana: 'アラカキ', birthDate: '2000-03-03', email: 'new@example.com',
+    }))
+    expect(match).toMatchObject({ kind: 'review', reason: 'sharedContact' })
+    if (match.kind === 'review') expect(match.candidates[0].reasons).toEqual(['phone'])
+  })
+
+  it('メールと氏名は一致するが生年月日が違う場合は一部一致として本人確認', () => {
+    const match = matchCustomer([taroCustomer()], source({ birthDate: '1991-01-01' }))
+    expect(match).toMatchObject({ kind: 'review', reason: 'partialMatch' })
+  })
+
+  it('氏名と生年月日は一致するがメールが違う場合は連絡先変更として本人確認', () => {
+    const match = matchCustomer([taroCustomer()], source({ email: 'taro.new@example.com', phone: '070-9999-0000' }))
+    expect(match).toMatchObject({ kind: 'review', reason: 'contactChanged' })
+  })
+
+  it('3点一致の顧客が複数いる（台帳が重複している）場合は自動で選ばない', () => {
+    const match = matchCustomer([taroCustomer(), taroCustomer({ id: 'C-0009' })], source())
+    expect(match).toMatchObject({ kind: 'review', reason: 'duplicateLedger' })
+    if (match.kind === 'review') {
+      expect(match.candidates.map(({ customer }) => customer.id)).toEqual(['C-0001', 'C-0009'])
+      expect(reviewNote(match)).toContain('C-0001（メール・電話番号・氏名・フリガナ・生年月日が一致）')
+    }
+  })
+
+  it('3点一致の本人と、連絡先を共有する家族が台帳にいれば本人へ自動紐付け', () => {
+    const family = taroCustomer({ id: 'C-0003', firstName: '花子', firstNameKana: 'ハナコ', birthDate: '1992-02-02' })
+    expect(matchCustomer([family, taroCustomer()], source())).toMatchObject({ kind: 'auto', customer: { id: 'C-0001' } })
+  })
+})
+
+describe('findCustomerCandidates', () => {
+  it('一致度の高い順に並べ、無関係な顧客は含めない', () => {
+    const family = taroCustomer({ id: 'C-0003', firstName: '花子', firstNameKana: 'ハナコ', birthDate: '1992-02-02' })
+    const candidates = findCustomerCandidates([otherCustomer(), family, taroCustomer()], source())
+    expect(candidates.map(({ customer }) => customer.id)).toEqual(['C-0001', 'C-0003'])
   })
 })
 

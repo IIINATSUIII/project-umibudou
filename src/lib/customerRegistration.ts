@@ -2,8 +2,8 @@
  * 顧客自動登録の補助（サーバーサイド専用のロジック）
  * 詳細設計書 4-4「顧客自動登録」／5-3-1 顧客台帳（Customers）に対応する。
  *
- * 台帳への反映内容は customerLedger.ts が正（docs/12_顧客照合と台帳更新ルール.md）。
- * ここには必須項目の検証・顧客IDの採番・既存顧客の検索を置く。
+ * 既存顧客との照合は customerMatching.ts、台帳への反映内容は customerLedger.ts が正
+ * （docs/12_顧客照合と台帳更新ルール.md）。ここには必須項目の検証と顧客IDの採番だけを置く。
  */
 
 import type { Customer, QuestionnaireData } from '@/types'
@@ -49,11 +49,6 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-/** 電話番号の照合用に数字だけを取り出す（ハイフン有無の差を吸収する） */
-export function normalizePhone(value: string): string {
-  return text(value).replace(/\D/g, '')
-}
-
 /**
  * 顧客台帳の行を作れるだけの必須項目が揃っているか検証する。
  * @returns 列名 → エラーメッセージ。空オブジェクトなら登録可。
@@ -76,24 +71,4 @@ export function validateCustomerKeys(
 /** 新規IDはインスタンスに依存しないUUID。旧IDは変更しない。 */
 export function nextCustomerId(_customers: Customer[]): string {
   return `C-${randomUUID()}`
-}
-
-/**
- * 既存顧客を探す。
- * メールアドレス（ユニークキー）で照合し、見つからなければ電話番号（副キー）で照合する。
- */
-export function findExistingCustomer(
-  customers: Customer[],
-  source: Pick<CustomerSource, 'email' | 'phone'>
-): Customer | undefined {
-  const email = text(source.email).toLowerCase()
-  if (email) {
-    const hit = customers.find((c) => text(c.email).toLowerCase() === email)
-    if (hit) return hit
-  }
-
-  const phone = normalizePhone(source.phone)
-  if (phone) return customers.find((c) => normalizePhone(c.phone) === phone)
-
-  return undefined
 }

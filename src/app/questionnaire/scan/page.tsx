@@ -12,6 +12,7 @@ import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires,
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
+import { describeReasons, findCustomerCandidates } from '@/lib/customerMatching'
 
 const HEALTH_FLAGS: [keyof QuestionnaireData, string][] = [
   ['heartDisease', '心臓・循環器系疾患'],
@@ -320,6 +321,29 @@ function ScanContent() {
     }
   }
 
+  async function submitResolution(body: { customerId: string } | { createCustomer: true }) {
+    if (!result) return
+    setResolving(true)
+    setResolveError('')
+    try {
+      const response = await fetch('/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionnaireId: result.id, ...body }),
+      })
+      const data = await response.json() as { error?: string; questionnaire?: QuestionnaireData }
+      if (!response.ok) throw new Error(data.error ?? '顧客台帳への反映に失敗しました。')
+      const updated = data.questionnaire ?? await fetchQuestionnaireById(result.id)
+      setResult(updated)
+      setSelectedCustomerId(updated.customerId ?? '')
+      setQuestionnaires((prev) => prev.map((q) => q.id === updated.id ? updated : q))
+    } catch (err) {
+      setResolveError(err instanceof Error ? err.message : '顧客台帳への反映に失敗しました。')
+    } finally {
+      setResolving(false)
+    }
+  }
+
   async function resolveExistingCustomer() {
     if (!result || result.staffReviewStatus !== '要対応' || !selectedCustomerId) return
     const customer = customers.find((item) => item.id === selectedCustomerId)
@@ -330,28 +354,25 @@ function ScanContent() {
     const guestName = `${result.lastName} ${result.firstName}`
     const customerName = `${customer.lastName} ${customer.firstName}`
     if (!window.confirm(
-      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。健康情報と顧客プロフィールを更新し、この予約の来店回数を一度だけ加算します。よろしいですか？`
+      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。氏名・連絡先・健康情報を問診の内容で更新し、この予約の来店回数を一度だけ加算します。よろしいですか？`
     )) return
-
-    setResolving(true)
-    setResolveError('')
-    try {
-      const response = await fetch('/api/questionnaires', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionnaireId: result.id, customerId: customer.id }),
-      })
-      const data = await response.json() as { error?: string; questionnaire?: QuestionnaireData }
-      if (!response.ok) throw new Error(data.error ?? '顧客台帳への反映に失敗しました。')
-      const updated = data.questionnaire ?? await fetchQuestionnaireById(result.id)
-      setResult(updated)
-      setQuestionnaires((prev) => prev.map((q) => q.id === updated.id ? updated : q))
-    } catch (err) {
-      setResolveError(err instanceof Error ? err.message : '顧客台帳への反映に失敗しました。')
-    } finally {
-      setResolving(false)
-    }
+    await submitResolution({ customerId: customer.id })
   }
+
+  async function registerAsNewCustomer() {
+    if (!result || result.staffReviewStatus !== '要対応' || result.customerId) return
+    if (!window.confirm(
+      `${result.lastName} ${result.firstName} 様は既存の顧客とは別人として、新しい顧客を台帳に登録します。よろしいですか？`
+    )) return
+    await submitResolution({ createCustomer: true })
+  }
+
+  const matchCandidates = result && result.staffReviewStatus === '要対応'
+    ? findCustomerCandidates(customers, result)
+    : []
+  const candidateIds = new Set(matchCandidates.map(({ customer }) => customer.id))
+  const otherCustomers = customers.filter((customer) => !candidateIds.has(customer.id))
+
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
   const alerts = result
@@ -458,12 +479,26 @@ function ScanContent() {
                     disabled={resolving || customerLoadError}
                     className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800">
                     <option value="">顧客IDを選択してください</option>
-                    {customers.map((customer) => (
-                      <option key={customer.id} value={customer.id}>
-                        {customer.id} · {customer.lastName} {customer.firstName} · {customer.phone}
-                      </option>
-                    ))}
+                    {matchCandidates.length > 0 && (
+                      <optgroup label="照合候補（一致度の高い順）">
+                        {matchCandidates.map(({ customer, reasons }) => (
+                          <option key={customer.id} value={customer.id}>
+                            {customer.id} · {customer.lastName} {customer.firstName} · {customer.birthDate || '生年月日なし'} · {describeReasons(reasons)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="その他の顧客">
+                      {otherCustomers.map((customer) => (
+                        <option key={customer.id} value={customer.id}>
+                          {customer.id} · {customer.lastName} {customer.firstName} · {customer.phone}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
+                  <p className="mt-1 text-xs text-amber-900">
+                    氏名・生年月日・連絡先をご本人に確認してから選んでください。
+                  </p>
                 </div>
                 {customerLoadError && (
                   <p role="alert" className="text-sm text-red-700">顧客一覧を取得できませんでした。ページを再読み込みしてください。</p>
@@ -474,6 +509,13 @@ function ScanContent() {
                   className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50">
                   {resolving ? '顧客台帳へ反映中…' : '本人確認して顧客台帳へ反映'}
                 </button>
+                {!result.customerId && (
+                  <button onClick={() => void registerAsNewCustomer()}
+                    disabled={resolving}
+                    className="w-full rounded-lg border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
+                    別人のため新規顧客として登録
+                  </button>
+                )}
               </div>
             )}
             {result.staffReviewStatus === '確認済' && (

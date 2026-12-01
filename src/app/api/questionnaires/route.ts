@@ -10,8 +10,9 @@ import { getQrError } from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
-import { staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
+import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
 import { isReservationRepresentative } from '@/lib/customerMatching'
+import { nextCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 
 export const runtime = 'nodejs'
@@ -250,7 +251,10 @@ export async function PATCH(req: NextRequest) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return staffJson({ error: '入力内容を確認してください' }, { status: 400 })
   }
-  if (typeof body.questionnaireId !== 'string' || typeof body.customerId !== 'string') {
+  const isIdentityResolution =
+    typeof body.questionnaireId === 'string' &&
+    (typeof body.customerId === 'string' || body.createCustomer === true)
+  if (!isIdentityResolution) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })
     }
@@ -308,16 +312,19 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
 
     const values = body as Record<string, unknown>
     const questionnaireId = typeof values.questionnaireId === 'string' ? values.questionnaireId.trim() : ''
+    const createCustomer = values.createCustomer === true
     const customerId = typeof values.customerId === 'string' ? values.customerId.trim() : ''
-    if (!questionnaireId || questionnaireId.length > 64 || !customerId || customerId.length > 64) {
+    if (!questionnaireId || questionnaireId.length > 64 || (!createCustomer && (!customerId || customerId.length > 64))) {
       return staffJson({ error: '問診票IDと顧客IDを指定してください' }, { status: 400 })
     }
 
     if (USE_POSTGRES) {
-      if (!store.resolveQuestionnaireForCustomer) {
+      const result = createCustomer
+        ? await store.registerQuestionnaireAsNewCustomer?.(questionnaireId)
+        : await store.resolveQuestionnaireForCustomer?.(questionnaireId, customerId)
+      if (!result) {
         throw new Error('PostgreSQL datastore does not provide transactional questionnaire resolution')
       }
-      const result = await store.resolveQuestionnaireForCustomer(questionnaireId, customerId)
       if (result.status === 'resolved') {
         return staffJson({ ok: true, questionnaire: result.questionnaire })
       }
@@ -338,6 +345,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (!questionnaire) {
       return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
     }
+    if (createCustomer) return registerAsNewCustomer(questionnaire)
 
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
       return staffJson({ ok: true, questionnaire })
@@ -378,6 +386,39 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     console.error('[PATCH /api/questionnaires]', err)
     return staffJson({ error: 'Failed to resolve questionnaire' }, { status: 500 })
   }
+}
+
+/**
+ * 本人確認の結果「既存顧客とは別人」と判断した問診を新規顧客として登録する（JSON / Sheets）。
+ * 採番した顧客IDを先に問診票へ記録し、途中で失敗して再試行しても同じIDで登録を再開する。
+ */
+async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<NextResponse> {
+  if (questionnaire.staffReviewStatus !== '要対応') {
+    return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
+  }
+  const customers = await store.getCustomers()
+  let customerId = questionnaire.customerId
+  if (customerId && !questionnaire.staffReviewNotes?.startsWith('新規顧客として登録中')) {
+    return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+  }
+  if (!customerId) {
+    // 公開問診・PostgreSQLの新規登録と同じ連番で採番する
+    customerId = nextCustomerId(customers.map((customer) => customer.id))
+    await store.updateQuestionnaire(questionnaire.id, {
+      customerId,
+      staffReviewNotes: `新規顧客として登録中（${customerId}）`,
+    })
+  }
+  if (!customers.some((customer) => customer.id === customerId)) {
+    await store.addCustomer(newCustomerFromQuestionnaire({ ...questionnaire, customerId }, customerId))
+  }
+  await linkRepresentative(questionnaire, customerId)
+  const resolved = await store.updateQuestionnaire(questionnaire.id, {
+    customerId,
+    staffReviewStatus: '確認済',
+    staffReviewNotes: `本人確認の結果、新規顧客 ${customerId} として登録しました。`,
+  })
+  return staffJson({ ok: true, questionnaire: resolved })
 }
 
 /** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
