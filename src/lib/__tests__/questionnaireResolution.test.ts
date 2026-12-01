@@ -17,6 +17,13 @@ vi.mock('@/lib/dataStore', () => ({
       if (!memory.lockDepth) throw new Error('questionnaire read escaped the shared write lock')
       return structuredClone(memory.questionnaires)
     },
+    getReservations: async () => {
+      if (!memory.lockDepth) throw new Error('reservation read escaped the shared write lock')
+      return [{ id: 'R-1', guestName: '山田 太郎', guestEmail: 'taro@example.com', guestPhone: '' }]
+    },
+    updateReservation: async () => {
+      if (!memory.lockDepth) throw new Error('reservation update escaped the shared write lock')
+    },
     getCustomers: async () => {
       if (!memory.lockDepth) throw new Error('customer read escaped the shared write lock')
       return structuredClone(memory.customers)

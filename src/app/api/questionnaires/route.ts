@@ -2,7 +2,7 @@ import { NextRequest, type NextResponse } from 'next/server'
 import { requireStaffSession, staffJson } from '@/lib/staffAuth'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
-import type { Customer, QuestionnaireData, QuestionnaireFormData } from '@/types'
+import type { QuestionnaireData, QuestionnaireFormData, Reservation } from '@/types'
 import { saveSubmission, SubmissionValidationError, validateSubmission } from '@/lib/questionnaireSubmission'
 import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
@@ -10,45 +10,13 @@ import { getQrError } from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
+import { isReservationRepresentative } from '@/lib/customerMatching'
+import { nextUpdatedAt } from '@/lib/updateVersion'
 
 export const runtime = 'nodejs'
 
 export const dynamic = 'force-dynamic'
-
-function parseIdList(value?: string): string[] {
-  try {
-    const ids: unknown = JSON.parse(value ?? '[]')
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function countedReservations(customer: Customer, questionnaires: QuestionnaireData[]): string[] {
-  const reservationByQuestionnaireId = new Map(
-    questionnaires.map((questionnaire) => [questionnaire.id, questionnaire.reservationId] as const)
-  )
-  const reservationIds = [
-    ...parseIdList(customer.countedReservationIds),
-    ...parseIdList(customer.countedQuestionnaireIds),
-  ].map((id) => reservationByQuestionnaireId.get(id) ?? id)
-  return reservationIds.filter((id, index) => reservationIds.indexOf(id) === index)
-}
-
-function healthNotes(questionnaire: QuestionnaireData): string {
-  return [
-    questionnaire.heartDisease       && '心臓疾患',
-    questionnaire.highBloodPressure  && '高血圧',
-    questionnaire.respiratoryDisease && '呼吸器疾患',
-    questionnaire.earDisease         && '耳の疾患',
-    questionnaire.epilepsy           && 'てんかん',
-    questionnaire.diabetes           && '糖尿病',
-    questionnaire.pregnant           && '妊娠中',
-    questionnaire.panicDisorder      && 'パニック障害',
-    questionnaire.medication         && `服薬：${questionnaire.medicationName}`,
-    questionnaire.latexAllergy       && 'ラテックスアレルギー',
-  ].filter(Boolean).join('、') || '特記なし'
-}
 
 let resolutionQueue: Promise<void> = Promise.resolve()
 
@@ -393,36 +361,12 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
 
-    const countedIds = countedReservations(customer, questionnaires)
-    const alreadyCounted = countedIds.includes(questionnaire.reservationId)
-    const visitDate = questionnaire.submittedAt.slice(0, 10)
+    // スタッフが本人確認した反映なので、プロフィールも問診の値で更新する（docs/12）。
     await store.updateCustomer(customer.id, {
-      lastName: questionnaire.lastName,
-      firstName: questionnaire.firstName,
-      lastNameKana: questionnaire.lastNameKana,
-      firstNameKana: questionnaire.firstNameKana,
-      birthDate: questionnaire.birthDate,
-      gender: questionnaire.gender,
-      postalCode: questionnaire.postalCode,
-      address: questionnaire.address,
-      phone: questionnaire.phone,
-      email: questionnaire.email ?? customer.email,
-      emergencyName: questionnaire.emergencyName,
-      emergencyRelation: questionnaire.emergencyRelation,
-      emergencyPhone: questionnaire.emergencyPhone,
-      healthNotes: healthNotes(questionnaire),
-      hasCCard: questionnaire.hasCCard,
-      cCardType: questionnaire.cCardType,
-      cCardOrg: questionnaire.cCardOrg,
-      totalDives: questionnaire.totalDives,
-      lastDivePeriod: questionnaire.lastDiveDate,
-      visitCount: alreadyCounted ? customer.visitCount : customer.visitCount + 1,
-      countedReservationIds: alreadyCounted
-        ? JSON.stringify(countedIds)
-        : JSON.stringify([...countedIds, questionnaire.reservationId]),
-      lastVisit: customer.lastVisit > visitDate ? customer.lastVisit : visitDate,
+      ...staffConfirmedCustomerUpdate(customer, questionnaire, questionnaires),
       updatedAt: new Date().toISOString(),
     })
+    await linkRepresentative(questionnaire, customerId)
 
     const resolved = await store.updateQuestionnaire(questionnaire.id, {
       customerId,
@@ -434,4 +378,16 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     console.error('[PATCH /api/questionnaires]', err)
     return staffJson({ error: 'Failed to resolve questionnaire' }, { status: 500 })
   }
+}
+
+/** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
+async function linkRepresentative(questionnaire: QuestionnaireData, customerId: string): Promise<void> {
+  const reservation: Reservation | undefined = (await store.getReservations()).find(
+    (item) => item.id === questionnaire.reservationId,
+  )
+  if (!reservation || reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  await store.updateReservation(reservation.id, {
+    customerId,
+    updatedAt: nextUpdatedAt(reservation.updatedAt),
+  })
 }

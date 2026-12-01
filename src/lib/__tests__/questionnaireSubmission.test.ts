@@ -44,7 +44,7 @@ beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'odp-submission-test-'))
   vi.stubEnv('LOCAL_DATA_DIR', directory)
   vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_EMAIL', '')
-  memory.qs=[];memory.customers=[];memory.reservations=[{id:'R-1',diveDate:'2026-10-06'} as Reservation]
+  memory.qs=[];memory.customers=[];memory.reservations=[{id:'R-1',diveDate:'2026-10-06',guestName:'山田 太郎',guestEmail:'taro@example.com'} as Reservation]
   memory.fail='';memory.afterWrite=false
 })
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(directory,{recursive:true,force:true}) })
@@ -55,7 +55,7 @@ it('写真不可を受理し、未選択や文字列trueを拒否する', () => 
   expect(validateSubmission({...validAnswers,agreeRisk:false})).toHaveProperty('agreeRisk')
 })
 for(const afterWrite of [false,true]) {
-  it.each(['addQuestionnaire','addCustomer','linkQuestionnaire','linkReservation','complete'])('保存失敗 %s 後の再送で不足処理を完了する '+afterWrite, async fail => {
+  it.each(['addQuestionnaire','addCustomer','linkReservation','complete'])('保存失敗 %s 後の再送で不足処理を完了する '+afterWrite, async fail => {
     memory.fail=fail;memory.afterWrite=afterWrite
     await expect(saveSubmission(memory.reservations[0],validAnswers)).rejects.toThrow()
     const q = await saveSubmission(memory.reservations[0],validAnswers)
@@ -63,7 +63,7 @@ for(const afterWrite of [false,true]) {
     expect(memory.qs).toHaveLength(1)
     expect(memory.customers).toHaveLength(1)
     expect(memory.customers[0]).toMatchObject({visitCount:1,totalDives:null})
-    expect(JSON.parse(memory.customers[0].countedQuestionnaireIds!)).toEqual([q.id])
+    expect(JSON.parse(memory.customers[0].countedReservationIds!)).toEqual(['R-1'])
     expect(memory.reservations[0]).toMatchObject({questionnaireCompleted:true,questionnaireId:q.id,customerId:q.customerId})
     expect(memory.qs[0].submissionState).toBe('complete')
   })
@@ -94,4 +94,13 @@ it.each([false,true])('既存顧客の加算失敗も再開して一回だけ加
   expect(memory.customers).toHaveLength(1)
   expect(memory.customers[0].visitCount).toBe(2)
   expect(memory.qs[1].customerId).toBe(first.customerId)
+})
+it('代表者本人の問診だけが予約の顧客IDになり、同伴者の問診では上書きしない', async () => {
+  const representative=await saveSubmission(memory.reservations[0],validAnswers)
+  expect(memory.reservations[0].customerId).toBe(representative.customerId)
+  const second={id:'R-2',diveDate:'2026-10-06',guestName:'山田 太郎',guestEmail:'taro@example.com'} as Reservation
+  memory.reservations.push(second)
+  const companion=await saveSubmission(second,{...validAnswers,lastName:'比嘉',lastNameKana:'ヒガ',email:'higa@example.com',phone:'08011112222',birthDate:'1985-05-05'})
+  expect(companion.customerId).not.toBe(representative.customerId)
+  expect(memory.reservations[1].customerId).toBeUndefined()
 })
