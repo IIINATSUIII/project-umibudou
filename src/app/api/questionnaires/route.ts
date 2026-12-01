@@ -2,7 +2,7 @@ import { NextRequest, type NextResponse } from 'next/server'
 import { requireStaffSession, staffJson } from '@/lib/staffAuth'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
-import type { QuestionnaireData, QuestionnaireFormData } from '@/types'
+import type { QuestionnaireData, QuestionnaireFormData, Reservation } from '@/types'
 import { saveSubmission, SubmissionValidationError, validateSubmission } from '@/lib/questionnaireSubmission'
 import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
@@ -10,26 +10,14 @@ import { getQrError } from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
+import { isReservationRepresentative } from '@/lib/customerMatching'
+import { nextUpdatedAt } from '@/lib/updateVersion'
 import { recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const runtime = 'nodejs'
 
 export const dynamic = 'force-dynamic'
-
-function healthNotes(questionnaire: QuestionnaireData): string {
-  return [
-    questionnaire.heartDisease       && '心臓疾患',
-    questionnaire.highBloodPressure  && '高血圧',
-    questionnaire.respiratoryDisease && '呼吸器疾患',
-    questionnaire.earDisease         && '耳の疾患',
-    questionnaire.epilepsy           && 'てんかん',
-    questionnaire.diabetes           && '糖尿病',
-    questionnaire.pregnant           && '妊娠中',
-    questionnaire.panicDisorder      && 'パニック障害',
-    questionnaire.medication         && `服薬：${questionnaire.medicationName}`,
-    questionnaire.latexAllergy       && 'ラテックスアレルギー',
-  ].filter(Boolean).join('、') || '特記なし'
-}
 
 let resolutionQueue: Promise<void> = Promise.resolve()
 
@@ -369,44 +357,40 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     }
 
     // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても
-    // 別顧客へ誤って紐付けない。来店回数は本人確認ではなく受付（名簿追加）で加算する（Issue #96）。
+    // 別顧客へ誤って紐付けず、来店回数の処理済み予約IDで二重加算を防ぐ。
     if (!questionnaire.customerId) {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
 
+    // スタッフが本人確認した反映なので、プロフィールも問診の値で更新する（docs/12）。
     await store.updateCustomer(customer.id, {
-      lastName: questionnaire.lastName,
-      firstName: questionnaire.firstName,
-      lastNameKana: questionnaire.lastNameKana,
-      firstNameKana: questionnaire.firstNameKana,
-      birthDate: questionnaire.birthDate,
-      gender: questionnaire.gender,
-      postalCode: questionnaire.postalCode,
-      address: questionnaire.address,
-      phone: questionnaire.phone,
-      email: questionnaire.email ?? customer.email,
-      emergencyName: questionnaire.emergencyName,
-      emergencyRelation: questionnaire.emergencyRelation,
-      emergencyPhone: questionnaire.emergencyPhone,
-      healthNotes: healthNotes(questionnaire),
-      hasCCard: questionnaire.hasCCard,
-      cCardType: questionnaire.cCardType,
-      cCardOrg: questionnaire.cCardOrg,
-      totalDives: questionnaire.totalDives,
-      lastDivePeriod: questionnaire.lastDivePeriod || questionnaire.lastDiveDate,
+      ...staffConfirmedCustomerUpdate(customer, questionnaire, questionnaires),
       updatedAt: new Date().toISOString(),
     })
+    await linkRepresentative(questionnaire, customerId)
 
     const resolved = await store.updateQuestionnaire(questionnaire.id, {
       customerId,
       staffReviewStatus: '確認済',
       staffReviewNotes: `本人確認済み。顧客ID ${customerId} へ反映しました。`,
     })
-    // 先に名簿へ追加（受付）済みなら、本人確認がそろったこの時点で1回だけ加算する。
+    // 来店回数は本人確認では加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
     await recordCheckinVisitInLock(store, questionnaire.id)
     return staffJson({ ok: true, questionnaire: resolved })
   } catch (err) {
     console.error('[PATCH /api/questionnaires]', err)
     return staffJson({ error: 'Failed to resolve questionnaire' }, { status: 500 })
   }
+}
+
+/** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
+async function linkRepresentative(questionnaire: QuestionnaireData, customerId: string): Promise<void> {
+  const reservation: Reservation | undefined = (await store.getReservations()).find(
+    (item) => item.id === questionnaire.reservationId,
+  )
+  if (!reservation || reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  await store.updateReservation(reservation.id, {
+    customerId,
+    updatedAt: nextUpdatedAt(reservation.updatedAt),
+  })
 }

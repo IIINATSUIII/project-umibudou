@@ -19,11 +19,17 @@ vi.mock('@/lib/dataStore', () => ({
       if (!memory.lockDepth) throw new Error('questionnaire read escaped the shared write lock')
       return structuredClone(memory.questionnaires)
     },
+    getReservations: async () => {
+      if (!memory.lockDepth) throw new Error('reservation read escaped the shared write lock')
+      return structuredClone(memory.reservations)
+    },
+    updateReservation: async () => {
+      if (!memory.lockDepth) throw new Error('reservation update escaped the shared write lock')
+    },
     getCustomers: async () => {
       if (!memory.lockDepth) throw new Error('customer read escaped the shared write lock')
       return structuredClone(memory.customers)
     },
-    getReservations: async () => structuredClone(memory.reservations),
     getRoster: async () => structuredClone(memory.roster),
     updateQuestionnaire: async (id: string, delta: Partial<QuestionnaireData>) => {
       if (!memory.lockDepth) throw new Error('questionnaire update escaped the shared write lock')
@@ -89,7 +95,9 @@ const call = (customerId: string) => PATCH(new NextRequest('http://localhost/api
 beforeEach(() => {
   memory.questionnaires = [questionnaire()]
   memory.customers = [customer('C-1'), customer('C-2')]
-  memory.reservations = [{ id: 'R-1', diveDate: '2026-10-06' } as Reservation]
+  memory.reservations = [{
+    id: 'R-1', diveDate: '2026-10-06', guestName: '山田 太郎', guestEmail: 'taro@example.com', guestPhone: '',
+  } as Reservation]
   memory.roster = []
   memory.lockDepth = 0
   memory.lockCalls = 0

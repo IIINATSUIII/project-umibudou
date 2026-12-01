@@ -1,13 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import type { Customer } from '@/types'
 import {
   nextCustomerId,
   findExistingCustomer,
   validateCustomerKeys,
-  buildHealthNotes,
-  upsertCustomerFromQuestionnaire,
   type CustomerSource,
-  type CustomerStore,
 } from '../customerRegistration'
 
 function fakeCustomer(overrides: Partial<Customer> = {}): Customer {
@@ -78,48 +75,3 @@ describe('validateCustomerKeys', () => {
   })
 })
 
-describe('buildHealthNotes', () => {
-  it('該当項目がなければ「特記なし」', () => {
-    expect(buildHealthNotes({})).toBe('特記なし')
-  })
-
-  it('該当項目を「、」区切りで並べる', () => {
-    expect(buildHealthNotes({ heartDisease: true, diabetes: true })).toBe('心臓疾患、糖尿病')
-  })
-
-  it('服薬中は薬剤名を含める', () => {
-    expect(buildHealthNotes({ medication: true, medicationName: 'ワーファリン' })).toBe('服薬：ワーファリン')
-  })
-})
-
-describe('upsertCustomerFromQuestionnaire', () => {
-  function makeStore(customers: Customer[]): CustomerStore & { added: Customer[]; updated: Array<{ id: string; data: Partial<Customer> }> } {
-    const added: Customer[] = []
-    const updated: Array<{ id: string; data: Partial<Customer> }> = []
-    return {
-      added, updated,
-      getCustomers: vi.fn().mockResolvedValue(customers),
-      addCustomer: vi.fn(async (data: Customer) => { added.push(data) }),
-      updateCustomer: vi.fn(async (id: string, data: Partial<Customer>) => { updated.push({ id, data }) }),
-    }
-  }
-
-  it('該当する顧客がいなければ新規登録する（UUIDで採番）', async () => {
-    const store = makeStore([])
-    const result = await upsertCustomerFromQuestionnaire(store, validSource, new Date('2026-09-11'))
-    expect(result).toEqual({ customerId: expect.stringMatching(/^C-[0-9a-f-]{36}$/), created: true })
-    expect(store.added).toHaveLength(1)
-    // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）
-    expect(store.added[0]).toMatchObject({ visitCount: 0, lastVisit: '' })
-  })
-
-  it('メール一致する顧客がいれば更新する（来店回数・最終来店日は変えない）', async () => {
-    const existing = fakeCustomer({ id: 'C-0002', email: validSource.email, visitCount: 3 })
-    const store = makeStore([existing])
-    const result = await upsertCustomerFromQuestionnaire(store, validSource, new Date('2026-09-11'))
-    expect(result).toEqual({ customerId: 'C-0002', created: false })
-    expect(store.updated).toHaveLength(1)
-    expect(store.updated[0].data).not.toHaveProperty('visitCount')
-    expect(store.updated[0].data).not.toHaveProperty('lastVisit')
-  })
-})

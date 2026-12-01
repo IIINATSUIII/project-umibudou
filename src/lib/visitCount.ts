@@ -1,8 +1,9 @@
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { nextUpdatedAt } from './updateVersion'
+import { countedReservationIds, normalizeVisitDate } from './customerLedger'
 
 /**
- * 来店回数の定義（Issue #96 / docs/12_来店受付フロー.md）
+ * 来店回数の定義（Issue #96 / docs/13_来店受付フロー.md）
  *
  * - 来店回数 = 当日受付（名簿への追加）が済んだ予約の数。顧客×予約ごとに1回だけ数える。
  * - 加算するのは「名簿に追加された」かつ「問診票が本人確認済みの顧客に紐付いている」とき。
@@ -11,32 +12,8 @@ import { nextUpdatedAt } from './updateVersion'
  * - 最終来店日は受付した予約のダイビング日（問診の送信日ではない）。
  */
 
-export function parseIdList(value?: string): string[] {
-  try {
-    const ids: unknown = JSON.parse(value ?? '[]')
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-/**
- * 加算済みの予約ID一覧。旧版は問診IDを保存していたため、問診から予約IDへ変換して重複を除く。
- * 旧版で問診送信時に加算済みの予約も含まれるので、受付時に二重加算しない。
- */
-export function countedReservationIds(
-  customer: Pick<Customer, 'countedReservationIds' | 'countedQuestionnaireIds'>,
-  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[],
-): string[] {
-  const reservationByQuestionnaireId = new Map(
-    questionnaires.map((questionnaire) => [questionnaire.id, questionnaire.reservationId] as const),
-  )
-  const ids = [
-    ...parseIdList(customer.countedReservationIds),
-    ...parseIdList(customer.countedQuestionnaireIds),
-  ].map((id) => reservationByQuestionnaireId.get(id) ?? id)
-  return ids.filter((id, index) => ids.indexOf(id) === index)
-}
+// 加算済み予約IDの読み取り（旧形式の問診IDを含む）と日付の正規化は台帳ルールと共通にする。
+export { countedReservationIds } from './customerLedger'
 
 /** 問診票が本人確認済みの顧客に紐付いているか（要対応のままの票では加算しない） */
 export function hasConfirmedCustomer(
@@ -56,9 +33,8 @@ export function buildVisitUpdate(
 ): Partial<Customer> | null {
   const counted = countedReservationIds(customer, questionnaires)
   if (counted.includes(reservation.id)) return null
-  const lastVisit = customer.lastVisit && customer.lastVisit > reservation.diveDate
-    ? customer.lastVisit
-    : reservation.diveDate
+  const previous = normalizeVisitDate(customer.lastVisit)
+  const lastVisit = previous > reservation.diveDate ? previous : reservation.diveDate
   return {
     visitCount: (Number(customer.visitCount) || 0) + 1,
     countedReservationIds: JSON.stringify([...counted, reservation.id]),

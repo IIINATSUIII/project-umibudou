@@ -198,6 +198,14 @@ describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）
     expect(memory.updateCustomer).not.toHaveBeenCalled()
   })
 
+  it('手入力の最終来店日（2026/11/1）もそろえて比べ、より新しければ巻き戻さない', async () => {
+    memory.customers[0].lastVisit = '2026/11/1'
+
+    await POST(request())
+
+    expect(memory.customers[0]).toMatchObject({ visitCount: 3, lastVisit: '2026-11-01' })
+  })
+
   it('本人確認が要対応の問診は受付できるが、来店回数は加算しない', async () => {
     Object.assign(memory.questionnaires[0], { customerId: undefined, staffReviewStatus: '要対応' })
 

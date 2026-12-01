@@ -8,13 +8,12 @@ import {
   validateQuestionnaireExperience,
   normalizeQuestionnaireExperience,
 } from './questionnaireExperience'
+import { findExistingCustomer, nextCustomerId, type CustomerSource } from './customerRegistration'
+import { isReservationRepresentative } from './customerMatching'
 import {
-  findExistingCustomer,
-  buildNewCustomer,
-  buildCustomerUpdate,
-  nextCustomerId,
-  type CustomerSource,
-} from './customerRegistration'
+  autoLinkedCustomerUpdate,
+  newCustomerFromQuestionnaire,
+} from './customerLedger'
 import { getQuestionnaireExpiry, generateQrToken } from './questionnaireToken'
 import type { QuestionnaireData, Reservation } from '@/types'
 
@@ -39,8 +38,9 @@ export class SubmissionValidationError extends Error {
 }
 /**
  * 問診の保存済みスナップショットから不足する処理を再開する。
- * 顧客台帳は問診内容で登録・更新するだけで、来店回数は当日受付（名簿追加）で加算する（Issue #96）。
- * 更新内容は同じ問診から毎回同じになるため、再試行しても結果は変わらない。
+ * 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
+ * 来店回数は問診では加算せず、当日受付（名簿追加）で加算する（docs/13、Issue #96）。
+ * 同じ問診からの反映内容は毎回同じになるため、再試行しても結果は変わらない。
  */
 export async function saveSubmission(
   reservation: Reservation,
@@ -58,8 +58,7 @@ export async function saveSubmission(
     let q = existingQ
     if (!q) {
       const answers = normalizeQuestionnaireExperience(input)
-      const source = answers as unknown as CustomerSource
-      const customer = findExistingCustomer(customers, source)
+      const existingCustomer = findExistingCustomer(customers, answers as unknown as CustomerSource)
       const submittedAt = new Date().toISOString()
       const automatic = [
         'id',
@@ -86,7 +85,7 @@ export async function saveSubmission(
         id: `M-${randomUUID()}`,
         reservationId: reservation.id,
         submittedAt,
-        customerId: customer?.id || nextCustomerId(customers),
+        customerId: existingCustomer?.id || nextCustomerId(customers),
         consentAt: submittedAt,
         qrToken: generateQrToken(),
         qrIssuedAt: submittedAt,
@@ -109,47 +108,45 @@ export async function saveSubmission(
       await store.updateQuestionnaire(q.id, qr)
       q = { ...q, ...qr }
     }
-    const source = q as CustomerSource
-    const customer =
-      customers.find((c) => c.id === q!.customerId) ??
-      findExistingCustomer(customers, source)
-    const now = new Date(q.submittedAt)
-    if (!customer) {
-      const newCustomer = buildNewCustomer(
-        source,
-        q.customerId || nextCustomerId(customers),
-        now
-      )
-      newCustomer.postalCode = q.postalCode
-      newCustomer.lastDivePeriod = q.lastDivePeriod
-      newCustomer.countedReservationIds = '[]'
-      await store.addCustomer(newCustomer)
-      q = { ...q, customerId: newCustomer.id }
-    } else {
-      await store.updateCustomer(customer.id, {
-        ...buildCustomerUpdate(source, customer, now),
-        postalCode: customer.postalCode || q.postalCode,
-        lastDivePeriod: q.lastDivePeriod,
-      })
-      q = { ...q, customerId: customer.id }
+    // 顧客IDのない保存済み問診（旧データ・途中保存）は、ここで反映先を決めて先に問診へ記録する。
+    // 再試行しても同じ顧客IDで再開できるようにするため。本人確認待ちの問診はスタッフが受付画面で選ぶ。
+    if (!q.customerId && q.staffReviewStatus !== '要対応') {
+      const linkedId =
+        findExistingCustomer(customers, q as unknown as CustomerSource)?.id || nextCustomerId(customers)
+      await store.updateQuestionnaire(q.id, { customerId: linkedId })
+      q = { ...q, customerId: linkedId }
     }
-    await store.updateQuestionnaire(q.id, { customerId: q.customerId })
+    const customerId = q.customerId
+    if (customerId) {
+      const customer = customers.find((c) => c.id === customerId)
+      if (!customer) {
+        await store.addCustomer(newCustomerFromQuestionnaire(q, customerId))
+      } else {
+        await store.updateCustomer(customer.id, {
+          ...autoLinkedCustomerUpdate(customer, q, all),
+          updatedAt: nextUpdatedAt(customer.updatedAt),
+        })
+      }
+    }
+    const representative =
+      !reservation.customerId && customerId && isReservationRepresentative(reservation, q)
+        ? { customerId }
+        : {}
     await store.updateReservation(reservation.id, {
-      customerId: q.customerId,
+      ...representative,
       questionnaireId: q.id,
       questionnaireCompleted: true,
       updatedAt: nextUpdatedAt(reservation.updatedAt),
     })
     // 成功応答の前に顧客・予約の両関連保存を確認する。
     customers = await store.getCustomers()
-    const savedCustomer = customers.find((c) => c.id === q!.customerId)
+    const savedCustomer = customerId ? customers.find((c) => c.id === customerId) : undefined
     const savedReservation = (await store.getReservations()).find(
       (r) => r.id === reservation.id
     )
     if (
-      !savedCustomer ||
-      savedReservation?.questionnaireId !== q.id ||
-      savedReservation.customerId !== q.customerId
+      (customerId && !savedCustomer) ||
+      savedReservation?.questionnaireId !== q.id
     )
       throw new Error('関連保存が未完了です')
     await store.updateQuestionnaire(q.id, { submissionState: 'complete' })

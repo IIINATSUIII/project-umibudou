@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
-import type { QuestionnaireData, QuestionnaireFormData, Customer } from '@/types'
+import type { QuestionnaireData, QuestionnaireFormData } from '@/types'
 import { nextCustomerId } from '@/lib/questionnaireUtils'
 import { findReservationByQuestionnaireToken, getQrError } from '@/lib/questionnaireToken'
 import { isQuestionnaireReservationAllowed } from '@/lib/reservationStatus'
@@ -15,6 +15,12 @@ import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
+import { isReservationRepresentative } from '@/lib/customerMatching'
+import {
+  autoLinkedCustomerUpdate,
+  newCustomerFromQuestionnaire,
+} from '@/lib/customerLedger'
+import { nextUpdatedAt } from '@/lib/updateVersion'
 
 export const runtime = 'nodejs'
 
@@ -29,21 +35,6 @@ function normalizedPhone(value: string): string {
 function isValidPhone(value: string): boolean {
   const compact = value.normalize('NFKC').replace(/[\s().\-‐‑‒–—ー−]/g, '')
   return /^\+?\d{4,15}$/.test(compact)
-}
-
-function healthNotes(questionnaire: QuestionnaireData): string {
-  return [
-    questionnaire.heartDisease       && '心臓疾患',
-    questionnaire.highBloodPressure  && '高血圧',
-    questionnaire.respiratoryDisease && '呼吸器疾患',
-    questionnaire.earDisease         && '耳の疾患',
-    questionnaire.epilepsy           && 'てんかん',
-    questionnaire.diabetes           && '糖尿病',
-    questionnaire.pregnant           && '妊娠中',
-    questionnaire.panicDisorder      && 'パニック障害',
-    questionnaire.medication         && `服薬：${questionnaire.medicationName}`,
-    questionnaire.latexAllergy       && 'ラテックスアレルギー',
-  ].filter(Boolean).join('、') || '特記なし'
 }
 
 const LAST_DIVE_OPTIONS = ['1ヶ月以内', '半年以内', '1年以内', '1年以上', '初めて']
@@ -368,12 +359,18 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     const customerId = priorQuestionnaire?.customerId ?? (emailIdentityConflict
       ? undefined
       : existing?.id ?? nextCustomerId(customers.map((customer) => customer.id)))
+    // 顧客IDを記録せずに保存済みの問診（本人確認待ち・旧データ）は、再送で新規顧客を作らない。
+    // 作っても問診へ顧客IDを書き戻せず、再送のたびに紐付かない顧客が増えるため、本人確認へ回す。
+    const unlinkedReplay = Boolean(priorQuestionnaire && !priorQuestionnaire.customerId)
+    const holdForReview = emailIdentityConflict || unlinkedReplay
     const submittedAt = priorQuestionnaire?.submittedAt ?? new Date().toISOString()
     const qData = priorQuestionnaire
-      ? emailIdentityConflict && priorQuestionnaire.staffReviewStatus !== '要対応'
+      ? holdForReview && priorQuestionnaire.staffReviewStatus !== '要対応'
         ? await store.updateQuestionnaire(priorQuestionnaire.id, {
             staffReviewStatus: '要対応',
-            staffReviewNotes: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+            staffReviewNotes: emailIdentityConflict
+              ? '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。'
+              : '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
           })
         : priorQuestionnaire
       : await store.addQuestionnaire({
@@ -395,63 +392,19 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         })
 
     // 公開フォームのメール一致だけでは本人確認にならないため、既存顧客への反映は保留する。
-    if (emailIdentityConflict) {
+    // 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
+    if (holdForReview) {
       // メール一致だけでは本人確認にならないため、既存顧客の情報を公開フォームから変更しない。
     } else if (!existing) {
-      const newCustomer: Customer = {
-        id: customerId ?? nextCustomerId(customers.map((customer) => customer.id)),
-        lastName: qData.lastName,
-        firstName: qData.firstName,
-        lastNameKana: qData.lastNameKana,
-        firstNameKana: qData.firstNameKana,
-        phone: qData.phone,
-        email: source.email ?? '',
-        // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）。
-        lastVisit: '',
-        visitCount: 0,
-        countedReservationIds: '[]',
-        hasCCard: qData.hasCCard,
-        cCardType: qData.cCardType,
-        totalDives: qData.totalDives,
-        healthNotes: healthNotes(qData),
-        guideNotes: '',
-        registeredAt: submittedAt,
-        updatedAt: submittedAt,
-        birthDate: qData.birthDate,
-        gender: qData.gender,
-        postalCode: qData.postalCode,
-        address: qData.address,
-        emergencyName: qData.emergencyName,
-        emergencyRelation: qData.emergencyRelation,
-        emergencyPhone: qData.emergencyPhone,
-        cCardOrg: qData.cCardOrg,
-        lastDivePeriod: qData.lastDivePeriod || qData.lastDiveDate,
-        dmConsent: '',
-      }
-      await store.addCustomer(newCustomer)
+      await store.addCustomer(newCustomerFromQuestionnaire(
+        qData,
+        customerId ?? nextCustomerId(customers.map((customer) => customer.id)),
+      ))
     } else {
-      // 同じ送信IDの再試行で、自分が作った顧客を最新の回答で整える。来店回数は受付時に加算する。
+      // 同じ送信IDの再試行。反映内容は同じ問診から毎回同じになる。来店回数は受付時に加算する（docs/13）。
       await store.updateCustomer(existing.id, {
-        lastName: qData.lastName,
-        firstName: qData.firstName,
-        lastNameKana: qData.lastNameKana,
-        firstNameKana: qData.firstNameKana,
-        phone: qData.phone,
-        email: source.email ?? existing.email,
-        birthDate: qData.birthDate,
-        gender: qData.gender,
-        postalCode: qData.postalCode,
-        address: qData.address,
-        emergencyName: qData.emergencyName,
-        emergencyRelation: qData.emergencyRelation,
-        emergencyPhone: qData.emergencyPhone,
-        healthNotes: healthNotes(qData),
-        hasCCard: qData.hasCCard,
-        cCardType: qData.cCardType,
-        cCardOrg: qData.cCardOrg,
-        totalDives: qData.totalDives,
-        lastDivePeriod: qData.lastDivePeriod || qData.lastDiveDate,
-        updatedAt: submittedAt,
+        ...autoLinkedCustomerUpdate(existing, qData, questionnaires),
+        updatedAt: nextUpdatedAt(existing.updatedAt),
       })
     }
 
@@ -463,6 +416,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         .filter((value): value is string => Boolean(value))
     )
     await store.updateReservation(resolvedReservationId, {
+      ...(!reservation.customerId && qData.customerId && isReservationRepresentative(reservation, qData)
+        ? { customerId: qData.customerId }
+        : {}),
       questionnaireId: qData.id,
       questionnaireIds: Array.from(questionnaireIds).join('|'),
       questionnaireCompleted: true,
