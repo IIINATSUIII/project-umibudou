@@ -4,6 +4,7 @@ import {
   countedReservationIds,
   healthSummary,
   newCustomerFromQuestionnaire,
+  normalizeVisitDate,
   staffConfirmedCustomerUpdate,
 } from '../customerLedger'
 import { questionnaireFrom, taroCustomer, taroForm } from './identityFixtures'
@@ -54,6 +55,29 @@ describe('autoLinkedCustomerUpdate（自動紐付け）', () => {
     const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026-11-01' }), questionnaire)
     expect(delta).not.toHaveProperty('healthNotes')
     expect(delta).not.toHaveProperty('totalDives')
+    expect(delta.lastVisit).toBe('2026-11-01')
+  })
+})
+
+describe('最終来店日の書式', () => {
+  it('手入力・移行データの日付をYYYY-MM-DDにそろえ、読めない値は空にする', () => {
+    expect(normalizeVisitDate('2026-05-01')).toBe('2026-05-01')
+    expect(normalizeVisitDate('2026/5/1')).toBe('2026-05-01')
+    expect(normalizeVisitDate('２０２６年５月１日')).toBe('2026-05-01')
+    expect(normalizeVisitDate('2026-05-01T09:00:00.000Z')).toBe('2026-05-01')
+    expect(normalizeVisitDate('2026/02/30')).toBe('')
+    expect(normalizeVisitDate('先月')).toBe('')
+    expect(normalizeVisitDate(undefined)).toBe('')
+  })
+
+  it('スラッシュ区切りの最終来店日でも、新しい問診の申告と来店日を反映する', () => {
+    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026/05/01' }), questionnaire)
+    expect(delta).toMatchObject({ healthNotes: '心臓疾患', totalDives: 12, lastVisit: '2026-10-06' })
+  })
+
+  it('スラッシュ区切りでも台帳の来店日の方が新しければ巻き戻さない', () => {
+    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026/11/1' }), questionnaire)
+    expect(delta).not.toHaveProperty('healthNotes')
     expect(delta.lastVisit).toBe('2026-11-01')
   })
 })

@@ -102,6 +102,22 @@ function declarationDelta(questionnaire: QuestionnaireData): Partial<Customer> {
   }
 }
 
+/**
+ * 最終来店日を YYYY-MM-DD にそろえる。Sheets の手入力や移行データの
+ * 「2026/5/1」「2026年5月1日」「2026-05-01T09:00:00Z」も受け付け、読めない値は空文字にする。
+ * 文字列のまま比べると「2026/05/01」が「2026-10-06」より新しいと判定されるため。
+ */
+export function normalizeVisitDate(value: unknown): string {
+  const match = text(value)
+    .normalize('NFKC')
+    .match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:$|[T\s])/)
+  if (!match) return ''
+  const [, year, month, day] = match
+  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  const parsed = new Date(`${date}T00:00:00.000Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : ''
+}
+
 /** 来店回数・最終来店日。同じ予約の問診で二度加算しない */
 function visitDelta(
   customer: Customer,
@@ -111,10 +127,11 @@ function visitDelta(
   const counted = countedReservationIds(customer, questionnaires)
   const alreadyCounted = counted.includes(questionnaire.reservationId)
   const visitDate = questionnaire.submittedAt.slice(0, 10)
+  const lastVisit = normalizeVisitDate(customer.lastVisit)
   return {
     visitCount: (Number(customer.visitCount) || 0) + (alreadyCounted ? 0 : 1),
     countedReservationIds: JSON.stringify(alreadyCounted ? counted : [...counted, questionnaire.reservationId]),
-    lastVisit: (customer.lastVisit ?? '') > visitDate ? customer.lastVisit : visitDate,
+    lastVisit: lastVisit > visitDate ? lastVisit : visitDate,
   }
 }
 
@@ -123,7 +140,7 @@ function visitDelta(
  * 古い問診を後から本人確認したときに、新しい申告を巻き戻さないための判定。
  */
 function isLatestDeclaration(customer: Customer, questionnaire: QuestionnaireData): boolean {
-  return questionnaire.submittedAt.slice(0, 10) >= (customer.lastVisit ?? '')
+  return questionnaire.submittedAt.slice(0, 10) >= normalizeVisitDate(customer.lastVisit)
 }
 
 /** 問診から新規顧客の行を作る */

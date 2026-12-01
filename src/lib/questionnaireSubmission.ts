@@ -108,6 +108,14 @@ export async function saveSubmission(
       await store.updateQuestionnaire(q.id, qr)
       q = { ...q, ...qr }
     }
+    // 顧客IDのない保存済み問診（旧データ・途中保存）は、ここで反映先を決めて先に問診へ記録する。
+    // 再試行しても同じ顧客IDで再開できるようにするため。本人確認待ちの問診はスタッフが受付画面で選ぶ。
+    if (!q.customerId && q.staffReviewStatus !== '要対応') {
+      const linkedId =
+        findExistingCustomer(customers, q as unknown as CustomerSource)?.id || nextCustomerId(customers)
+      await store.updateQuestionnaire(q.id, { customerId: linkedId })
+      q = { ...q, customerId: linkedId }
+    }
     const customerId = q.customerId
     if (customerId) {
       const customer = customers.find((c) => c.id === customerId)

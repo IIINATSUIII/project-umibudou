@@ -360,12 +360,18 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     const customerId = priorQuestionnaire?.customerId ?? (emailIdentityConflict
       ? undefined
       : existing?.id ?? nextCustomerId(customers.map((customer) => customer.id)))
+    // 顧客IDを記録せずに保存済みの問診（本人確認待ち・旧データ）は、再送で新規顧客を作らない。
+    // 作っても問診へ顧客IDを書き戻せず、再送のたびに紐付かない顧客が増えるため、本人確認へ回す。
+    const unlinkedReplay = Boolean(priorQuestionnaire && !priorQuestionnaire.customerId)
+    const holdForReview = emailIdentityConflict || unlinkedReplay
     const submittedAt = priorQuestionnaire?.submittedAt ?? new Date().toISOString()
     const qData = priorQuestionnaire
-      ? emailIdentityConflict && priorQuestionnaire.staffReviewStatus !== '要対応'
+      ? holdForReview && priorQuestionnaire.staffReviewStatus !== '要対応'
         ? await store.updateQuestionnaire(priorQuestionnaire.id, {
             staffReviewStatus: '要対応',
-            staffReviewNotes: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+            staffReviewNotes: emailIdentityConflict
+              ? '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。'
+              : '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
           })
         : priorQuestionnaire
       : await store.addQuestionnaire({
@@ -388,7 +394,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
 
     // 公開フォームのメール一致だけでは本人確認にならないため、既存顧客への反映は保留する。
     // 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
-    if (emailIdentityConflict) {
+    if (holdForReview) {
       // メール一致だけでは本人確認にならないため、既存顧客の情報を公開フォームから変更しない。
     } else if (!existing) {
       await store.addCustomer(newCustomerFromQuestionnaire(
