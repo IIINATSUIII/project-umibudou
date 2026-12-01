@@ -64,9 +64,25 @@ describe('POST /api/public/cancellation-requests', () => {
       cancellationRequestStatus: 'pending',
       cancellationRequestedAt: '2026-12-01T03:00:00.000Z',
       cancellationRequestNote: '体調不良',
+      cancellationRequestResolvedAt: '',
     }, '2026-12-01T00:00:00.000Z')
     const delta = mock.patchReservation.mock.calls[0][1]
     expect(delta).not.toHaveProperty('status')
+  })
+
+  it('以前に処理された申請の理由・処理日時を新しい申請に持ち越さない', async () => {
+    mock.getReservations.mockResolvedValue([reservation({
+      cancellationRequestStatus: 'approved',
+      cancellationRequestNote: '体調不良',
+      cancellationRequestResolvedAt: '2026-11-30T00:00:00.000Z',
+    })])
+    const response = await request()
+    expect(response.status).toBe(200)
+    expect(mock.patchReservation.mock.calls[0][1]).toMatchObject({
+      cancellationRequestStatus: 'pending',
+      cancellationRequestNote: '',
+      cancellationRequestResolvedAt: '',
+    })
   })
 
   it('状況確認では保存せず、個人情報を返さない', async () => {

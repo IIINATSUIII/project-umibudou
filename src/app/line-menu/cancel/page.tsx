@@ -109,6 +109,8 @@ function CancelRequest() {
   }
 
   const pending = view?.request?.status === 'pending'
+  // 申請が承認され、実際にキャンセル済みのときだけ「確定しました」を出す（スタッフが予約を戻した場合は出さない）。
+  const approvedCancellation = view?.request?.status === 'approved' && view.reservation.state === 'cancelled'
 
   return (
     <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
@@ -148,11 +150,11 @@ function CancelRequest() {
               </div>
             )}
 
-            {view.request?.status === 'approved' && (
+            {approvedCancellation && (
               <p className="rounded-2xl bg-slate-100 p-4 text-sm text-slate-700">ショップがキャンセルを確定しました。</p>
             )}
 
-            {!submitted && !pending && !view.canRequest && view.message && (
+            {!submitted && !pending && !approvedCancellation && !view.canRequest && view.message && (
               <p className="rounded-2xl bg-slate-100 p-4 text-sm leading-relaxed text-slate-700">{view.message}</p>
             )}
 

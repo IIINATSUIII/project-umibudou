@@ -79,18 +79,22 @@ export async function POST(req: NextRequest) {
       }, 409)
     }
 
-    const requested: Reservation = {
-      ...reservation,
+    // 以前の申請（承認後にスタッフが予約を戻した場合など）の理由・処理日時を持ち越さない。
+    // 空文字は Sheets では空セル、PostgreSQL の日時列では NULL として保存される。
+    const delta: Partial<Reservation> = {
       cancellationRequestStatus: 'pending',
       cancellationRequestedAt: now.toISOString(),
-      ...(note ? { cancellationRequestNote: note } : {}),
+      cancellationRequestNote: note,
+      cancellationRequestResolvedAt: '',
+    }
+    const requested: Reservation = {
+      ...reservation,
+      ...delta,
+      cancellationRequestNote: note || undefined,
+      cancellationRequestResolvedAt: undefined,
     }
     try {
-      await patchReservation(reservation.id, {
-        cancellationRequestStatus: 'pending',
-        cancellationRequestedAt: requested.cancellationRequestedAt,
-        ...(note ? { cancellationRequestNote: note } : {}),
-      }, reservation.updatedAt ?? '')
+      await patchReservation(reservation.id, delta, reservation.updatedAt ?? '')
     } catch (error) {
       if (!(error instanceof ReservationConflictError)) throw error
       // 同時に送られた申請やスタッフの更新と重なった場合は、最新の状態で判断し直す。
