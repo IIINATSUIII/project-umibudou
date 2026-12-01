@@ -12,7 +12,17 @@ import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires,
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
-import { describeReasons, findCustomerCandidates } from '@/lib/customerMatching'
+import { describeReasons, findCustomerCandidates, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+
+/** 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済み）。続きから登録し直せる */
+function isPendingNewCustomer(questionnaire: QuestionnaireData): boolean {
+  return Boolean(questionnaire.staffReviewNotes?.startsWith(PENDING_NEW_CUSTOMER_NOTE))
+}
+
+/** 反映先の初期選択。登録途中の仮IDは台帳にまだ存在しないため選ばない */
+function initialCustomerId(questionnaire: QuestionnaireData): string {
+  return isPendingNewCustomer(questionnaire) ? '' : questionnaire.customerId ?? ''
+}
 
 const HEALTH_FLAGS: [keyof QuestionnaireData, string][] = [
   ['heartDisease', '心臓・循環器系疾患'],
@@ -160,7 +170,7 @@ function ScanContent() {
         return
       }
       setResult(found)
-      setSelectedCustomerId(found.customerId ?? '')
+      setSelectedCustomerId(initialCustomerId(found))
       if (found.staffReviewStatus === '要対応') {
         void fetchCustomers().then(setCustomers).catch(() => setCustomerLoadError(true))
       }
@@ -335,7 +345,7 @@ function ScanContent() {
       if (!response.ok) throw new Error(data.error ?? '顧客台帳への反映に失敗しました。')
       const updated = data.questionnaire ?? await fetchQuestionnaireById(result.id)
       setResult(updated)
-      setSelectedCustomerId(updated.customerId ?? '')
+      setSelectedCustomerId(initialCustomerId(updated))
       setQuestionnaires((prev) => prev.map((q) => q.id === updated.id ? updated : q))
     } catch (err) {
       setResolveError(err instanceof Error ? err.message : '顧客台帳への反映に失敗しました。')
@@ -360,7 +370,7 @@ function ScanContent() {
   }
 
   async function registerAsNewCustomer() {
-    if (!result || result.staffReviewStatus !== '要対応' || result.customerId) return
+    if (!result || result.staffReviewStatus !== '要対応' || (result.customerId && !isPendingNewCustomer(result))) return
     if (!window.confirm(
       `${result.lastName} ${result.firstName} 様は既存の顧客とは別人として、新しい顧客を台帳に登録します。よろしいですか？`
     )) return
@@ -509,7 +519,7 @@ function ScanContent() {
                   className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50">
                   {resolving ? '顧客台帳へ反映中…' : '本人確認して顧客台帳へ反映'}
                 </button>
-                {!result.customerId && (
+                {(!result.customerId || isPendingNewCustomer(result)) && (
                   <button onClick={() => void registerAsNewCustomer()}
                     disabled={resolving}
                     className="w-full rounded-lg border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">

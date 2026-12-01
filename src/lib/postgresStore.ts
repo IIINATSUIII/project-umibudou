@@ -20,6 +20,7 @@ import { query, withTransaction } from './db'
 import {
   isReservationRepresentative,
   matchCustomer,
+  normalizeBirthDate,
   normalizeEmail,
   normalizeKana,
   normalizeName,
@@ -494,7 +495,7 @@ async function insertCountMarker(client: PoolClient, customerId: string, reserva
 async function lockCustomerIdentity(client: PoolClient, form: QuestionnaireFormData): Promise<void> {
   const email = normalizeEmail(form.email)
   const phone = normalizePhoneNumber(form.phone)
-  const birthDate = form.birthDate.trim()
+  const birthDate = normalizeBirthDate(form.birthDate)
   const name = normalizeName(form.lastName, form.firstName)
   const kana = normalizeKana(form.lastNameKana, form.firstNameKana)
   const keys = [
@@ -509,18 +510,33 @@ async function lockCustomerIdentity(client: PoolClient, form: QuestionnaireFormD
 }
 
 /**
+ * 生年月日の候補検索に使うゼロ埋めなしの形（例：1990-1-1）。
+ * 台帳側の「1990/01/01」「1990年1月1日」もSQLで同じ形にして比べる。
+ */
+function looseBirthDate(value: string): string {
+  const normalized = normalizeBirthDate(value)
+  if (!normalized) return ''
+  const [year, month, day] = normalized.split('-')
+  return `${year}-${Number(month)}-${Number(day)}`
+}
+
+/**
  * 照合候補になりうる顧客（メール一致・電話番号の下9桁一致・生年月日一致）を行ロック付きで読み、
  * 共通の照合ルール（customerMatching）で判定する。SQLは候補の絞り込みだけに使う。
  */
 async function matchCustomerForQuestionnaire(client: PoolClient, form: QuestionnaireFormData): Promise<CustomerMatch> {
   const email = normalizeEmail(form.email)
   const phone = normalizePhoneNumber(form.phone)
-  const birthDate = form.birthDate.trim()
+  const birthDate = looseBirthDate(form.birthDate)
   const result = await client.query(
     `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers
      WHERE ($1 <> '' AND lower(btrim(email)) = $1)
         OR ($2 <> '' AND right(regexp_replace(normalize(phone, NFKC), '[^0-9]', '', 'g'), 9) = right($2, 9))
-        OR ($3 <> '' AND birth_date = $3)
+        OR ($3 <> '' AND regexp_replace(
+              normalize(btrim(birth_date), NFKC),
+              '^([0-9]{4})[^0-9]+0?([0-9]{1,2})[^0-9]+0?([0-9]{1,2}).*$',
+              '\\1-\\2-\\3'
+            ) = $3)
      ORDER BY id FOR UPDATE`,
     [email, phone, birthDate],
   )
@@ -596,6 +612,10 @@ async function applyAutoLinkedQuestionnaire(
     client, 'customers', 'customer', customer.id, { ...customer, ...delta, updatedAt },
     CUSTOMER_FIELDS as readonly string[], { ...delta, updatedAt }, updatedAt,
   )
+}
+
+async function lockReservationRow(client: PoolClient, reservationId: string): Promise<void> {
+  await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [reservationId])
 }
 
 /** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
@@ -1074,6 +1094,8 @@ export async function resolveQuestionnaireForCustomer(
     }
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
 
+    // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
+    await lockReservationRow(client, questionnaire.reservationId)
     const customer = await readCustomer(client, customerId, true)
     if (!customer) return { status: 'customer_not_found' }
     const notes = `本人確認済み。顧客ID ${customerId} へ反映しました。`
@@ -1116,6 +1138,8 @@ export async function registerQuestionnaireAsNewCustomer(
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
     if (questionnaire.customerId) return { status: 'customer_conflict' }
 
+    // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
+    await lockReservationRow(client, questionnaire.reservationId)
     const customer = await createPublicCustomer(client, questionnaire, questionnaire.reservationId)
     const updateResult = await client.query(
       `UPDATE questionnaires SET customer_id = $1, staff_review_status = '確認済',

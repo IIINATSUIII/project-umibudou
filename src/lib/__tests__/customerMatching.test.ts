@@ -37,6 +37,12 @@ describe('matchCustomer', () => {
     expect(match).toMatchObject({ kind: 'auto', customer: { id: 'C-0001' }, profileChanges: [] })
   })
 
+  it('台帳の生年月日が手入力・移行データの書式でも3点一致として扱う', () => {
+    for (const birthDate of ['1990/1/1', '1990年01月01日', '１９９０-０１-０１']) {
+      expect(matchCustomer([taroCustomer({ birthDate })], source())).toMatchObject({ kind: 'auto', customer: { id: 'C-0001' } })
+    }
+  })
+
   it('漢字が違ってもカナが一致すれば同一人物として扱い、氏名の違いを差分として返す', () => {
     const match = matchCustomer([taroCustomer({ firstName: '多朗' })], source())
     expect(match).toMatchObject({ kind: 'auto', profileChanges: ['name'] })

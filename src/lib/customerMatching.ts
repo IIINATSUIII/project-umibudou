@@ -7,6 +7,18 @@
  * 受付画面で本人確認の候補を並べる用途にもそのまま使える。
  */
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
+import { normalizeVisitDate } from './customerLedger'
+
+/**
+ * 新規顧客登録の途中であることを示す確認メモの先頭（JSON / Sheets）。
+ * 顧客IDを先に問診へ記録してから台帳へ追加するため、途中で失敗した問診をこの印で見分けて再開する。
+ */
+export const PENDING_NEW_CUSTOMER_NOTE = '新規顧客として登録中'
+
+/** 生年月日：「1990/1/1」「1990年1月1日」なども YYYY-MM-DD にそろえる。読めない値は空文字 */
+export function normalizeBirthDate(value: unknown): string {
+  return normalizeVisitDate(value)
+}
 
 /** 照合に使う問診の項目 */
 export type MatchSource = Pick<
@@ -98,7 +110,7 @@ export function matchReasons(customer: Customer, source: MatchSource): MatchReas
   )) {
     reasons.push('kana')
   }
-  if (sameNonEmpty(text(customer.birthDate), text(source.birthDate))) reasons.push('birthDate')
+  if (sameNonEmpty(normalizeBirthDate(customer.birthDate), normalizeBirthDate(source.birthDate))) reasons.push('birthDate')
   return reasons
 }
 

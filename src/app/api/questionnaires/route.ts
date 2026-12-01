@@ -11,7 +11,7 @@ import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
 import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
-import { isReservationRepresentative } from '@/lib/customerMatching'
+import { isReservationRepresentative, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
 import { nextCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 
@@ -353,11 +353,18 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (questionnaire.staffReviewStatus !== '要対応') {
       return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
     }
-    if (questionnaire.customerId && questionnaire.customerId !== customerId) {
-      return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+    const customers = await store.getCustomers()
+    // 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済みで、台帳に顧客がまだない）は、
+    // 既存顧客への反映に切り替えられる。台帳に顧客ができていれば別顧客への付け替えは拒否する。
+    const abandonedNewCustomer = Boolean(
+      questionnaire.customerId &&
+      isPendingNewCustomer(questionnaire) &&
+      !customers.some((item) => item.id === questionnaire.customerId),
+    )
+    if (questionnaire.customerId && questionnaire.customerId !== customerId && !abandonedNewCustomer) {
+      return staffJson({ error: alreadyLinkedMessage(questionnaire.customerId) }, { status: 409 })
     }
 
-    const customers = await store.getCustomers()
     const customer = customers.find((item) => item.id === customerId)
     if (!customer) {
       return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
@@ -365,7 +372,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
 
     // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても
     // 別顧客へ誤って紐付けず、来店回数の処理済み予約IDで二重加算を防ぐ。
-    if (!questionnaire.customerId) {
+    if (questionnaire.customerId !== customerId) {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
 
@@ -398,15 +405,15 @@ async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<
   }
   const customers = await store.getCustomers()
   let customerId = questionnaire.customerId
-  if (customerId && !questionnaire.staffReviewNotes?.startsWith('新規顧客として登録中')) {
-    return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+  if (customerId && !isPendingNewCustomer(questionnaire)) {
+    return staffJson({ error: alreadyLinkedMessage(customerId) }, { status: 409 })
   }
   if (!customerId) {
     // 公開問診・PostgreSQLの新規登録と同じ連番で採番する
     customerId = nextCustomerId(customers.map((customer) => customer.id))
     await store.updateQuestionnaire(questionnaire.id, {
       customerId,
-      staffReviewNotes: `新規顧客として登録中（${customerId}）`,
+      staffReviewNotes: `${PENDING_NEW_CUSTOMER_NOTE}（${customerId}）。完了していない場合はもう一度「新規顧客として登録」を押してください。`,
     })
   }
   if (!customers.some((customer) => customer.id === customerId)) {
@@ -431,4 +438,12 @@ async function linkRepresentative(questionnaire: QuestionnaireData, customerId: 
     customerId,
     updatedAt: nextUpdatedAt(reservation.updatedAt),
   })
+}
+
+function isPendingNewCustomer(questionnaire: QuestionnaireData): boolean {
+  return Boolean(questionnaire.staffReviewNotes?.startsWith(PENDING_NEW_CUSTOMER_NOTE))
+}
+
+function alreadyLinkedMessage(customerId: string): string {
+  return `この問診票は顧客 ${customerId} に紐付け済みです。内容が違う場合は顧客詳細で修正してください。`
 }

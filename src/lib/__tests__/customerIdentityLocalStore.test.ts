@@ -173,4 +173,48 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     await staffResolve({ questionnaireId: questionnaire.id, customerId: 'C-0001' })
     expect((await local.getCustomers())[0]).toMatchObject({ email: 'taro.new@example.com', visitCount: 4 })
   })
+
+  it('健康確認の状態には本人確認の「要対応」を流用しない', async () => {
+    await seed([taroCustomer()])
+    await submission({ phone: '070-0000-1111' })
+    const questionnaire = await latestQuestionnaire()
+    expect(questionnaire.staffReviewStatus).toBe('要対応')
+    expect(questionnaire.staffCheckStatus).toBe('未確認')
+    expect(questionnaire.staffCheckNote).toBe('')
+  })
+})
+
+describe('JSON保存方式：新規顧客登録が途中で止まった問診の復帰', () => {
+  async function seedPending(customers: Customer[]) {
+    await seed(customers)
+    await submission({ firstName: '花子', firstNameKana: 'ハナコ', birthDate: '2015-04-04' })
+    const pending = await latestQuestionnaire()
+    // 仮の顧客IDを問診へ記録した直後に台帳への追加が失敗した状態
+    await local.updateQuestionnaire(pending.id, {
+      customerId: 'C-0050',
+      staffReviewNotes: '新規顧客として登録中（C-0050）。完了していない場合はもう一度「新規顧客として登録」を押してください。',
+    })
+    return pending.id
+  }
+
+  it('もう一度「新規顧客として登録」を押すと、記録済みの仮IDで登録を完了する', async () => {
+    const id = await seedPending([taroCustomer()])
+    expect((await staffResolve({ questionnaireId: id, createCustomer: true })).status).toBe(200)
+    expect((await local.getCustomers()).map((customer) => customer.id)).toEqual(['C-0001', 'C-0050'])
+    expect(await latestQuestionnaire()).toMatchObject({ customerId: 'C-0050', staffReviewStatus: '確認済' })
+  })
+
+  it('台帳に顧客ができていなければ、既存顧客への反映に切り替えられる', async () => {
+    const id = await seedPending([taroCustomer()])
+    expect((await staffResolve({ questionnaireId: id, customerId: 'C-0001' })).status).toBe(200)
+    expect(await local.getCustomers()).toHaveLength(1)
+    expect(await latestQuestionnaire()).toMatchObject({ customerId: 'C-0001', staffReviewStatus: '確認済' })
+  })
+
+  it('仮IDの顧客がすでに台帳にあれば、別顧客への付け替えは拒否する', async () => {
+    const id = await seedPending([taroCustomer(), otherCustomer({ id: 'C-0050' })])
+    const response = await staffResolve({ questionnaireId: id, customerId: 'C-0001' })
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toContain('顧客 C-0050 に紐付け済み')
+  })
 })

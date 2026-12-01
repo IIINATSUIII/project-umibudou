@@ -373,6 +373,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         qrUsed: false,
         submissionState: 'pending',
         doctorDivingPermit: '',
+        // 健康確認と本人確認の状態は別の項目。健康確認は受付で記入するため未確認で保存する。
+        staffCheckStatus: '未確認',
+        staffCheckNote: '',
         staffReviewStatus: needsReview ? '要対応' : '未確認',
         staffReviewNotes: match.kind === 'review'
           ? reviewNote(match)

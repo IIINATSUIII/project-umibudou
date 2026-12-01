@@ -15,6 +15,8 @@ const db = vi.hoisted(() => ({
   customers: [] as Record<string, unknown>[],
   questionnaires: [] as Record<string, unknown>[],
   counts: [] as { customer_id: string; reservation_id: string }[],
+  /** ロックを取った順番（予約行・顧客行・顧客ID採番） */
+  locks: [] as string[],
 }))
 
 function snake(field: string): string {
@@ -44,7 +46,10 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   const result = (rows: Row[]) => ({ rows, rowCount: rows.length })
   const text = sql.replace(/\s+/g, ' ').trim()
 
-  if (text.startsWith('SELECT pg_advisory_xact_lock')) return result([])
+  if (text.startsWith('SELECT pg_advisory_xact_lock')) {
+    if (text.includes("'umibudou:customer-id'")) db.locks.push('customer-id')
+    return result([])
+  }
   if (text.startsWith('SELECT * FROM questionnaires WHERE submission_id = $1')) {
     return result(db.questionnaires.filter((row) => row.submission_id === values[0]))
   }
@@ -60,14 +65,31 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   if (text === 'SELECT id FROM questionnaires') return result(db.questionnaires.map((row) => ({ id: row.id })))
   if (text === 'SELECT id FROM customers') return result(db.customers.map((row) => ({ id: row.id })))
   if (text.startsWith('SELECT * FROM reservations WHERE id = $1')) {
+    if (text.includes('FOR UPDATE')) db.locks.push('reservation')
     return result(db.reservations.filter((row) => row.id === values[0]))
   }
   if (text.startsWith('SELECT customers.*') && text.includes('WHERE id = $1')) {
+    if (text.includes('FOR UPDATE')) db.locks.push('customer')
     return result(db.customers.filter((row) => row.id === values[0]).map(customerRow))
   }
-  if (text.startsWith('SELECT customers.*') && text.includes('birth_date = $3')) {
+  if (text.startsWith('SELECT customers.*') && text.includes('normalize(btrim(birth_date), NFKC)')) {
     if (!text.includes('FOR UPDATE')) throw new Error('candidate customers must be row-locked')
-    return result(db.customers.map(customerRow))
+    // SQLの絞り込み条件（メール・電話番号の下9桁・生年月日）を同じ意味でなぞる。
+    for (const condition of ["lower(btrim(email)) = $1", "'[^0-9]', '', 'g'), 9) = right($2, 9)", String.raw`'\1-\2-\3'`]) {
+      if (!text.includes(condition)) throw new Error(`candidate SQL lost a condition: ${condition}`)
+    }
+    const [email, phone, birthDate] = values as string[]
+    const digits = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^0-9]/g, '')
+    const loose = (value: unknown) => {
+      const match = String(value ?? '').trim().normalize('NFKC').match(/^([0-9]{4})[^0-9]+0?([0-9]{1,2})[^0-9]+0?([0-9]{1,2})/)
+      return match ? `${match[1]}-${match[2]}-${match[3]}` : String(value ?? '')
+    }
+    db.locks.push('customer')
+    return result(db.customers.filter((row) =>
+      (email !== '' && String(row.email ?? '').trim().toLowerCase() === email) ||
+      (phone !== '' && digits(row.phone).slice(-9) === phone.slice(-9)) ||
+      (birthDate !== '' && loose(row.birth_date) === birthDate)
+    ).map(customerRow))
   }
   const insert = text.match(/^INSERT INTO (customers|questionnaires) \(([^)]+)\) VALUES/)
   if (insert) {
@@ -152,6 +174,7 @@ beforeEach(() => {
   db.customers = []
   db.questionnaires = []
   db.counts = []
+  db.locks = []
   return () => vi.useRealTimers()
 })
 
@@ -229,5 +252,29 @@ describe('PostgreSQL保存方式：公開問診の名寄せ', () => {
     expect([customer('C-0001').visit_count, customer('C-0009').visit_count]).toEqual([3, 2])
     expect(db.reservations[0].customer_id).toBe('C-0009')
     expect((await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0001')).status).toBe('customer_conflict')
+  })
+
+  it('台帳の生年月日が「1990/1/1」でも、メール・電話が変わったリピーターを候補として見つける', async () => {
+    seed([taroCustomer({ birthDate: '1990/1/1', email: 'old@example.com', phone: '08000000000' })])
+    const { questionnaire } = await submitted()
+
+    expect(db.customers).toHaveLength(1)
+    expect(questionnaire.customerId).toBeUndefined()
+    expect(questionnaire.staffReviewNotes).toContain('C-0001（氏名・フリガナ・生年月日が一致）')
+  })
+
+  it('本人確認後の反映と新規登録は、問診送信と同じく予約の行を先にロックする', async () => {
+    seed([taroCustomer(), taroCustomer({ id: 'C-0009', countedReservationIds: '[]' })])
+    const { questionnaire } = await submitted()
+    db.locks = []
+    await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0009')
+    expect(db.locks.slice(0, 2)).toEqual(['reservation', 'customer'])
+
+    seed([taroCustomer()])
+    db.questionnaires = []
+    const shared = await submitted({ firstName: '花子', firstNameKana: 'ハナコ', birthDate: '2015-04-04' })
+    db.locks = []
+    await registerQuestionnaireAsNewCustomer(shared.questionnaire.id)
+    expect(db.locks.slice(0, 2)).toEqual(['reservation', 'customer-id'])
   })
 })
