@@ -383,9 +383,12 @@ export function normalizeQuestionnaire(v: RecordValue): QuestionnaireData {
   q.lastDivePeriod = text(v.lastDivePeriod || v.lastDiveExperience)
   q.consentAt = text(v.consentAt || v.consentedAt) || text(v.submittedAt)
   q.doctorClearance = text(v.doctorClearance || v.doctorDivingPermit)
+  // staffReviewStatus / staffReviewNotes は健康確認の旧名でもあるが、現在は本人確認（名寄せ）の状態にも使う。
+  // 健康確認の列そのものがない旧データだけ旧名から読み、空欄なら本人確認の状態を流用しない（docs/12）。
+  const hasField = (key: string) => v[key] !== undefined && v[key] !== null
   q.staffCheckStatus =
-    text(v.staffCheckStatus || v.staffReviewStatus) || '未確認'
-  q.staffCheckNote = text(v.staffCheckNote || v.staffReviewNotes)
+    text(hasField('staffCheckStatus') ? v.staffCheckStatus : v.staffReviewStatus) || '未確認'
+  q.staffCheckNote = text(hasField('staffCheckNote') ? v.staffCheckNote : v.staffReviewNotes)
   if (v.cCardStatus !== undefined) {
     q.hasCCard = v.cCardStatus !== '未取得'
     q.cCardType = text(v.cCardStatus)

@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import type { Customer } from '@/types'
 import {
   nextCustomerId,
-  findExistingCustomer,
   validateCustomerKeys,
   type CustomerSource,
 } from '../customerRegistration'
@@ -39,22 +38,6 @@ describe('nextCustomerId', () => {
 
   it('旧IDを変更せずUUIDを採番する', () => {
     expect(nextCustomerId([fakeCustomer({ id: 'C1700000000000' })])).toMatch(/^C-[0-9a-f-]{36}$/)
-  })
-})
-
-describe('findExistingCustomer', () => {
-  const customers = [fakeCustomer({ id: 'C-0001', email: 'a@example.com', phone: '090-1111-2222' })]
-
-  it('メールアドレス(大文字小文字を無視)で一致すれば見つかる', () => {
-    expect(findExistingCustomer(customers, { email: 'A@EXAMPLE.COM', phone: '' })?.id).toBe('C-0001')
-  })
-
-  it('メール不一致でも電話番号(ハイフン差を吸収)で見つかる', () => {
-    expect(findExistingCustomer(customers, { email: 'other@example.com', phone: '09011112222' })?.id).toBe('C-0001')
-  })
-
-  it('どちらも一致しなければundefined', () => {
-    expect(findExistingCustomer(customers, { email: 'x@example.com', phone: '070-0000-0000' })).toBeUndefined()
   })
 })
 

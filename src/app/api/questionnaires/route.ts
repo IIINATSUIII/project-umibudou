@@ -10,8 +10,9 @@ import { getQrError } from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
-import { staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
-import { isReservationRepresentative } from '@/lib/customerMatching'
+import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
+import { isReservationRepresentative, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+import { nextCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 
 export const runtime = 'nodejs'
@@ -250,7 +251,10 @@ export async function PATCH(req: NextRequest) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return staffJson({ error: '入力内容を確認してください' }, { status: 400 })
   }
-  if (typeof body.questionnaireId !== 'string' || typeof body.customerId !== 'string') {
+  const isIdentityResolution =
+    typeof body.questionnaireId === 'string' &&
+    (typeof body.customerId === 'string' || body.createCustomer === true)
+  if (!isIdentityResolution) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })
     }
@@ -308,16 +312,19 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
 
     const values = body as Record<string, unknown>
     const questionnaireId = typeof values.questionnaireId === 'string' ? values.questionnaireId.trim() : ''
+    const createCustomer = values.createCustomer === true
     const customerId = typeof values.customerId === 'string' ? values.customerId.trim() : ''
-    if (!questionnaireId || questionnaireId.length > 64 || !customerId || customerId.length > 64) {
+    if (!questionnaireId || questionnaireId.length > 64 || (!createCustomer && (!customerId || customerId.length > 64))) {
       return staffJson({ error: '問診票IDと顧客IDを指定してください' }, { status: 400 })
     }
 
     if (USE_POSTGRES) {
-      if (!store.resolveQuestionnaireForCustomer) {
+      const result = createCustomer
+        ? await store.registerQuestionnaireAsNewCustomer?.(questionnaireId)
+        : await store.resolveQuestionnaireForCustomer?.(questionnaireId, customerId)
+      if (!result) {
         throw new Error('PostgreSQL datastore does not provide transactional questionnaire resolution')
       }
-      const result = await store.resolveQuestionnaireForCustomer(questionnaireId, customerId)
       if (result.status === 'resolved') {
         return staffJson({ ok: true, questionnaire: result.questionnaire })
       }
@@ -338,6 +345,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (!questionnaire) {
       return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
     }
+    if (createCustomer) return registerAsNewCustomer(questionnaire)
 
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
       return staffJson({ ok: true, questionnaire })
@@ -345,11 +353,18 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (questionnaire.staffReviewStatus !== '要対応') {
       return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
     }
-    if (questionnaire.customerId && questionnaire.customerId !== customerId) {
-      return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+    const customers = await store.getCustomers()
+    // 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済みで、台帳に顧客がまだない）は、
+    // 既存顧客への反映に切り替えられる。台帳に顧客ができていれば別顧客への付け替えは拒否する。
+    const abandonedNewCustomer = Boolean(
+      questionnaire.customerId &&
+      isPendingNewCustomer(questionnaire) &&
+      !customers.some((item) => item.id === questionnaire.customerId),
+    )
+    if (questionnaire.customerId && questionnaire.customerId !== customerId && !abandonedNewCustomer) {
+      return staffJson({ error: alreadyLinkedMessage(questionnaire.customerId) }, { status: 409 })
     }
 
-    const customers = await store.getCustomers()
     const customer = customers.find((item) => item.id === customerId)
     if (!customer) {
       return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
@@ -357,7 +372,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
 
     // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても
     // 別顧客へ誤って紐付けず、来店回数の処理済み予約IDで二重加算を防ぐ。
-    if (!questionnaire.customerId) {
+    if (questionnaire.customerId !== customerId) {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
 
@@ -380,6 +395,39 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
   }
 }
 
+/**
+ * 本人確認の結果「既存顧客とは別人」と判断した問診を新規顧客として登録する（JSON / Sheets）。
+ * 採番した顧客IDを先に問診票へ記録し、途中で失敗して再試行しても同じIDで登録を再開する。
+ */
+async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<NextResponse> {
+  if (questionnaire.staffReviewStatus !== '要対応') {
+    return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
+  }
+  const customers = await store.getCustomers()
+  let customerId = questionnaire.customerId
+  if (customerId && !isPendingNewCustomer(questionnaire)) {
+    return staffJson({ error: alreadyLinkedMessage(customerId) }, { status: 409 })
+  }
+  if (!customerId) {
+    // 公開問診・PostgreSQLの新規登録と同じ連番で採番する
+    customerId = nextCustomerId(customers.map((customer) => customer.id))
+    await store.updateQuestionnaire(questionnaire.id, {
+      customerId,
+      staffReviewNotes: `${PENDING_NEW_CUSTOMER_NOTE}（${customerId}）。完了していない場合はもう一度「新規顧客として登録」を押してください。`,
+    })
+  }
+  if (!customers.some((customer) => customer.id === customerId)) {
+    await store.addCustomer(newCustomerFromQuestionnaire({ ...questionnaire, customerId }, customerId))
+  }
+  await linkRepresentative(questionnaire, customerId)
+  const resolved = await store.updateQuestionnaire(questionnaire.id, {
+    customerId,
+    staffReviewStatus: '確認済',
+    staffReviewNotes: `本人確認の結果、新規顧客 ${customerId} として登録しました。`,
+  })
+  return staffJson({ ok: true, questionnaire: resolved })
+}
+
 /** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
 async function linkRepresentative(questionnaire: QuestionnaireData, customerId: string): Promise<void> {
   const reservation: Reservation | undefined = (await store.getReservations()).find(
@@ -390,4 +438,12 @@ async function linkRepresentative(questionnaire: QuestionnaireData, customerId: 
     customerId,
     updatedAt: nextUpdatedAt(reservation.updatedAt),
   })
+}
+
+function isPendingNewCustomer(questionnaire: QuestionnaireData): boolean {
+  return Boolean(questionnaire.staffReviewNotes?.startsWith(PENDING_NEW_CUSTOMER_NOTE))
+}
+
+function alreadyLinkedMessage(customerId: string): string {
+  return `この問診票は顧客 ${customerId} に紐付け済みです。内容が違う場合は顧客詳細で修正してください。`
 }

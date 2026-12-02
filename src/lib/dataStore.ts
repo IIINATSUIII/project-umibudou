@@ -69,6 +69,8 @@ export interface DataStore {
   /** Staff submissions use the same atomic identity review and linking flow without guest-link expiry checks. */
   submitStaffQuestionnaire?(input: StaffQuestionnaireSubmission): Promise<PublicQuestionnaireSubmissionResult>
   resolveQuestionnaireForCustomer?(questionnaireId: string, customerId: string): Promise<QuestionnaireResolutionResult>
+  /** 本人確認の結果、別人と判断した問診を新規顧客として登録する（PostgreSQLのみ。旧ストアはAPI側で処理） */
+  registerQuestionnaireAsNewCustomer?(questionnaireId: string): Promise<QuestionnaireResolutionResult>
 }
 
 export const USE_SHEETS = !!(

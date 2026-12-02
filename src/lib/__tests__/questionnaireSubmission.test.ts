@@ -104,8 +104,19 @@ it('代表者本人の問診だけが予約の顧客IDになり、同伴者の�
   expect(companion.customerId).not.toBe(representative.customerId)
   expect(memory.reservations[1].customerId).toBeUndefined()
 })
-it('顧客IDのない旧問診を再保存すると、既存顧客を探して紐付け、問診に顧客IDを記録する', async () => {
-  memory.customers=[{id:'C-0001',lastName:'山田',firstName:'太郎',email:'taro@example.com',phone:'09012345678',visitCount:2,lastVisit:'2026/05/01',countedReservationIds:'[]'} as Customer]
+it('既存顧客と曖昧に一致する代理入力は顧客ID空欄の要対応にして台帳を変えない', async () => {
+  await saveSubmission(memory.reservations[0],validAnswers)
+  const second={id:'R-2',diveDate:'2026-10-06'} as Reservation
+  memory.reservations.push(second)
+  const family=await saveSubmission(second,{...validAnswers,firstName:'花子',firstNameKana:'ハナコ',birthDate:'2015-04-04'})
+  expect(family.customerId).toBeUndefined()
+  expect(family.staffReviewStatus).toBe('要対応')
+  expect(memory.customers).toHaveLength(1)
+  expect(memory.customers[0].visitCount).toBe(1)
+  expect(memory.qs[1].submissionState).toBe('complete')
+})
+it('顧客IDのない旧問診を再保存すると、照合ルールで既存顧客に紐付け、問診に顧客IDを記録する', async () => {
+  memory.customers=[{id:'C-0001',lastName:'山田',firstName:'太郎',lastNameKana:'ヤマダ',firstNameKana:'タロウ',birthDate:'1990-01-01',email:'taro@example.com',phone:'09012345678',postalCode:'9000001',address:'沖縄県那覇市',emergencyName:'山田花子',emergencyPhone:'09087654321',visitCount:2,lastVisit:'2026/05/01',countedReservationIds:'[]'} as Customer]
   memory.qs=[{...validAnswers,id:'Q-OLD',reservationId:'R-1',submittedAt:'2026-10-06T00:00:00.000Z',qrToken:'legacy-token',qrExpiresAt:'2026-10-06T15:00:00.000Z'} as unknown as QuestionnaireData]
   const q=await saveSubmission(memory.reservations[0],validAnswers)
   expect(q.customerId).toBe('C-0001')
@@ -121,6 +132,14 @@ it('顧客IDのない旧問診に該当顧客がいなければ、新規顧客�
   expect(memory.customers).toHaveLength(1)
   expect(memory.qs[0].customerId).toBe(q.customerId)
   expect(memory.customers[0]).toMatchObject({id:q.customerId,visitCount:1})
+})
+it('顧客IDのない旧問診が既存顧客と曖昧に一致するときは、紐付けずに本人確認待ちにする', async () => {
+  memory.customers=[{id:'C-0001',lastName:'山田',firstName:'太郎',email:'taro@example.com',phone:'09012345678',visitCount:2,countedReservationIds:'[]'} as Customer]
+  memory.qs=[{...validAnswers,id:'Q-OLD',reservationId:'R-1',submittedAt:'2026-10-06T00:00:00.000Z',qrToken:'legacy-token',qrExpiresAt:'2026-10-06T15:00:00.000Z'} as unknown as QuestionnaireData]
+  const q=await saveSubmission(memory.reservations[0],validAnswers)
+  expect(q.customerId).toBeUndefined()
+  expect(memory.qs[0].staffReviewStatus).toBe('要対応')
+  expect(memory.customers[0].visitCount).toBe(2)
 })
 it('本人確認待ちで顧客IDのない問診は、再保存しても台帳を変更しない', async () => {
   memory.customers=[{id:'C-0001',lastName:'山田',firstName:'太郎',email:'taro@example.com',phone:'09012345678',visitCount:2,countedReservationIds:'[]'} as Customer]
