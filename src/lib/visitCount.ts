@@ -1,6 +1,7 @@
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { nextUpdatedAt } from './updateVersion'
 import { countedReservationIds, normalizeVisitDate } from './customerLedger'
+import { isAutoLinkedProfileReview } from './customerMatching'
 
 /**
  * 来店回数の定義（Issue #96 / docs/13_来店受付フロー.md）
@@ -15,11 +16,17 @@ import { countedReservationIds, normalizeVisitDate } from './customerLedger'
 // 加算済み予約IDの読み取り（旧形式の問診IDを含む）と日付の正規化は台帳ルールと共通にする。
 export { countedReservationIds } from './customerLedger'
 
-/** 問診票が本人確認済みの顧客に紐付いているか（要対応のままの票では加算しない） */
+/**
+ * 問診票の顧客が決まっているか。決まっていれば受付時に来店回数を加算する。
+ * - 要対応でない問診：照合ルールまたはスタッフの本人確認で顧客IDが決まっている
+ * - 3点一致で自動紐付けし、連絡先などが台帳と違うだけの要対応：本人は決まっている（台帳の更新だけが保留）
+ * 反映先が決まっていない要対応（候補が複数・一部一致・新規登録の途中など）では加算しない。
+ */
 export function hasConfirmedCustomer(
-  questionnaire: Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus'>,
+  questionnaire: Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus' | 'staffReviewNotes'>,
 ): boolean {
-  return Boolean(questionnaire.customerId) && questionnaire.staffReviewStatus !== '要対応'
+  if (!questionnaire.customerId) return false
+  return questionnaire.staffReviewStatus !== '要対応' || isAutoLinkedProfileReview(questionnaire)
 }
 
 /**

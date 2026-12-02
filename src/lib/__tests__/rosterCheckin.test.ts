@@ -47,6 +47,7 @@ vi.mock('@/lib/staffAuth', async () => {
 
 
 import { POST } from '@/app/api/roster/route'
+import { profileChangeNote } from '@/lib/customerMatching'
 
 const qrToken = 'independent-reception-qr-token'
 
@@ -226,6 +227,30 @@ describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）
     await POST(request())
 
     expect(memory.customers[0]).toMatchObject({ visitCount: 3, lastVisit: '2026-11-01' })
+  })
+
+  it('3点一致で自動紐付けし、連絡先の違いだけで要対応の問診は、受付時に加算する', async () => {
+    Object.assign(memory.questionnaires[0], {
+      staffReviewStatus: '要対応',
+      staffReviewNotes: profileChangeNote('C-1', ['phone']),
+    })
+
+    const response = await POST(request())
+
+    expect(await response.json()).toMatchObject({ visit: 'counted' })
+    expect(memory.roster[0].customerId).toBe('C-1')
+    expect(memory.customers[0].visitCount).toBe(3)
+  })
+
+  it('顧客IDが付いていても、反映先が決まっていない要対応（新規登録の途中など）は加算しない', async () => {
+    Object.assign(memory.questionnaires[0], {
+      staffReviewStatus: '要対応',
+      staffReviewNotes: '新規顧客として登録中（C-1）。完了していない場合はもう一度「新規顧客として登録」を押してください。',
+    })
+
+    expect(await (await POST(request())).json()).toMatchObject({ visit: 'unconfirmed' })
+    expect(memory.roster[0].customerId).toBe('')
+    expect(memory.customers[0].visitCount).toBe(2)
   })
 
   it('本人確認が要対応の問診は受付できるが、来店回数は加算しない', async () => {

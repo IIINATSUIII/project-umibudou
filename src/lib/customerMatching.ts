@@ -234,9 +234,28 @@ export function reviewNote(match: Extract<CustomerMatch, { kind: 'review' }>): s
   return `${REVIEW_MESSAGE[match.reason]} 候補：${candidates}`
 }
 
+function profileChangeNotePrefix(customerId: string): string {
+  return `顧客 ${customerId} に自動で紐付けました。`
+}
+
 /** 自動紐付けしたが台帳と内容が違ったときの確認メモ */
 export function profileChangeNote(customerId: string, changes: ProfileChange[]): string {
-  return `顧客 ${customerId} に自動で紐付けました。${changes.map((change) => CHANGE_LABEL[change]).join('・')}が台帳と異なります。本人確認のうえ「顧客台帳へ反映」してください。`
+  return `${profileChangeNotePrefix(customerId)}${changes.map((change) => CHANGE_LABEL[change]).join('・')}が台帳と異なります。本人確認のうえ「顧客台帳へ反映」してください。`
+}
+
+/**
+ * 3点一致で自動紐付けし、連絡先などが台帳と違うだけで要対応になっている問診か（profileChangeNote の問診）。
+ * 本人は照合ルールで決まっていて、スタッフが確認するのは台帳の連絡先を更新するかどうかだけ。
+ * 来店回数はこの問診でも受付時に加算する（Issue #96）。
+ */
+export function isAutoLinkedProfileReview(
+  questionnaire: { customerId?: string; staffReviewStatus?: string; staffReviewNotes?: string },
+): boolean {
+  return Boolean(
+    questionnaire.customerId &&
+    questionnaire.staffReviewStatus === '要対応' &&
+    questionnaire.staffReviewNotes?.startsWith(profileChangeNotePrefix(questionnaire.customerId)),
+  )
 }
 
 export function autoLinkNote(customerId: string): string {

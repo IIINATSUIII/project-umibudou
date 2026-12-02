@@ -319,6 +319,19 @@ describe('PostgreSQL保存方式：受付（名簿追加）での来店加算（
     expect(customer('C-0009').visit_count).toBe(2)
   })
 
+  it('3点一致で住所だけ違う要対応の問診は、受付で加算し、あとの本人確認で二重に加算しない', async () => {
+    seed([taroCustomer()])
+    const { questionnaire, requiresStaffReview } = await submitted({ address: '沖縄県恩納村' })
+    expect(requiresStaffReview).toBe(true)
+    db.roster.push(questionnaire.id)
+
+    expect(await recordCheckinVisit(questionnaire.id)).toBe('counted')
+    expect(customer('C-0001')).toMatchObject({ visit_count: 4, address: '沖縄県那覇市1-2-3' })
+
+    expect((await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0001')).status).toBe('resolved')
+    expect(customer('C-0001')).toMatchObject({ visit_count: 4, address: '沖縄県恩納村' })
+  })
+
   it('受付済みの問診を新規顧客として登録すると、その時点で1回だけ加算する', async () => {
     seed([taroCustomer()])
     const { questionnaire } = await submitted({ firstName: '花子', firstNameKana: 'ハナコ', birthDate: '2015-04-04' })
