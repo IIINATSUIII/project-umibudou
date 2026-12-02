@@ -400,8 +400,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         qData,
         customerId ?? nextCustomerId(customers.map((customer) => customer.id)),
       ))
-    } else {
-      // 同じ送信IDの再試行。反映内容は同じ問診から毎回同じになる。来店回数は受付時に加算する（docs/13）。
+    } else if (priorQuestionnaire?.submissionState !== 'complete') {
+      // 同じ送信IDの再試行で、前回の処理が途中で止まっていた場合だけ台帳への反映をやり直す。
+      // 完了済みの再送では台帳を変えない（スタッフが直した値を古い問診で戻さないため）。来店回数は受付時に加算する（docs/13）。
       await store.updateCustomer(existing.id, {
         ...autoLinkedCustomerUpdate(existing, qData, questionnaires),
         updatedAt: nextUpdatedAt(existing.updatedAt),

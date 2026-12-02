@@ -81,6 +81,20 @@ describe('JSON保存方式：公開問診から台帳への反映', () => {
     expect(customers[0]).toMatchObject({ visitCount: 0, lastVisit: '', healthNotes: '心臓疾患' })
   })
 
+  it('完了済みの問診を同じ送信IDで再送しても、スタッフが直した台帳を戻さない', async () => {
+    const submissionId = '00000000-0000-4000-8000-00000000cccc'
+    await seed([])
+    expect((await submission({}, submissionId)).status).toBe(200)
+    const [created] = await local.getCustomers()
+    await local.updateCustomer(created.id, { healthNotes: 'スタッフ確認：持病は完治', updatedAt: '2026-10-06T01:00:00.000Z' })
+
+    expect((await submission({}, submissionId)).status).toBe(200)
+
+    expect(await local.getCustomers()).toEqual([
+      expect.objectContaining({ healthNotes: 'スタッフ確認：持病は完治', updatedAt: '2026-10-06T01:00:00.000Z' }),
+    ])
+  })
+
   it('顧客IDのない保存済み問診の再送では顧客を作らず、本人確認待ちにする', async () => {
     const submissionId = '00000000-0000-4000-8000-00000000bbbb'
     await seed([], [reservationFor()], [{

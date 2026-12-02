@@ -39,19 +39,23 @@ export async function POST(req: NextRequest) {
       return staffJson({ error: '受付方法が不正です' }, { status: 400 })
     }
     const method = body.method
-    // 名簿追加＝当日受付。本人確認済みの顧客に紐付く票なら来店回数を1回だけ加算する（Issue #96）。
-    const countVisit = (id: string) => USE_POSTGRES && store.recordCheckinVisit
-      ? store.recordCheckinVisit(id)
-      : recordCheckinVisitInLock(store, id)
     const result = await withStoreWriteLock(async () => {
       const [questionnaires, reservations, roster] = await Promise.all([
         store.getQuestionnaires(), store.getReservations(), store.getRoster(),
       ])
+      // 名簿追加＝当日受付。本人確認済みの顧客に紐付く票なら来店回数を1回だけ加算する（Issue #96）。
+      // JSON・Sheetsはここで読んだ問診・予約・名簿を渡し、読み直すのは顧客だけにする（Sheetsの読取枠、Issue #68）。
+      const countVisit = (id: string, rosterAfter: RosterEntry[]) => USE_POSTGRES && store.recordCheckinVisit
+        ? store.recordCheckinVisit(id)
+        : recordCheckinVisitInLock(store, id, { questionnaires, reservations, roster: rosterAfter })
       const q = questionnaires.find((item) => item.id === questionnaireId) as QuestionnaireData | undefined
       if (!q) return { error: '問診情報が見つかりません' }
+      const existing = roster.find((item) => item.questionnaireId === q.id)
       if (method === 'QR読取') {
         if (!body.qrToken || body.qrToken !== q.qrToken) return { error: 'QRコードが無効です' }
-        const qrError = getQrError(q)
+        // 名簿に追加済みの問診は、QRが使用済み・期限切れでも下の「追加済み」の処理へ進める。
+        // 名簿追加のあとで来店の加算だけ失敗したとき、同じQRの再操作で加算を収束させるため。
+        const qrError = existing ? null : getQrError(q)
         if (qrError === 'QR_USED') return { error: 'MSG-22：このQRコードは受付済みです。' }
         if (qrError) return { error: 'MSG-10：QRコードの有効期限が切れています。' }
       }
@@ -60,11 +64,10 @@ export async function POST(req: NextRequest) {
       if (!isReservationActive(reservation)) return { error: '予約情報が無効です' }
       const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
       if (reservation.diveDate !== today) return { error: '本日の予約ではないため受付できません。' }
-      const existing = roster.find((item) => item.questionnaireId === q.id)
       if (existing) {
         if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
         // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
-        return { ok: true, entry: existing, alreadyExists: true, visit: await countVisit(q.id) }
+        return { ok: true, entry: existing, alreadyExists: true, visit: await countVisit(q.id, roster) }
       }
       // 氏名・電話の一致だけでは別人を紐付けるおそれがあるため、本人確認済みの顧客IDだけを使う。
       const customerId = hasConfirmedCustomer(q) ? q.customerId ?? '' : ''
@@ -79,7 +82,8 @@ export async function POST(req: NextRequest) {
       const savedEntry = await store.addRoster(entry)
       // 手動照合でも名簿に追加された問診は再受付不可とする。
       if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
-      return { ok: true, entry: savedEntry ?? entry, visit: await countVisit(q.id) }
+      const saved = savedEntry ?? entry
+      return { ok: true, entry: saved, visit: await countVisit(q.id, [...roster, saved]) }
     })
     if (result.error) {
       const errorMessage = result.error

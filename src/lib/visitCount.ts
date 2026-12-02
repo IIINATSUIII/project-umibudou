@@ -55,18 +55,30 @@ export interface VisitCountStore {
 export type CheckinVisitResult = 'counted' | 'already_counted' | 'not_checked_in' | 'unconfirmed'
 
 /**
+ * 呼び出し側が同じ書込ロックの中で読み終えたデータ。渡したものは読み直さない。
+ * Sheets は1回の読取が共有の読取枠（Issue #68）を使うため、受付のたびに全シートを読み直さないようにする。
+ * 顧客は加算の直前に必ず読み直す（同じロック内の先行処理で更新されている場合があるため）。
+ */
+export interface KnownCheckinData {
+  questionnaires?: QuestionnaireData[]
+  reservations?: Reservation[]
+  roster?: RosterEntry[]
+}
+
+/**
  * 名簿追加と本人確認の両方が揃った問診票について、来店回数を1回だけ加算する（JSON・Sheets用）。
  * 名簿追加と本人確認のどちらからも呼ぶ。PostgreSQL は同じ判定を1トランザクションで行う。
  */
 export async function recordCheckinVisitInLock(
   store: VisitCountStore,
   questionnaireId: string,
+  known: KnownCheckinData = {},
 ): Promise<CheckinVisitResult> {
   const [questionnaires, reservations, customers, roster] = await Promise.all([
-    store.getQuestionnaires(),
-    store.getReservations(),
+    known.questionnaires ?? store.getQuestionnaires(),
+    known.reservations ?? store.getReservations(),
     store.getCustomers(),
-    store.getRoster(),
+    known.roster ?? store.getRoster(),
   ])
   const questionnaire = questionnaires.find((item) => item.id === questionnaireId)
   if (!questionnaire || !hasConfirmedCustomer(questionnaire)) return 'unconfirmed'

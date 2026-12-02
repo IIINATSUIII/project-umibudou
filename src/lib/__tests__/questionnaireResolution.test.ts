@@ -10,6 +10,7 @@ const memory = vi.hoisted(() => ({
   lockDepth: 0,
   lockCalls: 0,
   failCustomerUpdateAfterWrite: false,
+  failVisitUpdate: false,
 }))
 
 vi.mock('@/lib/dataStore', () => ({
@@ -39,6 +40,10 @@ vi.mock('@/lib/dataStore', () => ({
     },
     updateCustomer: async (id: string, delta: Partial<Customer>) => {
       if (!memory.lockDepth) throw new Error('customer update escaped the shared write lock')
+      if (memory.failVisitUpdate && delta.visitCount !== undefined) {
+        memory.failVisitUpdate = false
+        throw new Error('visit count update failed')
+      }
       const customer = memory.customers.find((item) => item.id === id)!
       Object.assign(customer, delta)
       if (memory.failCustomerUpdateAfterWrite) {
@@ -102,6 +107,7 @@ beforeEach(() => {
   memory.lockDepth = 0
   memory.lockCalls = 0
   memory.failCustomerUpdateAfterWrite = false
+  memory.failVisitUpdate = false
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 
@@ -137,4 +143,18 @@ it('retries after a lost response without double-counting the reservation', asyn
   expect(memory.customers[0].visitCount).toBe(1)
   expect(JSON.parse(memory.customers[0].countedReservationIds ?? '[]')).toEqual(['R-1'])
   expect(memory.questionnaires[0].staffReviewStatus).toBe('確認済')
+})
+
+it('retries count the visit when only the final visit update failed after the review was saved', async () => {
+  memory.roster = [{ id: 'L-1', questionnaireId: 'Q-1', reservationId: 'R-1', customerId: '' } as RosterEntry]
+  memory.failVisitUpdate = true
+
+  expect((await call('C-1')).status).toBe(500)
+  expect(memory.questionnaires[0].staffReviewStatus).toBe('確認済')
+  expect(memory.customers[0].visitCount).toBe(0)
+
+  expect((await call('C-1')).status).toBe(200)
+  expect(memory.customers[0].visitCount).toBe(1)
+  expect((await call('C-1')).status).toBe(200)
+  expect(memory.customers[0].visitCount).toBe(1)
 })

@@ -40,7 +40,8 @@ export class SubmissionValidationError extends Error {
  * 問診の保存済みスナップショットから不足する処理を再開する。
  * 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
  * 来店回数は問診では加算せず、当日受付（名簿追加）で加算する（docs/13、Issue #96）。
- * 同じ問診からの反映内容は毎回同じになるため、再試行しても結果は変わらない。
+ * 途中で失敗した問診（submissionState が complete でない）は、再試行で台帳への反映をやり直す。
+ * 顧客に紐付いて完了済みの問診を再保存しても台帳は変えない（スタッフが直した値を古い問診で戻さないため）。
  */
 export async function saveSubmission(
   reservation: Reservation,
@@ -55,6 +56,7 @@ export async function saveSubmission(
         throw new SubmissionValidationError(fields)
     }
     let customers = await store.getCustomers()
+    const alreadyApplied = existingQ?.submissionState === 'complete' && Boolean(existingQ.customerId)
     let q = existingQ
     if (!q) {
       const answers = normalizeQuestionnaireExperience(input)
@@ -121,7 +123,7 @@ export async function saveSubmission(
       const customer = customers.find((c) => c.id === customerId)
       if (!customer) {
         await store.addCustomer(newCustomerFromQuestionnaire(q, customerId))
-      } else {
+      } else if (!alreadyApplied) {
         await store.updateCustomer(customer.id, {
           ...autoLinkedCustomerUpdate(customer, q, all),
           updatedAt: nextUpdatedAt(customer.updatedAt),

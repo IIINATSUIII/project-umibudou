@@ -132,3 +132,10 @@ it('本人確認待ちで顧客IDのない問診は、再保存しても台帳�
   expect(memory.customers).toHaveLength(1)
   expect(memory.customers[0].visitCount).toBe(2)
 })
+it('完了済みの問診をスタッフが再保存しても、スタッフが直した台帳を古い問診で戻さない', async () => {
+  await saveSubmission(memory.reservations[0],validAnswers)
+  Object.assign(memory.customers[0],{healthNotes:'スタッフ確認済みのメモ',updatedAt:'2026-10-06T09:00:00.000Z'})
+  await saveSubmission(memory.reservations[0],validAnswers)
+  expect(memory.customers).toHaveLength(1)
+  expect(memory.customers[0]).toMatchObject({healthNotes:'スタッフ確認済みのメモ',updatedAt:'2026-10-06T09:00:00.000Z'})
+})

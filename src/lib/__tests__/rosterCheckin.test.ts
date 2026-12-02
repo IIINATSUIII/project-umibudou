@@ -184,8 +184,30 @@ describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）
     expect(memory.roster).toHaveLength(1)
     expect(memory.customers[0].visitCount).toBe(2)
 
-    const retry = await POST(request('手動照合'))
+    // スタッフ画面は同じ受付方法（QR読取）で再送する。使用済みQRでも名簿追加済みなら加算まで進む。
+    const retry = await POST(request())
+    expect(retry.status).toBe(200)
     expect(await retry.json()).toMatchObject({ alreadyExists: true, visit: 'counted' })
+    expect(memory.customers[0].visitCount).toBe(3)
+  })
+
+  it('名簿に追加されていない使用済みQRは、これまでどおり受付済みとして拒否する', async () => {
+    memory.questionnaires[0].qrUsed = true
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(409)
+    expect(memory.roster).toHaveLength(0)
+    expect(memory.updateCustomer).not.toHaveBeenCalled()
+  })
+
+  it('受付1件でのシート読み取りは、問診・予約・名簿・顧客を1回ずつに抑える', async () => {
+    await POST(request())
+
+    expect(memory.getQuestionnaires).toHaveBeenCalledTimes(1)
+    expect(memory.getReservations).toHaveBeenCalledTimes(1)
+    expect(memory.getRoster).toHaveBeenCalledTimes(1)
+    expect(memory.getCustomers).toHaveBeenCalledTimes(1)
     expect(memory.customers[0].visitCount).toBe(3)
   })
 
