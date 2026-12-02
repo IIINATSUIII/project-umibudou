@@ -8,8 +8,14 @@ import {
   validateQuestionnaireExperience,
   normalizeQuestionnaireExperience,
 } from './questionnaireExperience'
-import { findExistingCustomer, nextCustomerId, type CustomerSource } from './customerRegistration'
-import { isReservationRepresentative } from './customerMatching'
+import { nextCustomerId } from './customerRegistration'
+import {
+  isReservationRepresentative,
+  matchCustomer,
+  profileChangeNote,
+  reviewNote,
+  type MatchSource,
+} from './customerMatching'
 import {
   autoLinkedCustomerUpdate,
   newCustomerFromQuestionnaire,
@@ -38,7 +44,7 @@ export class SubmissionValidationError extends Error {
 }
 /**
  * 問診の保存済みスナップショットから不足する処理を再開する。
- * 台帳へ反映する内容は docs/12 の更新ルール（customerLedger）に従う。
+ * 顧客との照合は docs/12 の共通ルール（customerMatching）で初回保存時に決め、問診票へ記録する。
  * 来店回数は問診では加算せず、当日受付（名簿追加）で加算する（docs/13、Issue #96）。
  * 途中で失敗した問診（submissionState が complete でない）は、再試行で台帳への反映をやり直す。
  * 顧客に紐付いて完了済みの問診を再保存しても台帳は変えない（スタッフが直した値を古い問診で戻さないため）。
@@ -60,7 +66,8 @@ export async function saveSubmission(
     let q = existingQ
     if (!q) {
       const answers = normalizeQuestionnaireExperience(input)
-      const existingCustomer = findExistingCustomer(customers, answers as unknown as CustomerSource)
+      const match = matchCustomer(customers, answers as unknown as MatchSource)
+      const needsReview = match.kind === 'review' || (match.kind === 'auto' && match.profileChanges.length > 0)
       const submittedAt = new Date().toISOString()
       const automatic = [
         'id',
@@ -87,7 +94,11 @@ export async function saveSubmission(
         id: `M-${randomUUID()}`,
         reservationId: reservation.id,
         submittedAt,
-        customerId: existingCustomer?.id || nextCustomerId(customers),
+        customerId: match.kind === 'auto'
+          ? match.customer.id
+          : match.kind === 'new'
+            ? nextCustomerId(customers)
+            : undefined,
         consentAt: submittedAt,
         qrToken: generateQrToken(),
         qrIssuedAt: submittedAt,
@@ -96,6 +107,12 @@ export async function saveSubmission(
         doctorClearance: '',
         staffCheckStatus: '未確認',
         staffCheckNote: '',
+        staffReviewStatus: needsReview ? '要対応' : '未確認',
+        staffReviewNotes: match.kind === 'review'
+          ? reviewNote(match)
+          : match.kind === 'auto' && needsReview
+            ? profileChangeNote(match.customer.id, match.profileChanges)
+            : '',
         submissionState: 'pending',
       } as unknown as QuestionnaireData
       await store.addQuestionnaire(q)
@@ -110,14 +127,25 @@ export async function saveSubmission(
       await store.updateQuestionnaire(q.id, qr)
       q = { ...q, ...qr }
     }
-    // 顧客IDのない保存済み問診（旧データ・途中保存）は、ここで反映先を決めて先に問診へ記録する。
+    // 顧客IDのない保存済み問診（旧データ・途中保存）は、照合ルールで反映先を決めて先に問診へ記録する。
     // 再試行しても同じ顧客IDで再開できるようにするため。本人確認待ちの問診はスタッフが受付画面で選ぶ。
     if (!q.customerId && q.staffReviewStatus !== '要対応') {
-      const linkedId =
-        findExistingCustomer(customers, q as unknown as CustomerSource)?.id || nextCustomerId(customers)
-      await store.updateQuestionnaire(q.id, { customerId: linkedId })
-      q = { ...q, customerId: linkedId }
+      const match = matchCustomer(customers, q as unknown as MatchSource)
+      const link: Partial<QuestionnaireData> = match.kind === 'review'
+        ? { staffReviewStatus: '要対応', staffReviewNotes: reviewNote(match) }
+        : {
+            customerId: match.kind === 'auto' ? match.customer.id : nextCustomerId(customers),
+            ...(match.kind === 'auto' && match.profileChanges.length > 0
+              ? {
+                  staffReviewStatus: '要対応',
+                  staffReviewNotes: profileChangeNote(match.customer.id, match.profileChanges),
+                }
+              : {}),
+          }
+      await store.updateQuestionnaire(q.id, link)
+      q = { ...q, ...link }
     }
+    // 本人確認待ち（顧客ID空欄）の問診は、スタッフが反映先を決めるまで台帳を変更しない。
     const customerId = q.customerId
     if (customerId) {
       const customer = customers.find((c) => c.id === customerId)

@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach } from 'vitest'
-import { HEADERS, LEGACY_RESERVATION_HEADERS, LEGACY_QUESTIONNAIRE_HEADERS, assertQuestionnaireAliases, normalizeQuestionnaireForMigration } from '../storeSchema'
+import { HEADERS, LEGACY_RESERVATION_HEADERS, LEGACY_QUESTIONNAIRE_HEADERS, assertQuestionnaireAliases, normalizeQuestionnaire, normalizeQuestionnaireForMigration } from '../storeSchema'
 const mock=vi.hoisted(()=>({values:{} as Record<string,string[][]>,requests:[] as unknown[],backupCount:0}))
 vi.mock('googleapis',()=>({google:{
   auth:{GoogleAuth:class {}},
@@ -184,4 +184,17 @@ it('矛盾エラーに個人情報・健康情報の値を含めない', () => {
   try { assertQuestionnaireAliases(record) } catch (error) { message = (error as Error).message }
   expect(message).toContain('staffCheckNote / staffReviewNotes')
   expect(message).not.toContain('private-note')
+})
+
+it('健康確認の列がある行では、本人確認の状態・メモを健康確認へ流用しない', () => {
+  expect(normalizeQuestionnaire({
+    id: 'M-8', reservationId: 'R-8', staffCheckStatus: '', staffCheckNote: '',
+    staffReviewStatus: '要対応', staffReviewNotes: '連絡先だけが一致する顧客がいます',
+  })).toMatchObject({ staffCheckStatus: '未確認', staffCheckNote: '', staffReviewStatus: '要対応' })
+})
+
+it('健康確認の列がない旧データは、旧名の列から健康確認の状態を読む', () => {
+  expect(normalizeQuestionnaire({
+    id: 'M-9', reservationId: 'R-9', staffReviewStatus: '確認済', staffReviewNotes: '許可書確認済み',
+  })).toMatchObject({ staffCheckStatus: '確認済', staffCheckNote: '許可書確認済み' })
 })

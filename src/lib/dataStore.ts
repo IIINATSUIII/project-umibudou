@@ -72,6 +72,8 @@ export interface DataStore {
   resolveQuestionnaireForCustomer?(questionnaireId: string, customerId: string): Promise<QuestionnaireResolutionResult>
   /** 名簿追加済み・本人確認済みの問診票について来店回数を1回だけ加算する（Issue #96）。未実装のストアは lib/visitCount を共有ロック内で使う。 */
   recordCheckinVisit?(questionnaireId: string): Promise<CheckinVisitResult>
+  /** 本人確認の結果、別人と判断した問診を新規顧客として登録する（PostgreSQLのみ。旧ストアはAPI側で処理） */
+  registerQuestionnaireAsNewCustomer?(questionnaireId: string): Promise<QuestionnaireResolutionResult>
 }
 
 export const USE_SHEETS = !!(

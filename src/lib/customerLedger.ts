@@ -159,7 +159,7 @@ export function newCustomerFromQuestionnaire(questionnaire: QuestionnaireData, i
 }
 
 /**
- * 問診から既存顧客へ自動で反映するときの更新差分。
+ * 自動紐付け（照合ルールで3点一致）したときの更新差分。
  * プロフィールは台帳が空欄の項目だけ補完し、スタッフが直した値や台帳と違う連絡先は上書きしない。
  */
 export function autoLinkedCustomerUpdate(
