@@ -2,17 +2,59 @@
 
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  ClipboardCheck,
+  Loader2,
+  QrCode,
+  RefreshCw,
+  Search,
+  UserCheck,
+  UserPlus,
+  XCircle,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import AppShell from '@/components/AppShell'
 import StaffQuestionnaireCheck from '@/components/StaffQuestionnaireCheck'
-import Navigation from '@/components/Navigation'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth } from '@/lib/authContext'
-import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations } from '@/lib/api'
+import {
+  addRoster,
+  fetchCustomers,
+  fetchQuestionnaireById,
+  fetchQuestionnaires,
+  fetchReservations,
+} from '@/lib/api'
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
-import { describeReasons, findCustomerCandidates, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+import {
+  describeReasons,
+  findCustomerCandidates,
+  PENDING_NEW_CUSTOMER_NOTE,
+} from '@/lib/customerMatching'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Input, Select } from '@/components/ui/input'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 /** 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済み）。続きから登録し直せる */
 function isPendingNewCustomer(questionnaire: QuestionnaireData): boolean {
@@ -40,12 +82,17 @@ const HEALTH_FLAGS: [keyof QuestionnaireData, string][] = [
   ['alcoholToday', '当日飲酒'],
   ['alcoholLastNight', '前日飲酒'],
 ]
+
 type Detector = {
   detect(video: HTMLVideoElement): Promise<{ rawValue?: string }[]>
 }
 type DetectorWindow = Window & {
   BarcodeDetector?: new (options?: { formats: string[] }) => Detector
 }
+
+type ConfirmResolve =
+  | { type: 'existing'; customer: Customer }
+  | { type: 'new' }
 
 function ScanContent() {
   const user = useAuth()
@@ -55,9 +102,8 @@ function ScanContent() {
   const streamRef = useRef<MediaStream | null>(null)
   const initialLookupRef = useRef('')
   const lookupSequenceRef = useRef(0)
-  const [query, setQuery] = useState(
-    searchParams.get('token') ?? searchParams.get('id') ?? ''
-  )
+
+  const [query, setQuery] = useState(searchParams.get('token') ?? searchParams.get('id') ?? '')
   const [questionnaires, setQuestionnaires] = useState<QuestionnaireData[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
   const [result, setResult] = useState<QuestionnaireData | null>(null)
@@ -66,6 +112,7 @@ function ScanContent() {
   const [customerLoadError, setCustomerLoadError] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [resolveError, setResolveError] = useState('')
+  const [confirmResolve, setConfirmResolve] = useState<ConfirmResolve | null>(null)
   const [candidates, setCandidates] = useState<QuestionnaireData[]>([])
   const [error, setError] = useState('')
   const [cameraError, setCameraError] = useState('')
@@ -74,14 +121,11 @@ function ScanContent() {
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
   const [inboxRevision, setInboxRevision] = useState(0)
-  const [checkInMethod, setCheckInMethod] = useState<'QR読取' | '手動照合'>(
-    '手動照合'
-  )
+  const [checkInMethod, setCheckInMethod] = useState<'QR読取' | '手動照合'>('手動照合')
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む
       const [qs, rs] = await Promise.all([
         fetchQuestionnaires({ fresh: true }),
         fetchReservations({ fresh: true }),
@@ -89,9 +133,7 @@ function ScanContent() {
       const today = new Date().toLocaleDateString('sv-SE', {
         timeZone: 'Asia/Tokyo',
       })
-      const ids = new Set(
-        rs.filter((r) => r.diveDate === today).map((r) => r.id)
-      )
+      const ids = new Set(rs.filter((r) => r.diveDate === today).map((r) => r.id))
       setQuestionnaires(qs.filter((q) => ids.has(q.reservationId)))
       setReservations(rs)
       setError('')
@@ -101,6 +143,7 @@ function ScanContent() {
       setLoading(false)
     }
   }, [])
+
   useEffect(() => {
     if (user === undefined) return
     if (!user) {
@@ -129,17 +172,20 @@ function ScanContent() {
       let found = questionnaires.find((item) => item.qrToken === q)
       if (method === 'QR読取') {
         try {
-          const response = await fetch(`/api/questionnaires/checkin?token=${encodeURIComponent(q)}`, {
-            cache: 'no-store',
-          })
-          const data = await response.json().catch(() => ({})) as {
+          const response = await fetch(
+            `/api/questionnaires/checkin?token=${encodeURIComponent(q)}`,
+            { cache: 'no-store' }
+          )
+          const data = (await response.json().catch(() => ({}))) as {
             error?: string
             questionnaire?: QuestionnaireData
             reservation?: Reservation
           }
           if (lookupSequence !== lookupSequenceRef.current) return
           if (!response.ok || !data.questionnaire || !data.reservation) {
-            setError(data.error ?? '受付情報を確認できませんでした。時間をおいて再度お試しください。')
+            setError(
+              data.error ?? '受付情報を確認できませんでした。時間をおいて再度お試しください。'
+            )
             return
           }
           found = data.questionnaire
@@ -177,6 +223,7 @@ function ScanContent() {
     },
     [questionnaires]
   )
+
   useEffect(() => {
     const initial = searchParams.get('token') ?? searchParams.get('id')
     if (!initial) {
@@ -195,9 +242,7 @@ function ScanContent() {
     setCameraError('')
     const DetectorClass = (window as DetectorWindow).BarcodeDetector
     if (!DetectorClass) {
-      setCameraError(
-        'このブラウザはQR読取に対応していません。手動検索をご利用ください。'
-      )
+      setCameraError('このブラウザはQR読取に対応していません。手動検索をご利用ください。')
       return
     }
     try {
@@ -207,16 +252,16 @@ function ScanContent() {
       streamRef.current = stream
       setCameraOn(true)
     } catch {
-      setCameraError(
-        'カメラを起動できませんでした。権限を確認するか、手動検索をご利用ください。'
-      )
+      setCameraError('カメラを起動できませんでした。権限を確認するか、手動検索をご利用ください。')
     }
   }
+
   function stopCamera() {
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
     setCameraOn(false)
   }
+
   useEffect(() => {
     if (!cameraOn || !streamRef.current || !videoRef.current) return
     const video = videoRef.current
@@ -251,6 +296,7 @@ function ScanContent() {
       video.srcObject = null
     }
   }, [cameraOn, lookup])
+
   useEffect(() => () => stopCamera(), [])
 
   function manualSearch(e: React.FormEvent) {
@@ -263,9 +309,7 @@ function ScanContent() {
       setResult(null)
       return
     }
-    const exact = questionnaires.find(
-      (q) => q.qrToken === term || q.id === term
-    )
+    const exact = questionnaires.find((q) => q.qrToken === term || q.id === term)
     if (exact) {
       lookup(term, exact.qrToken === term ? 'QR読取' : '手動照合')
       return
@@ -279,15 +323,16 @@ function ScanContent() {
       setError('MSG-11：該当する問診情報が見つかりません。')
       setCandidates([])
       setResult(null)
-    } else if (found.length === 1)
+    } else if (found.length === 1) {
       lookup(found[0].qrToken || found[0].id, '手動照合')
-    else {
+    } else {
       setCheckInMethod('手動照合')
       setError('候補から問診情報を選択してください。')
       setCandidates(found)
       setResult(null)
     }
   }
+
   async function handleAdd() {
     if (!result) return
     setAdding(true)
@@ -299,12 +344,18 @@ function ScanContent() {
       })
       setAdded(true)
       setResult({ ...result, qrUsed: true })
-      setInboxRevision(value => value + 1)
-      setQuestionnaires((current) => current.map((item) =>
-        item.id === result.id ? { ...item, qrUsed: true } : item,
-      ))
-    } catch (error) {
-      setError(error instanceof Error ? error.message : '名簿への追加に失敗しました。時間をおいて再度お試しください。')
+      setInboxRevision((value) => value + 1)
+      setQuestionnaires((current) =>
+        current.map((item) => (item.id === result.id ? { ...item, qrUsed: true } : item))
+      )
+      toast.success(`${result.lastName} ${result.firstName} 様を名簿に追加しました`)
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '名簿への追加に失敗しました。時間をおいて再度お試しください。'
+      setError(msg)
+      toast.error(msg)
     } finally {
       setAdding(false)
     }
@@ -320,7 +371,6 @@ function ScanContent() {
     setResolveError('')
     setCustomerLoadError(false)
     try {
-      // 新しく提出された問診も取得し、mainの既存QR照合で予約状態を再確認する。
       const current = await fetchQuestionnaireById(id)
       if (sequence !== lookupSequenceRef.current) return
       if (!current.qrToken) throw new Error('受付QRが見つかりませんでした。')
@@ -341,335 +391,541 @@ function ScanContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ questionnaireId: result.id, ...body }),
       })
-      const data = await response.json() as { error?: string; questionnaire?: QuestionnaireData }
+      const data = (await response.json()) as {
+        error?: string
+        questionnaire?: QuestionnaireData
+      }
       if (!response.ok) throw new Error(data.error ?? '顧客台帳への反映に失敗しました。')
-      const updated = data.questionnaire ?? await fetchQuestionnaireById(result.id)
+      const updated = data.questionnaire ?? (await fetchQuestionnaireById(result.id))
       setResult(updated)
       setSelectedCustomerId(initialCustomerId(updated))
-      setQuestionnaires((prev) => prev.map((q) => q.id === updated.id ? updated : q))
+      setQuestionnaires((prev) => prev.map((q) => (q.id === updated.id ? updated : q)))
+      toast.success('顧客台帳へ反映しました')
     } catch (err) {
-      setResolveError(err instanceof Error ? err.message : '顧客台帳への反映に失敗しました。')
+      const msg = err instanceof Error ? err.message : '顧客台帳への反映に失敗しました。'
+      setResolveError(msg)
+      toast.error(msg)
     } finally {
       setResolving(false)
     }
   }
 
-  async function resolveExistingCustomer() {
+  function requestResolveExisting() {
     if (!result || result.staffReviewStatus !== '要対応' || !selectedCustomerId) return
     const customer = customers.find((item) => item.id === selectedCustomerId)
     if (!customer) {
       setResolveError('顧客を選択してください。')
       return
     }
-    const guestName = `${result.lastName} ${result.firstName}`
-    const customerName = `${customer.lastName} ${customer.firstName}`
-    if (!window.confirm(
-      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。氏名・連絡先・健康情報を問診の内容で更新し、この予約の来店回数を一度だけ加算します。よろしいですか？`
-    )) return
-    await submitResolution({ customerId: customer.id })
+    setConfirmResolve({ type: 'existing', customer })
   }
 
-  async function registerAsNewCustomer() {
-    if (!result || result.staffReviewStatus !== '要対応' || (result.customerId && !isPendingNewCustomer(result))) return
-    if (!window.confirm(
-      `${result.lastName} ${result.firstName} 様は既存の顧客とは別人として、新しい顧客を台帳に登録します。よろしいですか？`
-    )) return
-    await submitResolution({ createCustomer: true })
+  function requestRegisterNew() {
+    if (
+      !result ||
+      result.staffReviewStatus !== '要対応' ||
+      (result.customerId && !isPendingNewCustomer(result))
+    )
+      return
+    setConfirmResolve({ type: 'new' })
   }
 
-  const matchCandidates = result && result.staffReviewStatus === '要対応'
-    ? findCustomerCandidates(customers, result)
-    : []
+  const matchCandidates =
+    result && result.staffReviewStatus === '要対応'
+      ? findCustomerCandidates(customers, result)
+      : []
   const candidateIds = new Set(matchCandidates.map(({ customer }) => customer.id))
   const otherCustomers = customers.filter((customer) => !candidateIds.has(customer.id))
 
-  const reservation =
-    result && reservations.find((r) => r.id === result.reservationId)
-  const alerts = result
-    ? HEALTH_FLAGS.filter(([key]) => result[key] === true)
-    : []
-  if (user === undefined || loading)
+  const reservation = result && reservations.find((r) => r.id === result.reservationId)
+  const alerts = result ? HEALTH_FLAGS.filter(([key]) => result[key] === true) : []
+
+  if (user === undefined || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">
-        読み込み中…
-      </div>
-    )
-  return (
-    <div className="min-h-screen">
-      <Navigation />
-      <main className="max-w-lg mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-bold text-gray-800 flex-1">
-            📷 QRコード読取・問診確認
-          </h1>
-          <button
-            onClick={load}
-            className="text-xs border rounded-lg px-2 py-1"
-          >
-            更新
-          </button>
+      <AppShell title="QR受付">
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Skeleton className="h-80 rounded-xl lg:col-span-5" />
+          <Skeleton className="h-80 rounded-xl lg:col-span-7" />
         </div>
-        <CheckinInbox onSelect={selectIncoming} disabled={adding || resolving} refreshKey={inboxRevision} />
-        <MobileCheckinSetup />
-        <section className="bg-white rounded-xl border p-4 space-y-3">
-          <button
-            onClick={cameraOn ? stopCamera : startCamera}
-            className="w-full bg-ocean-600 text-white py-3 rounded-lg font-medium"
-          >
-            {cameraOn ? 'カメラを停止' : '📷 カメラを起動'}
-          </button>
-          {cameraOn && (
-            <video
-              ref={videoRef}
-              muted
-              playsInline
-              className="w-full rounded-lg bg-black aspect-video object-cover"
-            />
-          )}
-          {cameraError && (
-            <p className="text-sm text-orange-700 bg-orange-50 p-3 rounded-lg">
-              {cameraError}
-            </p>
-          )}
-          <form onSubmit={manualSearch} className="flex gap-2">
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="氏名・電話番号・QRトークン"
-              className="flex-1 border rounded-lg px-3 py-2 text-sm"
-            />
-            <button className="bg-gray-700 text-white px-4 rounded-lg text-sm">
-              検索
-            </button>
-          </form>
-          <p className="text-xs text-gray-500">
-            当日分の問診を事前ロード済み。QR読取時は最新の問診・予約状態をサーバーで照合します。
-          </p>
-        </section>
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
-            {error}
-          </div>
-        )}
-        {candidates.length > 0 && (
-          <section className="bg-white rounded-xl border divide-y">
-            {candidates.map((q) => (
-              <button
-                key={q.id}
-                onClick={() => lookup(q.qrToken || q.id)}
-                className="w-full text-left p-3 hover:bg-gray-50"
-              >
-                <b>
-                  {q.lastName} {q.firstName}
-                </b>
-                <span className="ml-3 text-sm text-gray-500">{q.phone}</span>
-              </button>
-            ))}
-          </section>
-        )}
-        {result && (
-          <section className="space-y-4">
-            {reservation?.cancellationRequestStatus === 'pending' && (
-              <div role="alert" className="bg-rose-50 border border-rose-300 rounded-xl p-4 text-sm text-rose-900">
-                <p className="font-semibold">この予約にはお客様からのキャンセル申請があります（未対応）</p>
-                <p className="mt-1">参加されるか本人に確認してから受付してください。参加しない場合は予約管理で申請を承認してください。</p>
-              </div>
-            )}
-            {result.staffReviewStatus === '要対応' && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
-                <p className="text-sm text-amber-900">
-                  {result.staffReviewNotes || 'この問診票は本人確認が必要です。内容を確認してください。'}
-                </p>
-                <div>
-                  <label htmlFor="review-customer" className="block text-sm font-medium text-amber-950 mb-1">
-                    本人確認後、反映する顧客を選択
-                  </label>
-                  <select id="review-customer" value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
-                    disabled={resolving || customerLoadError}
-                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800">
-                    <option value="">顧客IDを選択してください</option>
-                    {matchCandidates.length > 0 && (
-                      <optgroup label="照合候補（一致度の高い順）">
-                        {matchCandidates.map(({ customer, reasons }) => (
-                          <option key={customer.id} value={customer.id}>
-                            {customer.id} · {customer.lastName} {customer.firstName} · {customer.birthDate || '生年月日なし'} · {describeReasons(reasons)}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    <optgroup label="その他の顧客">
-                      {otherCustomers.map((customer) => (
-                        <option key={customer.id} value={customer.id}>
-                          {customer.id} · {customer.lastName} {customer.firstName} · {customer.phone}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <p className="mt-1 text-xs text-amber-900">
-                    氏名・生年月日・連絡先をご本人に確認してから選んでください。
-                  </p>
-                </div>
-                {customerLoadError && (
-                  <p role="alert" className="text-sm text-red-700">顧客一覧を取得できませんでした。ページを再読み込みしてください。</p>
-                )}
-                {resolveError && <p role="alert" className="text-sm text-red-700">{resolveError}</p>}
-                <button onClick={() => void resolveExistingCustomer()}
-                  disabled={resolving || !selectedCustomerId || customerLoadError}
-                  className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50">
-                  {resolving ? '顧客台帳へ反映中…' : '本人確認して顧客台帳へ反映'}
-                </button>
-                {(!result.customerId || isPendingNewCustomer(result)) && (
-                  <button onClick={() => void registerAsNewCustomer()}
-                    disabled={resolving}
-                    className="w-full rounded-lg border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
-                    別人のため新規顧客として登録
-                  </button>
-                )}
-              </div>
-            )}
-            {result.staffReviewStatus === '確認済' && (
-              <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-sm text-green-800">
-                {result.staffReviewNotes || '本人確認済みで、顧客台帳へ反映されています。'}
-              </div>
-            )}
-            {alerts.length > 0 && (
-              <div className="bg-red-50 border-2 border-red-300 rounded-xl p-4">
-                <p className="font-bold text-red-700 mb-2">⚠️ 要注意項目</p>
-                <ul className="text-sm text-red-700 space-y-1">
-                  {alerts.map(([, label]) => (
-                    <li key={label}>
-                      ・{label}
-                      {label === '服薬中' && result.medicationName
-                        ? `（${result.medicationName}）`
-                        : ''}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <div className="bg-white rounded-xl border overflow-hidden">
-              <div className="bg-ocean-600 text-white px-4 py-3">
-                <p className="font-bold text-lg">
-                  {result.lastName} {result.firstName}
-                </p>
-                <p className="text-sm opacity-80">
-                  {result.lastNameKana} {result.firstNameKana}
-                </p>
-              </div>
-              <div className="p-4 grid grid-cols-2 gap-3">
-                <I label="生年月日" value={result.birthDate} />
-                <I label="電話番号" value={result.phone} />
-                <I
-                  label="体調"
-                  value={
-                    result.condition === 'good'
-                      ? '😊 良い'
-                      : result.condition === 'normal'
-                        ? '😐 普通'
-                        : '😔 悪い'
-                  }
-                />
-                <I
-                  label="睡眠時間"
-                  value={
-                    result.sleepCategory ||
-                    (result.sleepHours == null
-                      ? '未回答'
-                      : `${result.sleepHours}時間`)
-                  }
-                />
-                <I
-                  label="Cカード"
-                  value={
-                    result.hasCCard
-                      ? `${result.cCardType}（${result.cCardOrg}）`
-                      : 'なし'
-                  }
-                />
-                <I
-                  label="総本数"
-                  value={
-                    result.totalDives == null
-                      ? '未回答'
-                      : `${result.totalDives}本`
-                  }
-                />
-                <I
-                  label="フライト予定"
-                  value={result.flightWithin48h ? 'あり' : 'なし'}
-                />
-                <I
-                  label="前回のダイブ"
-                  value={
-                    result.lastDivePeriod || result.lastDiveDate || '未回答'
-                  }
-                />
-                <I label="体調の詳細" value={result.conditionDetails || '－'} />
-                <I
-                  label="医師許可書（自己申告）"
-                  value={
-                    result.medicalCertificate === undefined
-                      ? '未回答'
-                      : result.medicalCertificate
-                        ? 'あり'
-                        : 'なし'
-                  }
-                />
-                <I
-                  label="許可書（スタッフ確認）"
-                  value={result.doctorClearance || '未確認'}
-                />
-                <I label="予約コース" value={reservation?.courseName ?? '-'} />
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border p-4 text-sm space-y-1">
-              <p>住所：{result.address}</p>
-              <p>
-                緊急連絡先：{result.emergencyName}（{result.emergencyRelation}）{' '}
-                {result.emergencyPhone}
-              </p>
-              <p>
-                同意：リスク {result.agreeRisk ? '✅' : '❌'} ／医療処置{' '}
-                {result.agreeMedical ? '✅' : '❌'} ／写真{' '}
-                {result.agreePhoto ? '✅' : '⬜'}
-              </p>
-            </div>
-            <StaffQuestionnaireCheck
-              key={result.id}
-              questionnaire={result}
-              onSaved={(updated) => {
-                setResult(updated)
-                setQuestionnaires((prev) =>
-                  prev.map((q) => (q.id === updated.id ? updated : q))
-                )
-              }}
-            />
-            <button
-              disabled={adding || added}
-              onClick={handleAdd}
-              className="w-full bg-green-600 disabled:bg-gray-300 text-white py-3 rounded-lg font-medium"
-            >
-              {adding
-                ? '追加中…'
-                : added
-                  ? '✅ 名簿に追加しました'
-                  : '名簿へ追加'}
-            </button>
-          </section>
-        )}
-      </main>
-    </div>
-  )
-}
-function I({ label, value }: { label: string; value: string }) {
+      </AppShell>
+    )
+  }
+
   return (
-    <div>
-      <p className="text-xs text-gray-500">{label}</p>
-      <p className="text-sm font-medium text-gray-800">{value}</p>
+    <AppShell
+      title="QR受付"
+      subtitle="QR読取・問診確認"
+      actions={
+        <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>更新</span>
+        </Button>
+      }
+    >
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        {/* 左カラム (5/12): 受付待ち・QR読取・スマホ準備 */}
+        <div className="space-y-4 lg:col-span-5">
+          <CheckinInbox
+            onSelect={selectIncoming}
+            disabled={adding || resolving}
+            refreshKey={inboxRevision}
+          />
+
+          <Card className="rounded-xl shadow-none">
+            <CardHeader className="border-b border-slate-100 px-4 py-3">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <QrCode className="h-4 w-4 text-ocean-600" />
+                <span>QR読取・手動検索</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3">
+              <Button
+                type="button"
+                variant={cameraOn ? 'destructiveOutline' : 'default'}
+                size="lg"
+                onClick={cameraOn ? stopCamera : startCamera}
+                className="w-full"
+              >
+                {cameraOn ? (
+                  <>
+                    <CameraOff className="h-4 w-4" />
+                    <span>カメラを停止</span>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="h-4 w-4" />
+                    <span>カメラを起動</span>
+                  </>
+                )}
+              </Button>
+
+              {cameraOn && (
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="aspect-video w-full rounded-lg bg-slate-900 object-cover"
+                />
+              )}
+
+              {cameraError && (
+                <Alert variant="warning">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription className="text-xs">{cameraError}</AlertDescription>
+                </Alert>
+              )}
+
+              <form onSubmit={manualSearch} className="flex gap-2">
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="氏名・電話番号・QRトークン"
+                  className="flex-1"
+                />
+                <Button type="submit" variant="secondary">
+                  <Search className="h-4 w-4" />
+                  <span>検索</span>
+                </Button>
+              </form>
+
+              <p className="text-xs text-slate-500">
+                当日分の問診を事前ロード済み。QR読取時は最新の問診・予約状態をサーバーで照合します。
+              </p>
+            </CardContent>
+          </Card>
+
+          {error && (
+            <Alert variant="destructive" role="alert">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          {candidates.length > 0 && (
+            <Card className="overflow-hidden rounded-xl shadow-none">
+              <CardHeader className="border-b border-slate-100 px-4 py-2.5">
+                <CardTitle className="text-xs font-semibold text-slate-500">
+                  該当候補（{candidates.length}件）
+                </CardTitle>
+              </CardHeader>
+              <div className="divide-y divide-slate-100">
+                {candidates.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => lookup(q.qrToken || q.id)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left text-sm transition-colors hover:bg-slate-50"
+                  >
+                    <span className="font-semibold text-slate-900">
+                      {q.lastName} {q.firstName}
+                    </span>
+                    <span className="font-mono text-xs text-slate-500">{q.phone}</span>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <MobileCheckinSetup />
+        </div>
+
+        {/* 右カラム (7/12): 問診確認・受付ワークスペース */}
+        <div className="space-y-4 lg:col-span-7">
+          {!result ? (
+            <Card className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border-dashed p-8 text-center shadow-none">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                <ClipboardCheck className="h-6 w-6" />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-700">問診票が選択されていません</p>
+                <p className="text-xs text-slate-500">
+                  左の「スマホからの受付待ち」から選ぶか、QR読取・手動検索で問診票を表示してください。
+                </p>
+              </div>
+            </Card>
+          ) : (
+            <section className="space-y-4">
+              {reservation?.cancellationRequestStatus === 'pending' && (
+                <Alert variant="destructive" role="alert">
+                  <AlertTriangle className="h-4 w-4" />
+                  <div>
+                    <AlertTitle>この予約にはお客様からのキャンセル申請があります（未対応）</AlertTitle>
+                    <AlertDescription className="mt-1">
+                      参加されるか本人に確認してから受付してください。参加しない場合は予約管理で申請を承認してください。
+                    </AlertDescription>
+                  </div>
+                </Alert>
+              )}
+
+              {result.staffReviewStatus === '要対応' && (
+                <Card className="rounded-xl border-amber-200 bg-amber-50/40 shadow-none">
+                  <CardHeader className="border-b border-amber-100 px-4 py-3">
+                    <CardTitle className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                      <span>本人確認が必要です</span>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-4 space-y-3">
+                    <p className="text-xs sm:text-sm text-amber-900">
+                      {result.staffReviewNotes ||
+                        'この問診票は本人確認が必要です。内容を確認してください。'}
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="review-customer"
+                        className="mb-1 block text-xs font-medium text-amber-950"
+                      >
+                        本人確認後、反映する顧客を選択
+                      </label>
+                      <Select
+                        id="review-customer"
+                        value={selectedCustomerId}
+                        onChange={(e) => setSelectedCustomerId(e.target.value)}
+                        disabled={resolving || customerLoadError}
+                        className="w-full border-amber-300"
+                      >
+                        <option value="">顧客IDを選択してください</option>
+                        {matchCandidates.length > 0 && (
+                          <optgroup label="照合候補（一致度の高い順）">
+                            {matchCandidates.map(({ customer, reasons }) => (
+                              <option key={customer.id} value={customer.id}>
+                                {customer.id} · {customer.lastName} {customer.firstName} ·{' '}
+                                {customer.birthDate || '生年月日なし'} · {describeReasons(reasons)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="その他の顧客">
+                          {otherCustomers.map((customer) => (
+                            <option key={customer.id} value={customer.id}>
+                              {customer.id} · {customer.lastName} {customer.firstName} ·{' '}
+                              {customer.phone}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </Select>
+                      <p className="mt-1 text-xs text-amber-800">
+                        氏名・生年月日・連絡先をご本人に確認してから選んでください。
+                      </p>
+                    </div>
+                    {customerLoadError && (
+                      <p role="alert" className="text-xs text-red-700">
+                        顧客一覧を取得できませんでした。ページを再読み込みしてください。
+                      </p>
+                    )}
+                    {resolveError && (
+                      <p role="alert" className="text-xs text-red-700">
+                        {resolveError}
+                      </p>
+                    )}
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Button
+                        type="button"
+                        onClick={requestResolveExisting}
+                        disabled={resolving || !selectedCustomerId || customerLoadError}
+                        className="flex-1 bg-amber-600 text-white hover:bg-amber-700"
+                      >
+                        <UserCheck className="h-4 w-4" />
+                        <span>
+                          {resolving ? '顧客台帳へ反映中…' : '本人確認して顧客台帳へ反映'}
+                        </span>
+                      </Button>
+                      {(!result.customerId || isPendingNewCustomer(result)) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={requestRegisterNew}
+                          disabled={resolving}
+                          className="flex-1 border-amber-400 bg-white text-amber-900 hover:bg-amber-50"
+                        >
+                          <UserPlus className="h-4 w-4" />
+                          <span>別人として新規登録</span>
+                        </Button>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {result.staffReviewStatus === '確認済' && (
+                <Alert variant="success">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <AlertDescription>
+                    {result.staffReviewNotes || '本人確認済みで、顧客台帳へ反映されています。'}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {alerts.length > 0 && (
+                <Alert variant="destructive" className="border-2 border-red-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  <div>
+                    <AlertTitle className="font-bold">要注意項目（{alerts.length}件）</AlertTitle>
+                    <ul className="mt-1.5 space-y-1 text-xs sm:text-sm">
+                      {alerts.map(([, label]) => (
+                        <li key={label}>
+                          ・{label}
+                          {label === '服薬中' && result.medicationName
+                            ? `（${result.medicationName}）`
+                            : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </Alert>
+              )}
+
+              {/* 問診内容カード */}
+              <Card className="overflow-hidden rounded-xl shadow-none">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-3.5">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {result.lastName} {result.firstName}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {result.lastNameKana} {result.firstNameKana}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="ocean">{checkInMethod}</Badge>
+                    {reservation?.courseName && (
+                      <Badge variant="secondary">{reservation.courseName}</Badge>
+                    )}
+                  </div>
+                </div>
+
+                <CardContent className="p-4 space-y-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <InfoItem label="生年月日" value={result.birthDate} />
+                    <InfoItem label="電話番号" value={result.phone} mono />
+                    <InfoItem
+                      label="体調"
+                      value={
+                        result.condition === 'good'
+                          ? '良い'
+                          : result.condition === 'normal'
+                            ? '普通'
+                            : '悪い'
+                      }
+                    />
+                    <InfoItem
+                      label="睡眠時間"
+                      value={
+                        result.sleepCategory ||
+                        (result.sleepHours == null ? '未回答' : `${result.sleepHours}時間`)
+                      }
+                    />
+                    <InfoItem
+                      label="Cカード"
+                      value={result.hasCCard ? `${result.cCardType}（${result.cCardOrg}）` : 'なし'}
+                    />
+                    <InfoItem
+                      label="総本数"
+                      value={result.totalDives == null ? '未回答' : `${result.totalDives}本`}
+                    />
+                    <InfoItem
+                      label="フライト予定"
+                      value={result.flightWithin48h ? 'あり（48h以内）' : 'なし'}
+                    />
+                    <InfoItem
+                      label="前回のダイブ"
+                      value={result.lastDivePeriod || result.lastDiveDate || '未回答'}
+                    />
+                    <InfoItem label="体調の詳細" value={result.conditionDetails || '－'} />
+                    <InfoItem
+                      label="医師許可書（自己申告）"
+                      value={
+                        result.medicalCertificate === undefined
+                          ? '未回答'
+                          : result.medicalCertificate
+                            ? 'あり'
+                            : 'なし'
+                      }
+                    />
+                    <InfoItem
+                      label="許可書（スタッフ確認）"
+                      value={result.doctorClearance || '未確認'}
+                    />
+                    <InfoItem label="予約コース" value={reservation?.courseName ?? '-'} />
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                    <p>
+                      <span className="font-medium text-slate-500">住所：</span>
+                      {result.address}
+                    </p>
+                    <p>
+                      <span className="font-medium text-slate-500">緊急連絡先：</span>
+                      {result.emergencyName}（{result.emergencyRelation}）{' '}
+                      <span className="font-mono">{result.emergencyPhone}</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="font-medium text-slate-500">同意状況：</span>
+                      <ConsentBadge label="リスク" ok={Boolean(result.agreeRisk)} />
+                      <ConsentBadge label="医療処置" ok={Boolean(result.agreeMedical)} />
+                      <ConsentBadge label="写真" ok={Boolean(result.agreePhoto)} optional />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <StaffQuestionnaireCheck
+                key={result.id}
+                questionnaire={result}
+                onSaved={(updated) => {
+                  setResult(updated)
+                  setQuestionnaires((prev) =>
+                    prev.map((q) => (q.id === updated.id ? updated : q))
+                  )
+                }}
+              />
+
+              <Button
+                type="button"
+                variant="success"
+                size="lg"
+                disabled={adding || added}
+                onClick={handleAdd}
+                className="w-full"
+              >
+                {adding ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>名簿へ追加中…</span>
+                  </>
+                ) : added ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>名簿に追加しました</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>名簿へ追加</span>
+                  </>
+                )}
+              </Button>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* 本人確認・新規顧客登録 確認ダイアログ */}
+      <AlertDialog
+        open={confirmResolve !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmResolve(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmResolve?.type === 'new'
+                ? '新しい顧客として台帳に登録しますか？'
+                : '既存の顧客台帳へ反映しますか？'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmResolve?.type === 'new' && result
+                ? `${result.lastName} ${result.firstName} 様は既存の顧客とは別人として、新しい顧客を台帳に登録します。`
+                : confirmResolve?.type === 'existing' && result
+                  ? `${result.lastName} ${result.firstName} 様の問診票を、本人確認した顧客 ${confirmResolve.customer.id}（${confirmResolve.customer.lastName} ${confirmResolve.customer.firstName}）へ反映します。氏名・連絡先・健康情報を問診の内容で更新し、この予約の来店回数を一度だけ加算します。`
+                  : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>キャンセル</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!confirmResolve) return
+                const action = confirmResolve
+                setConfirmResolve(null)
+                if (action.type === 'new') {
+                  void submitResolution({ createCustomer: true })
+                } else {
+                  void submitResolution({ customerId: action.customer.id })
+                }
+              }}
+            >
+              実行する
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </AppShell>
+  )
+}
+
+function InfoItem({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+      <p className="text-[11px] text-slate-500">{label}</p>
+      <p className={`mt-0.5 text-sm font-medium text-slate-900 ${mono ? 'font-mono' : ''}`}>
+        {value}
+      </p>
     </div>
   )
 }
+
+function ConsentBadge({
+  label,
+  ok,
+  optional,
+}: {
+  label: string
+  ok: boolean
+  optional?: boolean
+}) {
+  return (
+    <Badge
+      variant={ok ? 'success' : optional ? 'outline' : 'destructive'}
+      className="rounded-md text-[11px]"
+    >
+      {ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+      <span>{label}</span>
+    </Badge>
+  )
+}
+
 export default function ScanPage() {
   return (
     <Suspense>

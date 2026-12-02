@@ -2,8 +2,37 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import {
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Link2,
+  Loader2,
+  QrCode,
+  RefreshCw,
+} from 'lucide-react'
+import { toast } from 'sonner'
 import { issueQuestionnaireUrl } from '@/lib/api'
 import { buildCheckinPath } from '@/lib/checkinLink'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 export default function QuestionnaireUrlButton({
   reservationId,
@@ -14,57 +43,100 @@ export default function QuestionnaireUrlButton({
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [confirmReissueOpen, setConfirmReissueOpen] = useState(false)
+
   async function issue(action: 'open' | 'copy' | 'reissue' | 'checkin') {
     if (busy) return
-    if (
-      action === 'reissue' &&
-      !confirm('問診URLを再発行します。以前のURLは使えなくなります。')
-    )
-      return
     setBusy(true)
     try {
-      const issued = await issueQuestionnaireUrl(
-        reservationId,
-        action === 'reissue'
-      )
-      if (!issued.questionnaireToken)
+      const issued = await issueQuestionnaireUrl(reservationId, action === 'reissue')
+      if (!issued.questionnaireToken) {
         throw new Error('URLの発行結果を確認できませんでした')
-      const url = action === 'checkin'
-        ? `${window.location.origin}${buildCheckinPath(reservationId, issued.questionnaireToken)}`
-        : `${window.location.origin}/questionnaire/${encodeURIComponent(issued.questionnaireToken)}`
-      if (action === 'open') router.push(url)
-      else {
+      }
+      const url =
+        action === 'checkin'
+          ? `${window.location.origin}${buildCheckinPath(reservationId, issued.questionnaireToken)}`
+          : `${window.location.origin}/questionnaire/${encodeURIComponent(issued.questionnaireToken)}`
+
+      if (action === 'open') {
+        router.push(url)
+      } else {
         await navigator.clipboard.writeText(url)
-        setMessage(
+        const text =
           action === 'reissue'
-            ? '再発行してコピーしました'
+            ? '問診URLを再発行してコピーしました'
             : action === 'checkin'
               ? '受付QRリンクをコピーしました'
-              : 'コピーしました'
-        )
+              : '問診URLをコピーしました'
+        toast.success(text)
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'URLを発行できませんでした')
+      const msg = err instanceof Error ? err.message : 'URLを発行できませんでした'
+      onError(msg)
+      toast.error(msg)
     } finally {
       setBusy(false)
     }
   }
+
   return (
-    <div className="flex flex-wrap gap-2 text-xs text-ocean-600">
-      <button disabled={busy} onClick={() => issue('open')}>
-        問診を開く
-      </button>
-      <button disabled={busy} onClick={() => issue('copy')}>
-        URLコピー
-      </button>
-      <button disabled={busy} onClick={() => issue('reissue')}>
-        再発行
-      </button>
-      <button disabled={busy} onClick={() => issue('checkin')}>
-        受付QRリンクをコピー
-      </button>
-      {message && <span role="status">{message}</span>}
-    </div>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" size="xs" disabled={busy}>
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5 text-ocean-600" />
+            )}
+            <span>問診リンク</span>
+            <ChevronDown className="h-3 w-3 text-slate-400" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuLabel>問診・受付リンク</DropdownMenuLabel>
+          <DropdownMenuItem onSelect={() => issue('open')}>
+            <ExternalLink className="h-3.5 w-3.5 text-ocean-600" />
+            <span>問診ページを開く</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => issue('copy')}>
+            <Copy className="h-3.5 w-3.5 text-slate-500" />
+            <span>問診URLをコピー</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => issue('checkin')}>
+            <QrCode className="h-3.5 w-3.5 text-teal-600" />
+            <span>受付QRリンクをコピー</span>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => setConfirmReissueOpen(true)}
+            className="text-amber-700 focus:bg-amber-50 focus:text-amber-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>URLを再発行する</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <AlertDialog open={confirmReissueOpen} onOpenChange={setConfirmReissueOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>問診URLを再発行しますか？</AlertDialogTitle>
+            <AlertDialogDescription>
+              新しい問診URLを発行してクリップボードにコピーします。以前のURLは無効になり、使用できなくなります。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>キャンセル</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => issue('reissue')}
+              className="bg-amber-600 text-white hover:bg-amber-700"
+            >
+              再発行してコピー
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
