@@ -12,9 +12,9 @@ import {
 } from '../fish/classify'
 
 describe('対応している魚のデータ', () => {
-  it('75種で、番号が 0〜74 の連番、日本語名・学名が全部ある', () => {
-    expect(SPECIES).toHaveLength(75)
-    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 75 }, (_, i) => i))
+  it('150種で、番号が 0〜149 の連番、日本語名・学名が全部ある', () => {
+    expect(SPECIES).toHaveLength(150)
+    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 150 }, (_, i) => i))
     for (const s of SPECIES) {
       expect(s.ja.trim()).not.toBe('')
       expect(s.scientific).toMatch(/^[A-Z][a-z]+ [a-z-]+$/)
@@ -33,7 +33,7 @@ describe('対応している魚のデータ', () => {
   })
 
   it('モデルのファイルは、バージョン付きの名前で /models/fish/ から配る', () => {
-    expect(MODEL_URL).toMatch(/^\/models\/fish\/fish-s75-v\d+\.onnx$/)
+    expect(MODEL_URL).toMatch(/^\/models\/fish\/fish-s150-v\d+\.onnx$/)
   })
 })
 
@@ -43,6 +43,9 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
     expect(cautionFor('ヒフキアイゴ')).toContain('毒')
     expect(cautionFor('ゴマモンガラ')).toContain('かみつく')
     expect(cautionFor('ハリセンボン')).toContain('とげ')
+    expect(cautionFor('ハダカハオコゼ')).toContain('毒')
+    expect(cautionFor('ネズミフグ')).toContain('とげ')
+    expect(cautionFor('ドクウツボ')).toContain('かみつく')
   })
 
   it('それ以外の魚には、注意を付けない', () => {
@@ -50,11 +53,11 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
     expect(cautionFor('ツノダシ')).toBeUndefined()
   })
 
-  it('対応の75種のうち、注意が付くのは、決めた仲間だけ', () => {
+  it('対応の150種のうち、注意が付くのは、決めた仲間だけ', () => {
     const flagged = SPECIES.filter((s) => cautionFor(s.ja)).map((s) => s.ja)
     expect(flagged.length).toBeGreaterThan(0)
     for (const name of flagged) {
-      expect(name).toMatch(/ミノカサゴ|オニダルマオコゼ|ゴンズイ|アイゴ|ハリセンボン|モンガラ/)
+      expect(name).toMatch(/ミノカサゴ|オニダルマオコゼ|ゴンズイ|アイゴ|ハリセンボン|モンガラ|ハオコゼ|ネズミフグ|ウツボ/)
     }
   })
 })

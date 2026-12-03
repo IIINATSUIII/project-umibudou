@@ -36,6 +36,30 @@ python final_test.py s75_efficientnet_b0_256_a0.7 256
 できた `.onnx` を、`public/models/fish/` に、**新しいバージョン名**（例: `fish-s75-v2.onnx`）で置き、`src/lib/fish/classify.ts` の `MODEL_URL` を変える（ブラウザが1年間キャッシュするため）。
 種のリストを変えたときは、`species75.json` と `src/lib/fish/speciesData.json` の並び（番号）を、モデルの出力の並びと必ず一致させること。
 
+## 150種版（`fish-s150-v1.onnx`）の手順
+
+75種のあとに、50種、さらに25種を追加したときの手順。番号 0〜74 は変えず、75番以降に追加する（端末に保存したコレクションを、そのまま使い続けるため）。
+
+```
+# 1) 種のリスト: species150.json（先頭75種は species75.json と同じ）
+# 2) 写真を集める。応答待ちが長いので、3つに分けて同時に動かせる（問い合わせは1秒に1回を大きく下回る）
+SPECIES_FILE=species150.json python collect150.py 0 3     # 0 3 / 1 3 / 2 3 を同時に。
+#    終わったら train_meta2.part*.json / test_meta.part*.json を、train_meta2.json / test_meta.json に1つにまとめる
+#    集め済みの種は飛ばされるので、種を足したときは、新しい種の分だけ集まる
+# 3) 先生のラベル付け（約36,000枚で、約25分）
+SPECIES_FILE=species150.json TEACHER_FILE=teacher_logits150.npz python soft_labels.py
+# 4) 学習（約35分。RTX 5060 Laptop で確認）
+SPECIES_FILE=species150.json TEACHER_FILE=teacher_logits150.npz TAG_PREFIX=s150_ python train2.py --arch efficientnet_b0 --size 256 --alpha 0.7 --epochs 15
+# 5) ONNX に変換
+python export_onnx150.py
+# 6) 最終テスト（モデルを選び終えたあとに、1回だけ）
+python final_test150.py
+```
+
+- `collect150.py` は、通信の名乗りに、個人の連絡先を入れない。
+- 最終テスト用は、沖縄の写真が足りない魚だけ、世界各地の写真で補う（`test_meta.json` の `region` で分かる）。
+- `collect_train.py` / `collect_test.py` は、最初の75種のときのスクリプト。通信の名乗りに連絡先が入っているので、使うときは、一般的な名前に直すこと。
+
 ## 注意
 
 - iNaturalist の API は、**連絡先つきの名前を付けて、1秒に1回程度の控えめな間隔**で呼ぶこと（スクリプトは、そうなっている）。

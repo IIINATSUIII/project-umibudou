@@ -78,11 +78,11 @@ describe('downscaledSize(保存前の縮小)', () => {
 })
 
 describe('buildProgress / countFound(図鑑のマス目と進み具合)', () => {
-  it('何もないときは、0種。マスは75、すべて空', () => {
+  it('何もないときは、0種。マスは150、すべて空', () => {
     const progress = buildProgress([])
     expect(progress.slots).toHaveLength(SPECIES.length)
     expect(progress.found).toBe(0)
-    expect(progress.total).toBe(75)
+    expect(progress.total).toBe(150)
     expect(progress.slots.every((s) => s.cover === null && s.count === 0)).toBe(true)
   })
 
