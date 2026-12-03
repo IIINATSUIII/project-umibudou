@@ -32,6 +32,10 @@ vi.mock('@/lib/dataStore', () => ({
       return structuredClone(memory.customers)
     },
     getRoster: async () => structuredClone(memory.roster),
+    updateRoster: async (id: string, delta: Pick<RosterEntry, 'customerId'>) => {
+      if (!memory.lockDepth) throw new Error('roster update escaped the shared write lock')
+      Object.assign(memory.roster.find((item) => item.id === id)!, delta)
+    },
     updateQuestionnaire: async (id: string, delta: Partial<QuestionnaireData>) => {
       if (!memory.lockDepth) throw new Error('questionnaire update escaped the shared write lock')
       const questionnaire = memory.questionnaires.find((item) => item.id === id)!
@@ -132,6 +136,8 @@ it('counts the visit once when the guest was already checked in before identity 
   expect((await call('C-1')).status).toBe(200)
   expect(memory.customers[0]).toMatchObject({ visitCount: 1, lastVisit: '2026-10-06' })
   expect(JSON.parse(memory.customers[0].countedReservationIds ?? '[]')).toEqual(['R-1'])
+  // 受付時は空欄だった名簿の顧客IDも、本人確認した顧客で埋まる（来店回数＝名簿の該当顧客IDの件数）
+  expect(memory.roster[0].customerId).toBe('C-1')
 })
 
 it('retries after a lost response without double-counting the reservation', async () => {

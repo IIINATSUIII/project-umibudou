@@ -12,6 +12,7 @@ const memory = vi.hoisted(() => ({
   getCustomers: vi.fn(),
   getRoster: vi.fn(),
   addRoster: vi.fn(),
+  updateRoster: vi.fn(),
   updateQuestionnaire: vi.fn(),
   updateCustomer: vi.fn(),
 }))
@@ -24,6 +25,7 @@ vi.mock('@/lib/dataStore', () => ({
     getCustomers: memory.getCustomers,
     getRoster: memory.getRoster,
     addRoster: memory.addRoster,
+    updateRoster: memory.updateRoster,
     updateQuestionnaire: memory.updateQuestionnaire,
     updateCustomer: memory.updateCustomer,
   },
@@ -96,6 +98,9 @@ beforeEach(() => {
   memory.addRoster.mockReset().mockImplementation(async (entry: RosterEntry) => {
     memory.roster.push(entry)
     return entry
+  })
+  memory.updateRoster.mockReset().mockImplementation(async (id: string, delta: Pick<RosterEntry, 'customerId'>) => {
+    Object.assign(memory.roster.find((item) => item.id === id)!, delta)
   })
   memory.updateCustomer.mockReset().mockImplementation(async (id: string, delta: Partial<Customer>) => {
     Object.assign(memory.customers.find((item) => item.id === id)!, delta)
@@ -261,6 +266,15 @@ describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ visit: 'unconfirmed' })
     expect(memory.roster[0].customerId).toBe('')
+    expect(memory.customers[0].visitCount).toBe(2)
+  })
+
+  it('旧版で別の顧客に付けた名簿は、再操作で問診票の顧客IDに直す（加算済みでも）', async () => {
+    memory.customers[0].countedReservationIds = '["R-0","R-1"]'
+    memory.roster = [{ id: 'L-1', questionnaireId: 'Q-1', reservationId: 'R-1', customerId: 'C-OTHER' } as RosterEntry]
+
+    expect(await (await POST(request('手動照合'))).json()).toMatchObject({ alreadyExists: true, visit: 'already_counted' })
+    expect(memory.roster[0].customerId).toBe('C-1')
     expect(memory.customers[0].visitCount).toBe(2)
   })
 

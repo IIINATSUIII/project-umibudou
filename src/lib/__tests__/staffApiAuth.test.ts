@@ -11,7 +11,7 @@ const dependencies = vi.hoisted(() => ({
     getCustomers: vi.fn(), searchCustomers: vi.fn(), addCustomer: vi.fn(), updateCustomer: vi.fn(),
     getReservations: vi.fn(), updateReservation: vi.fn(), addReservation: vi.fn(),
     getQuestionnaires: vi.fn(), searchQuestionnaires: vi.fn(), getQuestionnaireById: vi.fn(),
-    addQuestionnaire: vi.fn(), updateQuestionnaire: vi.fn(), getRoster: vi.fn(), addRoster: vi.fn(),
+    addQuestionnaire: vi.fn(), updateQuestionnaire: vi.fn(), getRoster: vi.fn(), addRoster: vi.fn(), updateRoster: vi.fn(),
   },
   lock: vi.fn(), initializeSheets: vi.fn(), importBookings: vi.fn(),
   listHandoffs: vi.fn(), enqueueHandoff: vi.fn(), dismissHandoff: vi.fn(),

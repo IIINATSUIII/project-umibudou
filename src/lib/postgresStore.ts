@@ -611,13 +611,17 @@ async function recordCheckinVisitInTransaction(
   if (!questionnaireResult.rows[0]) return 'unconfirmed'
   const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
   if (!hasConfirmedCustomer(questionnaire) || !questionnaire.customerId) return 'unconfirmed'
-  const checkedIn = await client.query('SELECT 1 FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaireId])
-  if (!checkedIn.rowCount) return 'not_checked_in'
+  const checkedIn = await client.query('SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaireId])
+  const entry = checkedIn.rows[0]
+  if (!entry) return 'not_checked_in'
   const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1', [questionnaire.reservationId])
   if (!reservationResult.rows[0]) return 'unconfirmed'
   const reservation = mapReservation(reservationResult.rows[0])
   const customer = await readCustomer(client, questionnaire.customerId, true)
   if (!customer) return 'unconfirmed'
+  // 本人確認の前に受付した名簿は顧客IDが空欄。来店回数＝名簿の該当顧客IDの件数（DB設計編 No.21）にそろえるため、
+  // 顧客が決まった時点で問診票の顧客ID（docs/12 の正）を記録する。加算済みでも空欄なら埋めて収束させる。
+  if (entry.customer_id !== customer.id) await setRosterCustomer(client, String(entry.id), customer.id)
   if (!await insertCountMarker(client, customer.id, reservation.id)) return 'already_counted'
   const previous = normalizeVisitDate(customer.lastVisit)
   const lastVisit = previous > reservation.diveDate ? previous : reservation.diveDate
@@ -630,6 +634,16 @@ async function recordCheckinVisitInTransaction(
 
 export async function recordCheckinVisit(questionnaireId: string): Promise<CheckinVisitResult> {
   return withTransaction((client) => recordCheckinVisitInTransaction(client, questionnaireId))
+}
+
+async function setRosterCustomer(client: PoolClient, rosterId: string, customerId: string): Promise<void> {
+  const result = await client.query('UPDATE roster_entries SET customer_id = $2 WHERE id = $1', [rosterId, customerId || null])
+  if (!result.rowCount) throw new Error(`Roster entry ${rosterId} not found`)
+  await enqueueSheets(client, 'roster', rosterId, 'upsert')
+}
+
+export async function updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void> {
+  return withTransaction((client) => setRosterCustomer(client, id, data.customerId))
 }
 
 /** 照合ルールで自動紐付けした既存顧客へ、問診の申告と空欄補完を反映する。来店回数は受付時に加算する（docs/13） */

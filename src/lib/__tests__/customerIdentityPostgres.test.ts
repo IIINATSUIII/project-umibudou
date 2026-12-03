@@ -17,6 +17,8 @@ const db = vi.hoisted(() => ({
   counts: [] as { customer_id: string; reservation_id: string }[],
   /** 名簿（受付済み）の問診ID */
   roster: [] as string[],
+  /** 名簿の顧客ID（問診ID → 顧客ID）。受付時に本人確認待ちなら未設定（NULL） */
+  rosterCustomers: {} as Record<string, string | null>,
   /** ロックを取った順番（予約行・顧客行・顧客ID採番） */
   locks: [] as string[],
 }))
@@ -58,8 +60,15 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   if (text.startsWith('SELECT * FROM questionnaires WHERE customer_id = $1')) {
     return result(db.questionnaires.filter((row) => row.customer_id === values[0]))
   }
-  if (text.startsWith('SELECT 1 FROM roster_entries WHERE questionnaire_id = $1')) {
-    return result(db.roster.filter((id) => id === values[0]).map(() => ({ '?column?': 1 })))
+  if (text.startsWith('SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1')) {
+    return result(db.roster.filter((id) => id === values[0])
+      .map((id) => ({ id: `L-${id}`, customer_id: db.rosterCustomers[id] ?? null })))
+  }
+  if (text.startsWith('UPDATE roster_entries SET customer_id = $2 WHERE id = $1')) {
+    const questionnaireId = db.roster.find((id) => `L-${id}` === values[0])
+    if (!questionnaireId) return result([])
+    db.rosterCustomers[questionnaireId] = values[1] as string | null
+    return { rows: [], rowCount: 1 }
   }
   if (text.startsWith('SELECT * FROM questionnaires WHERE id = $1')) {
     return result(db.questionnaires.filter((row) => row.id === values[0]))
@@ -184,6 +193,7 @@ beforeEach(() => {
   db.questionnaires = []
   db.counts = []
   db.roster = []
+  db.rosterCustomers = {}
   db.locks = []
   return () => vi.useRealTimers()
 })
@@ -312,11 +322,29 @@ describe('PostgreSQL保存方式：受付（名簿追加）での来店加算（
 
     expect(await recordCheckinVisit(questionnaire.id)).toBe('unconfirmed')
     expect(customer('C-0009').visit_count).toBe(1)
+    expect(db.rosterCustomers[questionnaire.id]).toBeUndefined()
 
     expect((await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0009')).status).toBe('resolved')
     expect(customer('C-0009')).toMatchObject({ visit_count: 2, last_visit: '2026-10-06' })
+    // 名簿の顧客IDも本人確認した顧客で埋まる（来店回数＝名簿の該当顧客IDの件数、DB設計編 No.21）
+    expect(db.rosterCustomers[questionnaire.id]).toBe('C-0009')
     expect(await recordCheckinVisit(questionnaire.id)).toBe('already_counted')
     expect(customer('C-0009').visit_count).toBe(2)
+  })
+
+  it('加算済みでも名簿の顧客IDが空欄・別の顧客なら、問診票の顧客IDに直す（旧データ・途中失敗の収束）', async () => {
+    seed([taroCustomer()])
+    const { questionnaire } = await submitted()
+    db.roster.push(questionnaire.id)
+    db.counts.push({ customer_id: 'C-0001', reservation_id: 'R-1' })
+
+    expect(await recordCheckinVisit(questionnaire.id)).toBe('already_counted')
+    expect(db.rosterCustomers[questionnaire.id]).toBe('C-0001')
+
+    db.rosterCustomers[questionnaire.id] = 'C-OTHER'
+    expect(await recordCheckinVisit(questionnaire.id)).toBe('already_counted')
+    expect(db.rosterCustomers[questionnaire.id]).toBe('C-0001')
+    expect(customer('C-0001').visit_count).toBe(3)
   })
 
   it('3点一致で住所だけ違う要対応の問診は、受付で加算し、あとの本人確認で二重に加算しない', async () => {
@@ -340,6 +368,7 @@ describe('PostgreSQL保存方式：受付（名簿追加）での来店加算（
     expect((await registerQuestionnaireAsNewCustomer(questionnaire.id)).status).toBe('resolved')
     const hanako = db.customers.find((row) => row.first_name === '花子')!
     expect(hanako).toMatchObject({ visit_count: 1, last_visit: '2026-10-06' })
+    expect(db.rosterCustomers[questionnaire.id]).toBe(hanako.id)
     expect(customer('C-0001').visit_count).toBe(3)
   })
 

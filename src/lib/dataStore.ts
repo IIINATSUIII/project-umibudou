@@ -65,6 +65,8 @@ export interface DataStore {
   updateCustomer(id: string, data: Partial<Customer>, expectedUpdatedAt?: string): Promise<void>
   getRoster(): Promise<RosterEntry[]>
   addRoster(data: RosterEntry): Promise<void | RosterEntry>
+  /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */
+  updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
   /** PostgreSQL provides cross-instance transactional implementations; legacy stores use their existing flow. */
   submitPublicQuestionnaire?(input: PublicQuestionnaireSubmission): Promise<PublicQuestionnaireSubmissionResult>
   /** Staff submissions use the same atomic identity review and linking flow without guest-link expiry checks. */

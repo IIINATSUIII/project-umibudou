@@ -57,6 +57,7 @@ export interface VisitCountStore {
   getCustomers(): Promise<Customer[]>
   getRoster(): Promise<RosterEntry[]>
   updateCustomer(id: string, data: Partial<Customer>): Promise<void>
+  updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
 }
 
 export type CheckinVisitResult = 'counted' | 'already_counted' | 'not_checked_in' | 'unconfirmed'
@@ -75,6 +76,10 @@ export interface KnownCheckinData {
 /**
  * 名簿追加と本人確認の両方が揃った問診票について、来店回数を1回だけ加算する（JSON・Sheets用）。
  * 名簿追加と本人確認のどちらからも呼ぶ。PostgreSQL は同じ判定を1トランザクションで行う。
+ *
+ * 本人確認の前に受付した名簿は顧客IDが空欄で保存されるため、顧客が決まった時点で問診票の顧客IDを名簿にも記録する。
+ * 来店回数は「名簿の該当顧客IDの件数」（DB設計編 No.21）なので、名簿と台帳の件数をそろえる。
+ * 加算済みでも名簿が空欄なら埋める（前回、名簿の更新だけ失敗した場合も再操作で収束させる）。
  */
 export async function recordCheckinVisitInLock(
   store: VisitCountStore,
@@ -89,10 +94,13 @@ export async function recordCheckinVisitInLock(
   ])
   const questionnaire = questionnaires.find((item) => item.id === questionnaireId)
   if (!questionnaire || !hasConfirmedCustomer(questionnaire)) return 'unconfirmed'
-  if (!roster.some((entry) => entry.questionnaireId === questionnaireId)) return 'not_checked_in'
+  const entry = roster.find((item) => item.questionnaireId === questionnaireId)
+  if (!entry) return 'not_checked_in'
   const reservation = reservations.find((item) => item.id === questionnaire.reservationId)
   const customer = customers.find((item) => item.id === questionnaire.customerId)
   if (!reservation || !customer) return 'unconfirmed'
+  // 問診票の顧客IDが正（docs/12）。旧版で氏名・電話の一致だけで別の顧客に付けた名簿も、ここで正しい顧客に直す。
+  if (entry.customerId !== customer.id) await store.updateRoster(entry.id, { customerId: customer.id })
   const update = buildVisitUpdate(customer, reservation, questionnaires)
   if (!update) return 'already_counted'
   await store.updateCustomer(customer.id, update)
