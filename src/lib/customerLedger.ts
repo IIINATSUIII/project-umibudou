@@ -23,7 +23,7 @@ export const DECLARATION_FIELDS = [
 /** スタッフだけが書く項目。問診からは一切変更しない */
 export const STAFF_ONLY_FIELDS = ['guideNotes', 'dmConsent'] as const
 
-/** システムが集計する項目。予約単位で一度だけ加算する */
+/** システムが集計する項目。問診では変えず、当日受付（名簿追加）で予約単位に一度だけ加算する（lib/visitCount、docs/13） */
 export const SYSTEM_FIELDS = ['visitCount', 'lastVisit', 'countedReservationIds', 'countedQuestionnaireIds'] as const
 
 type ProfileField = (typeof PROFILE_FIELDS)[number]
@@ -118,29 +118,23 @@ export function normalizeVisitDate(value: unknown): string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : ''
 }
 
-/** 来店回数・最終来店日。同じ予約の問診で二度加算しない */
-function visitDelta(
-  customer: Customer,
-  questionnaire: QuestionnaireData,
-  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[],
-): Partial<Customer> {
-  const counted = countedReservationIds(customer, questionnaires)
-  const alreadyCounted = counted.includes(questionnaire.reservationId)
-  const visitDate = questionnaire.submittedAt.slice(0, 10)
-  const lastVisit = normalizeVisitDate(customer.lastVisit)
-  return {
-    visitCount: (Number(customer.visitCount) || 0) + (alreadyCounted ? 0 : 1),
-    countedReservationIds: JSON.stringify(alreadyCounted ? counted : [...counted, questionnaire.reservationId]),
-    lastVisit: lastVisit > visitDate ? lastVisit : visitDate,
-  }
-}
+/** 「最新の申告」の判定に使う、顧客に紐付いた問診の情報 */
+export type LinkedQuestionnaire = Pick<QuestionnaireData, 'id' | 'customerId' | 'submittedAt'>
 
 /**
- * この問診が台帳に反映済みの申告より新しいか。
+ * この問診が、同じ顧客に紐付いたほかの問診より新しいか。
  * 古い問診を後から本人確認したときに、新しい申告を巻き戻さないための判定。
+ * 最終来店日は受付したダイビング日（Issue #96）で、申告の新しさの基準にはならないため、問診の送信日時どうしで比べる。
  */
-function isLatestDeclaration(customer: Customer, questionnaire: QuestionnaireData): boolean {
-  return questionnaire.submittedAt.slice(0, 10) >= normalizeVisitDate(customer.lastVisit)
+function isLatestDeclaration(
+  customer: Customer,
+  questionnaire: QuestionnaireData,
+  linked: LinkedQuestionnaire[],
+): boolean {
+  return !linked.some((other) =>
+    other.id !== questionnaire.id &&
+    other.customerId === customer.id &&
+    other.submittedAt > questionnaire.submittedAt)
 }
 
 /** 問診から新規顧客の行を作る */
@@ -153,9 +147,10 @@ export function newCustomerFromQuestionnaire(questionnaire: QuestionnaireData, i
     ...profile,
     gender: questionnaire.gender,
     ...declarationDelta(questionnaire),
-    visitCount: 1,
-    lastVisit: questionnaire.submittedAt.slice(0, 10),
-    countedReservationIds: JSON.stringify([questionnaire.reservationId]),
+    // 来店回数・最終来店日は当日受付（名簿追加）で記録する（Issue #96）
+    visitCount: 0,
+    lastVisit: '',
+    countedReservationIds: '[]',
     guideNotes: '',
     dmConsent: '',
     registeredAt: questionnaire.submittedAt,
@@ -170,15 +165,15 @@ export function newCustomerFromQuestionnaire(questionnaire: QuestionnaireData, i
 export function autoLinkedCustomerUpdate(
   customer: Customer,
   questionnaire: QuestionnaireData,
-  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[] = [],
+  linked: LinkedQuestionnaire[] = [],
 ): Partial<Customer> {
   const delta: Partial<Customer> = {}
   for (const field of PROFILE_FIELDS) {
     const value = profileValue(questionnaire, field)
     if (!hasValue(customer[field]) && hasValue(value)) Object.assign(delta, { [field]: value })
   }
-  if (isLatestDeclaration(customer, questionnaire)) Object.assign(delta, declarationDelta(questionnaire))
-  return { ...delta, ...visitDelta(customer, questionnaire, questionnaires) }
+  if (isLatestDeclaration(customer, questionnaire, linked)) Object.assign(delta, declarationDelta(questionnaire))
+  return delta
 }
 
 /**
@@ -188,13 +183,13 @@ export function autoLinkedCustomerUpdate(
 export function staffConfirmedCustomerUpdate(
   customer: Customer,
   questionnaire: QuestionnaireData,
-  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[] = [],
+  linked: LinkedQuestionnaire[] = [],
 ): Partial<Customer> {
   const delta: Partial<Customer> = {}
   for (const field of PROFILE_FIELDS) {
     const value = profileValue(questionnaire, field)
     if (hasValue(value)) Object.assign(delta, { [field]: value })
   }
-  if (isLatestDeclaration(customer, questionnaire)) Object.assign(delta, declarationDelta(questionnaire))
-  return { ...delta, ...visitDelta(customer, questionnaire, questionnaires) }
+  if (isLatestDeclaration(customer, questionnaire, linked)) Object.assign(delta, declarationDelta(questionnaire))
+  return delta
 }

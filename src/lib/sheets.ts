@@ -594,6 +594,8 @@ export const searchCustomers = async (q: string) =>
   (await getCustomers()).filter((v) => matchesCustomer(v, q))
 export const getRoster = () => read<RosterEntry>('ROSTER')
 export const addRoster = (v: RosterEntry) => add('ROSTER', v)
+export const updateRoster = (id: string, data: Pick<RosterEntry, 'customerId'>) =>
+  update<RosterEntry>('ROSTER', id, data)
 export const getReservationEmails = () => read<ReservationEmail>('RESERVATION_EMAILS')
 export const addReservationEmail = (v: ReservationEmail) => add('RESERVATION_EMAILS', v)
 export const updateReservationEmail = (id: string, v: Partial<ReservationEmail>) =>

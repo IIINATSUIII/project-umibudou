@@ -15,6 +15,7 @@ const memory = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/dataStore', () => ({
+  USE_POSTGRES: false,
   store: {
     getQuestionnaires: memory.getQuestionnaires,
     getReservations: memory.getReservations,

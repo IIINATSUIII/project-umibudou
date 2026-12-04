@@ -23,7 +23,6 @@ import {
 } from '@/lib/customerMatching'
 import {
   autoLinkedCustomerUpdate,
-  countedReservationIds,
   newCustomerFromQuestionnaire,
 } from '@/lib/customerLedger'
 import { nextUpdatedAt } from '@/lib/updateVersion'
@@ -390,7 +389,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const linked = customers.find((customer) => customer.id === qData.customerId)
       if (!linked) {
         await store.addCustomer(newCustomerFromQuestionnaire(qData, qData.customerId))
-      } else if (!countedReservationIds(linked, questionnaires).includes(resolvedReservationId)) {
+      } else if (priorQuestionnaire?.submissionState !== 'complete') {
+        // 初回の送信と、前回の処理が途中で止まった再送だけ台帳へ反映する。来店回数は受付時に加算する（docs/13）。
+        // 完了済みの再送では台帳を変えない（スタッフが直した値を古い問診で戻さないため）。
         await store.updateCustomer(linked.id, {
           ...autoLinkedCustomerUpdate(linked, qData, questionnaires),
           updatedAt: nextUpdatedAt(linked.updatedAt),

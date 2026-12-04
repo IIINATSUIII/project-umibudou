@@ -503,6 +503,10 @@ export default function QuestionnairePage() {
               <li>📱 スマホのままお進みください</li>
               <li>🔒 入力内容は安全に管理されます</li>
             </ul>
+            <div className="text-xs text-gray-500 space-y-1 border-t border-gray-100 pt-3">
+              <p>👥 グループでお申し込みの方は、このページを同行の方にも共有し、<span className="font-medium text-gray-600">お一人ずつ</span>ご自身の問診票を送信してください。</p>
+              <p>🔁 以前ご利用いただいた方も、体調や健康状態が変わっている場合があるため、毎回すべての項目をご入力ください。</p>
+            </div>
             {pendingSubmissions.length > 0 && (
               <div className="border-t border-gray-100 pt-4 space-y-2">
                 <p className="text-sm font-medium text-gray-700">未完了の送信があります</p>

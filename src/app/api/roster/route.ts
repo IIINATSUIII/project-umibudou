@@ -1,10 +1,11 @@
 import { NextRequest } from 'next/server'
 import { requireStaffSession, staffJson } from '@/lib/staffAuth'
-import { store } from '@/lib/dataStore'
+import { store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { withStoreWriteLock } from '@/lib/storeLock'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
+import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,10 +17,6 @@ function ageAt(birthDate: string, date: string): number {
     (on.getMonth() === birth.getMonth() && on.getDate() < birth.getDate())
   if (beforeBirthday) age--
   return Math.max(0, age)
-}
-
-function normalizePhone(value: string): string {
-  return value.replace(/[\s-]/g, '')
 }
 
 /** GET /api/roster — 名簿一覧（スタッフ専用） */
@@ -43,14 +40,22 @@ export async function POST(req: NextRequest) {
     }
     const method = body.method
     const result = await withStoreWriteLock(async () => {
-      const [questionnaires, reservations, customers, roster] = await Promise.all([
-        store.getQuestionnaires(), store.getReservations(), store.getCustomers(), store.getRoster(),
+      const [questionnaires, reservations, roster] = await Promise.all([
+        store.getQuestionnaires(), store.getReservations(), store.getRoster(),
       ])
+      // 名簿追加＝当日受付。本人確認済みの顧客に紐付く票なら来店回数を1回だけ加算する（Issue #96）。
+      // JSON・Sheetsはここで読んだ問診・予約・名簿を渡し、読み直すのは顧客だけにする（Sheetsの読取枠、Issue #68）。
+      const countVisit = (id: string, rosterAfter: RosterEntry[]) => USE_POSTGRES && store.recordCheckinVisit
+        ? store.recordCheckinVisit(id)
+        : recordCheckinVisitInLock(store, id, { questionnaires, reservations, roster: rosterAfter })
       const q = questionnaires.find((item) => item.id === questionnaireId) as QuestionnaireData | undefined
       if (!q) return { error: '問診情報が見つかりません' }
+      const existing = roster.find((item) => item.questionnaireId === q.id)
       if (method === 'QR読取') {
         if (!body.qrToken || body.qrToken !== q.qrToken) return { error: 'QRコードが無効です' }
-        const qrError = getQrError(q)
+        // 名簿に追加済みの問診は、QRが使用済み・期限切れでも下の「追加済み」の処理へ進める。
+        // 名簿追加のあとで来店の加算だけ失敗したとき、同じQRの再操作で加算を収束させるため。
+        const qrError = existing ? null : getQrError(q)
         if (qrError === 'QR_USED') return { error: 'MSG-22：このQRコードは受付済みです。' }
         if (qrError) return { error: 'MSG-10：QRコードの有効期限が切れています。' }
       }
@@ -59,12 +64,16 @@ export async function POST(req: NextRequest) {
       if (!isReservationActive(reservation)) return { error: '予約情報が無効です' }
       const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
       if (reservation.diveDate !== today) return { error: '本日の予約ではないため受付できません。' }
-      const existing = roster.find((item) => item.questionnaireId === q.id)
-      if (existing) {if(!q.qrUsed) await store.updateQuestionnaire(q.id,{qrUsed:true});return { ok: true, entry: existing, alreadyExists: true }}
-      const customer = customers.find((item) => item.id === q.customerId) ?? customers.find((item) => normalizePhone(item.phone) === normalizePhone(q.phone) || `${item.lastName} ${item.firstName}` === `${q.lastName} ${q.firstName}`)
+      if (existing) {
+        if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
+        // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
+        return { ok: true, entry: existing, alreadyExists: true, visit: await countVisit(q.id, roster) }
+      }
+      // 氏名・電話の一致だけでは別人を紐付けるおそれがあるため、本人確認済みの顧客IDだけを使う。
+      const customerId = hasConfirmedCustomer(q) ? q.customerId ?? '' : ''
       const entry: RosterEntry = {
         id: `L-${randomUUID()}`,
-        diveDate: reservation.diveDate, reservationId: reservation.id, questionnaireId: q.id, customerId: customer?.id ?? '',
+        diveDate: reservation.diveDate, reservationId: reservation.id, questionnaireId: q.id, customerId,
         name: `${q.lastName} ${q.firstName}`, nameKana: `${q.lastNameKana} ${q.firstNameKana}`, birthDate: q.birthDate,
         age: ageAt(q.birthDate, reservation.diveDate), gender: q.gender, address: q.address, phone: q.phone,
         emergencyContact: `${q.emergencyName}（${q.emergencyRelation}）`, emergencyPhone: q.emergencyPhone,
@@ -73,7 +82,8 @@ export async function POST(req: NextRequest) {
       const savedEntry = await store.addRoster(entry)
       // 手動照合でも名簿に追加された問診は再受付不可とする。
       if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
-      return { ok: true, entry: savedEntry ?? entry }
+      const saved = savedEntry ?? entry
+      return { ok: true, entry: saved, visit: await countVisit(q.id, [...roster, saved]) }
     })
     if (result.error) {
       const errorMessage = result.error

@@ -18,7 +18,6 @@ import {
 } from './customerMatching'
 import {
   autoLinkedCustomerUpdate,
-  countedReservationIds,
   newCustomerFromQuestionnaire,
 } from './customerLedger'
 import { getQuestionnaireExpiry, generateQrToken } from './questionnaireToken'
@@ -46,7 +45,9 @@ export class SubmissionValidationError extends Error {
 /**
  * 問診の保存済みスナップショットから不足する処理を再開する。
  * 顧客との照合は docs/12 の共通ルール（customerMatching）で初回保存時に決め、問診票へ記録する。
- * 来店加算と処理済み予約IDは同時保存し、再送しても二重加算しない。
+ * 来店回数は問診では加算せず、当日受付（名簿追加）で加算する（docs/13、Issue #96）。
+ * 途中で失敗した問診（submissionState が complete でない）は、再試行で台帳への反映をやり直す。
+ * 顧客に紐付いて完了済みの問診を再保存しても台帳は変えない（スタッフが直した値を古い問診で戻さないため）。
  */
 export async function saveSubmission(
   reservation: Reservation,
@@ -61,6 +62,7 @@ export async function saveSubmission(
         throw new SubmissionValidationError(fields)
     }
     let customers = await store.getCustomers()
+    const alreadyApplied = existingQ?.submissionState === 'complete' && Boolean(existingQ.customerId)
     let q = existingQ
     if (!q) {
       const answers = normalizeQuestionnaireExperience(input)
@@ -149,7 +151,7 @@ export async function saveSubmission(
       const customer = customers.find((c) => c.id === customerId)
       if (!customer) {
         await store.addCustomer(newCustomerFromQuestionnaire(q, customerId))
-      } else if (!countedReservationIds(customer, all).includes(reservation.id)) {
+      } else if (!alreadyApplied) {
         await store.updateCustomer(customer.id, {
           ...autoLinkedCustomerUpdate(customer, q, all),
           updatedAt: nextUpdatedAt(customer.updatedAt),
@@ -166,15 +168,14 @@ export async function saveSubmission(
       questionnaireCompleted: true,
       updatedAt: nextUpdatedAt(reservation.updatedAt),
     })
-    // 成功応答の前に両関連保存と処理済み予約IDを確認する。
+    // 成功応答の前に顧客・予約の両関連保存を確認する。
     customers = await store.getCustomers()
     const savedCustomer = customerId ? customers.find((c) => c.id === customerId) : undefined
     const savedReservation = (await store.getReservations()).find(
       (r) => r.id === reservation.id
     )
     if (
-      (customerId &&
-        (!savedCustomer || !countedReservationIds(savedCustomer, all).includes(reservation.id))) ||
+      (customerId && !savedCustomer) ||
       savedReservation?.questionnaireId !== q.id
     )
       throw new Error('関連保存が未完了です')

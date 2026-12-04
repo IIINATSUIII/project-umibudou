@@ -32,9 +32,11 @@ import {
 import {
   autoLinkedCustomerUpdate,
   newCustomerFromQuestionnaire,
+  normalizeVisitDate,
   staffConfirmedCustomerUpdate,
 } from './customerLedger'
 import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
+import { hasConfirmedCustomer, type CheckinVisitResult } from './visitCount'
 import type {
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
@@ -591,23 +593,67 @@ function questionnaireForInsert(
 async function createPublicCustomer(
   client: PoolClient,
   questionnaire: QuestionnaireData,
-  reservationId: string,
 ): Promise<Customer> {
   const id = await allocateCustomerId(client)
-  const customer = newCustomerFromQuestionnaire({ ...questionnaire, reservationId }, id)
+  const customer = newCustomerFromQuestionnaire(questionnaire, id)
   await insertEntity(client, 'customers', 'customer', customer, CUSTOMER_FIELDS as readonly string[])
-  await insertCountMarker(client, id, reservationId)
   return customer
 }
 
-/** 照合ルールで自動紐付けした既存顧客へ、問診の申告と空欄補完・来店加算を反映する */
+/**
+ * 名簿追加済み・本人確認済みの問診票について来店回数を1回だけ加算する（Issue #96）。
+ * 問診票の行ロックで名簿追加と本人確認の順序を直列化し、どちらが後でも取りこぼさない。
+ */
+async function recordCheckinVisitInTransaction(
+  client: PoolClient,
+  questionnaireId: string,
+): Promise<CheckinVisitResult> {
+  const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
+  if (!questionnaireResult.rows[0]) return 'unconfirmed'
+  const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+  if (!hasConfirmedCustomer(questionnaire) || !questionnaire.customerId) return 'unconfirmed'
+  const checkedIn = await client.query('SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaireId])
+  const entry = checkedIn.rows[0]
+  if (!entry) return 'not_checked_in'
+  const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1', [questionnaire.reservationId])
+  if (!reservationResult.rows[0]) return 'unconfirmed'
+  const reservation = mapReservation(reservationResult.rows[0])
+  const customer = await readCustomer(client, questionnaire.customerId, true)
+  if (!customer) return 'unconfirmed'
+  // 本人確認の前に受付した名簿は顧客IDが空欄。来店回数＝名簿の該当顧客IDの件数（DB設計編 No.21）にそろえるため、
+  // 顧客が決まった時点で問診票の顧客ID（docs/12 の正）を記録する。加算済みでも空欄なら埋めて収束させる。
+  if (entry.customer_id !== customer.id) await setRosterCustomer(client, String(entry.id), customer.id)
+  if (!await insertCountMarker(client, customer.id, reservation.id)) return 'already_counted'
+  const previous = normalizeVisitDate(customer.lastVisit)
+  const lastVisit = previous > reservation.diveDate ? previous : reservation.diveDate
+  await updateEntity(client, 'customers', 'customer', customer.id, {
+    visitCount: customer.visitCount + 1,
+    lastVisit,
+  }, CUSTOMER_FIELDS as readonly string[])
+  return 'counted'
+}
+
+export async function recordCheckinVisit(questionnaireId: string): Promise<CheckinVisitResult> {
+  return withTransaction((client) => recordCheckinVisitInTransaction(client, questionnaireId))
+}
+
+async function setRosterCustomer(client: PoolClient, rosterId: string, customerId: string): Promise<void> {
+  const result = await client.query('UPDATE roster_entries SET customer_id = $2 WHERE id = $1', [rosterId, customerId || null])
+  if (!result.rowCount) throw new Error(`Roster entry ${rosterId} not found`)
+  await enqueueSheets(client, 'roster', rosterId, 'upsert')
+}
+
+export async function updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void> {
+  return withTransaction((client) => setRosterCustomer(client, id, data.customerId))
+}
+
+/** 照合ルールで自動紐付けした既存顧客へ、問診の申告と空欄補完を反映する。来店回数は受付時に加算する（docs/13） */
 async function applyAutoLinkedQuestionnaire(
   client: PoolClient,
   customer: Customer,
   questionnaire: QuestionnaireData,
 ): Promise<void> {
   const delta = autoLinkedCustomerUpdate(customer, questionnaire)
-  await insertCountMarker(client, customer.id, questionnaire.reservationId)
   const updatedAt = new Date().toISOString()
   await updateEntity(
     client, 'customers', 'customer', customer.id, { ...customer, ...delta, updatedAt },
@@ -1047,7 +1093,7 @@ async function submitQuestionnaire(
 
     // 本人確認待ち（review）は顧客ID空欄のまま保存し、スタッフが反映先を決めるまで台帳を変更しない。
     if (match.kind === 'new') {
-      const createdCustomer = await createPublicCustomer(client, questionnaire, input.reservationId)
+      const createdCustomer = await createPublicCustomer(client, questionnaire)
       questionnaire.customerId = createdCustomer.id
     } else if (match.kind === 'auto') {
       await applyAutoLinkedQuestionnaire(client, match.customer, questionnaire)
@@ -1111,8 +1157,9 @@ export async function resolveQuestionnaireForCustomer(
     if (!updateResult.rows[0]) return { status: 'not_pending' }
 
     // スタッフが本人確認した反映なので、プロフィールも問診の値で更新する（docs/12）。
-    const delta = staffConfirmedCustomerUpdate(customer, questionnaire)
-    await insertCountMarker(client, customerId, questionnaire.reservationId)
+    // 来店回数は本人確認では加算しない。受付（名簿追加）済みなら下で1回だけ加算する（docs/13）。
+    const linked = await client.query('SELECT * FROM questionnaires WHERE customer_id = $1', [customerId])
+    const delta = staffConfirmedCustomerUpdate(customer, questionnaire, linked.rows.map(mapQuestionnaire))
     const updatedAt = new Date().toISOString()
     await updateEntity(
       client, 'customers', 'customer', customerId, { ...customer, ...delta, updatedAt },
@@ -1121,6 +1168,7 @@ export async function resolveQuestionnaireForCustomer(
     await linkReservationRepresentative(client, questionnaire, customerId)
     const resolvedQuestionnaire = mapQuestionnaire(updateResult.rows[0])
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
+    await recordCheckinVisitInTransaction(client, questionnaireId)
     return { status: 'resolved', questionnaire: resolvedQuestionnaire }
   })
 }
@@ -1141,7 +1189,7 @@ export async function registerQuestionnaireAsNewCustomer(
 
     // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
     await lockReservationRow(client, questionnaire.reservationId)
-    const customer = await createPublicCustomer(client, questionnaire, questionnaire.reservationId)
+    const customer = await createPublicCustomer(client, questionnaire)
     const updateResult = await client.query(
       `UPDATE questionnaires SET customer_id = $1, staff_review_status = '確認済',
          staff_review_notes = $2, updated_at = now()
@@ -1152,6 +1200,8 @@ export async function registerQuestionnaireAsNewCustomer(
     if (!updateResult.rows[0]) throw new Error('Questionnaire changed while registering a new customer')
     await linkReservationRepresentative(client, questionnaire, customer.id)
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
+    // 新規登録では来店回数を加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
+    await recordCheckinVisitInTransaction(client, questionnaireId)
     return { status: 'resolved', questionnaire: mapQuestionnaire(updateResult.rows[0]) }
   })
 }
