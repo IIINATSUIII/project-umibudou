@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import './globals.css'
 import { AuthProvider } from '@/lib/authContext'
+import { Toaster } from 'sonner'
 
 export const metadata: Metadata = {
   title: '沖ダイブ・パートナー',
@@ -12,6 +13,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="ja">
       <body>
         <AuthProvider>{children}</AuthProvider>
+        <Toaster
+          position="top-right"
+          richColors
+          closeButton
+          toastOptions={{
+            classNames: {
+              toast: 'font-sans shadow-lg',
+            },
+          }}
+        />
       </body>
     </html>
   )
