@@ -10,15 +10,27 @@ import {
   resizedSize,
   toModelInput,
 } from '../fish/classify'
+// モデルの出力の並び（学習に使った種のリスト）。図鑑の番号はこれと一致させる
+import species75 from '../../../ml/fish/species75.json'
+import species150 from '../../../ml/fish/species150.json'
 
 describe('対応している魚のデータ', () => {
-  it('75種で、番号が 0〜74 の連番、日本語名・学名が全部ある', () => {
-    expect(SPECIES).toHaveLength(75)
-    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 75 }, (_, i) => i))
+  it('150種で、番号が 0〜149 の連番、日本語名・学名が全部ある', () => {
+    expect(SPECIES).toHaveLength(150)
+    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 150 }, (_, i) => i))
     for (const s of SPECIES) {
       expect(s.ja.trim()).not.toBe('')
       expect(s.scientific).toMatch(/^[A-Z][a-z]+ [a-z-]+$/)
     }
+  })
+
+  it('0〜74番は75種版と同じ魚のまま（端末に保存したコレクションの番号と対応する）', () => {
+    expect(SPECIES.slice(0, 75).map((s) => s.scientific))
+      .toEqual(species75.map((s) => s.scientific_name))
+  })
+
+  it('並び（番号）が、モデルの学習に使った species150.json と一致する', () => {
+    expect(SPECIES.map((s) => s.scientific)).toEqual(species150.map((s) => s.scientific_name))
   })
 
   it('同じ魚（学名）が重複していない', () => {
@@ -33,7 +45,7 @@ describe('対応している魚のデータ', () => {
   })
 
   it('モデルのファイルは、バージョン付きの名前で /models/fish/ から配る', () => {
-    expect(MODEL_URL).toMatch(/^\/models\/fish\/fish-s75-v\d+\.onnx$/)
+    expect(MODEL_URL).toMatch(/^\/models\/fish\/fish-s150-v\d+\.onnx$/)
   })
 })
 
@@ -43,18 +55,23 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
     expect(cautionFor('ヒフキアイゴ')).toContain('毒')
     expect(cautionFor('ゴマモンガラ')).toContain('かみつく')
     expect(cautionFor('ハリセンボン')).toContain('とげ')
+    expect(cautionFor('ハダカハオコゼ')).toContain('毒')
+    expect(cautionFor('ネズミフグ')).toContain('とげ')
+    expect(cautionFor('ドクウツボ')).toContain('かみつく')
   })
 
   it('それ以外の魚には、注意を付けない', () => {
     expect(cautionFor('ハマクマノミ')).toBeUndefined()
     expect(cautionFor('ツノダシ')).toBeUndefined()
+    // 「ハギ」でまとめて判定していないこと（カワハギには注意を付けない）
+    expect(cautionFor('カワハギ')).toBeUndefined()
   })
 
-  it('対応の75種のうち、注意が付くのは、決めた仲間だけ', () => {
+  it('対応の150種のうち、注意が付くのは、決めた仲間だけ', () => {
     const flagged = SPECIES.filter((s) => cautionFor(s.ja)).map((s) => s.ja)
     expect(flagged.length).toBeGreaterThan(0)
     for (const name of flagged) {
-      expect(name).toMatch(/ミノカサゴ|オニダルマオコゼ|ゴンズイ|アイゴ|ハリセンボン|モンガラ/)
+      expect(name).toMatch(/ミノカサゴ|オニダルマオコゼ|ゴンズイ|アイゴ|ハリセンボン|モンガラ|ハオコゼ|ネズミフグ|ウツボ/)
     }
   })
 })
