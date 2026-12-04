@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { CsvFormatError, importOtaCsv, OTA_CSV_MAX_CHARS } from '@/lib/otaCsvImport'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
@@ -13,7 +13,7 @@ export const runtime = 'nodejs'
  * dryRun=true は保存せず行ごとの判定だけを返す。
  */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
   try {
     const body: unknown = await req.json().catch(() => null)

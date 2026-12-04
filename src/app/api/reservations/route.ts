@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store } from '@/lib/dataStore'
 import { importGoogleFormBookings } from '@/lib/googleFormImport'
 import { getReservationsForList } from '@/lib/listReads'
@@ -33,7 +33,7 @@ export const dynamic = 'force-dynamic'
 
 /** GET /api/reservations — 予約一覧取得 */
 export async function GET(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.read')
   if (!auth.ok) return auth.response
 
   try {
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/reservations — staff reservation creation */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
 
   try {
@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
 
 /** PATCH /api/reservations — conflict-checked update with legacy cancellation support */
 export async function PATCH(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
 
   try {

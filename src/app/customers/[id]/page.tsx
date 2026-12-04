@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
-import { useAuth } from '@/lib/authContext'
+import PermissionGuard from '@/components/PermissionGuard'
+import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers, fetchQuestionnaireReservationLinks, fetchReservations, patchCustomer } from '@/lib/api'
 import { buildDiveHistory } from '@/lib/diveHistory'
 import { changedCustomerFields } from '@/lib/customerEdit'
@@ -94,8 +95,17 @@ function Field({
 }
 
 export default function CustomerDetailPage() {
+  return (
+    <PermissionGuard permission="customers.read" title="顧客台帳の閲覧権限がありません">
+      <CustomerDetailContent />
+    </PermissionGuard>
+  )
+}
+
+function CustomerDetailContent() {
   const { id } = useParams<{ id: string }>()
   const user = useAuth()
+  const canWriteCustomers = usePermission('customers.write')
   const router = useRouter()
   const [customer, setCustomer] = useState<Customer | null>(null)
   /** ダイブ履歴用。null=読み込み中、'error'=取得失敗 */
@@ -331,7 +341,7 @@ export default function CustomerDetailPage() {
         <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-700">📇 基本情報</p>
-            {!editingProfile && (
+            {canWriteCustomers && !editingProfile && (
               <button
                 disabled={editingNote || saving}
                 onClick={() => {
@@ -624,7 +634,7 @@ export default function CustomerDetailPage() {
         <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-700">📝 ガイドメモ</p>
-            {!editingNote && (
+            {canWriteCustomers && !editingNote && (
               <button
                 disabled={editingProfile || saving}
                 onClick={() => {

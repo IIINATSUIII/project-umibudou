@@ -1,5 +1,5 @@
 import { NextRequest, type NextResponse } from 'next/server'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store } from '@/lib/dataStore'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 let checkinQueue: Promise<void> = Promise.resolve()
 
 /** GET /api/questionnaires/checkin?token=... — 最新の票と予約状態でQRを照合する */
-export async function GET(req: NextRequest) { const auth = await requireStaffSession(req);
+export async function GET(req: NextRequest) { const auth = await requirePermission(req, 'questionnaires.read');
   if (!auth.ok) {
     return auth.response
   }
@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) { const auth = await requireStaffSes
 
 /** POST /api/questionnaires/checkin — スタッフが読み取った受付QRを使用済みにする */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'questionnaires.write')
   if (!auth.ok) return auth.response
 
 

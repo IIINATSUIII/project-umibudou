@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import WeatherWidget from '@/components/WeatherWidget'
 import Navigation from '@/components/Navigation'
-import { useAuth } from '@/lib/authContext'
+import PermissionGuard from '@/components/PermissionGuard'
+import { useAuth, usePermission } from '@/lib/authContext'
 import { useReservationLists } from '@/lib/useReservationLists'
 import { patchReservation, ApiRequestError } from '@/lib/api'
 import { getStatusName } from '@/lib/masters'
@@ -59,7 +60,17 @@ function formatCancellationDate(value?: string): string {
 }
 
 export default function ReservationsPage() {
+  return (
+    <PermissionGuard permission="reservations.read" title="予約管理の閲覧権限がありません">
+      <ReservationsContent />
+    </PermissionGuard>
+  )
+}
+
+function ReservationsContent() {
   const user = useAuth()
+  const canWriteReservations = usePermission('reservations.write')
+  const canReadQuestionnaires = usePermission('questionnaires.read')
   const router = useRouter()
   const [actionError,setActionError]=useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -169,12 +180,16 @@ export default function ReservationsPage() {
               すべて表示
             </button>
           )}
-          <Link href="/reservations/new"
-            className="bg-ocean-600 text-white text-sm px-4 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
-            ＋ 予約追加
-          </Link>
-          {/* 取込結果パネルは basis-full で操作行の下に折り返す */}
-          <OtaCsvImport onImported={reloadAfterImport} />
+          {canWriteReservations && (
+            <>
+              <Link href="/reservations/new"
+                className="bg-ocean-600 text-white text-sm px-4 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
+                ＋ 予約追加
+              </Link>
+              {/* 取込結果パネルは basis-full で操作行の下に折り返す */}
+              <OtaCsvImport onImported={reloadAfterImport} />
+            </>
+          )}
         </div>
 
         <div role="group" aria-label="予約ステータスで絞り込み" className="flex flex-wrap gap-2">
@@ -247,26 +262,28 @@ export default function ReservationsPage() {
                         {r.staffNote && <div className="text-xs text-gray-500 mt-1 bg-gray-50 rounded px-2 py-1">💬 {r.staffNote}</div>}
                       </div>
                       <div className="flex flex-col gap-1.5 shrink-0">
-                        {questionnaireId && (
+                        {questionnaireId && canReadQuestionnaires && (
                           <Link href={`/questionnaire/scan?id=${questionnaireId}`}
                             className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-1 rounded text-center hover:bg-teal-100">
                             📋 問診確認
                           </Link>
                         )}
-                        <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
-                        {isPendingReservationStatus(r.status) && (
+                        {canWriteReservations && (
+                          <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
+                        )}
+                        {canWriteReservations && isPendingReservationStatus(r.status) && (
                           <button onClick={() => handleConfirm(r.id)}
                             className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">
                             ✓ 確定する
                           </button>
                         )}
-                        {isCancellableReservationStatus(r.status) && (
+                        {canWriteReservations && isCancellableReservationStatus(r.status) && (
                           <button onClick={() => handleCancel(r.id)}
                             className="text-xs text-red-500 hover:text-red-700 px-2 py-1 border border-red-200 rounded hover:bg-red-50">
                             {hasPendingCancellationRequest(r) ? '申請を承認してキャンセル' : 'キャンセル'}
                           </button>
                         )}
-                        {hasPendingCancellationRequest(r) && (
+                        {canWriteReservations && hasPendingCancellationRequest(r) && (
                           <button onClick={() => handleRejectRequest(r.id)}
                             className="text-xs text-gray-600 hover:text-gray-800 px-2 py-1 border border-gray-300 rounded hover:bg-gray-50">
                             申請を却下

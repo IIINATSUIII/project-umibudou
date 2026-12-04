@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SESSION_COOKIE, verifySessionToken, type SessionPayload, type StaffRole } from './session'
+import { hasAnyPermission, hasPermission, type PermissionKey } from './permissions'
 
-export type StaffSession = SessionPayload
+export type StaffSession = SessionPayload & {
+  displayName?: string
+  roleId?: string
+  roleName?: string
+  roleColor?: string
+  permissions?: PermissionKey[]
+}
+
 type StaffAuthResult =
   | { ok: true; session: StaffSession }
   | { ok: false; response: NextResponse }
@@ -20,7 +28,7 @@ function legacyRole(email: string): StaffRole | undefined {
 }
 
 /**
- * JWTを検証し、DBセッションなら利用者の停止状態とセッション世代も確認する。
+ * JWTを検証し、DBセッションなら利用者の停止状態・セッション世代・最新ロール権限も確認する。
  * DBアクセスは動的importにして、Next.js ProxyのバンドルへNode専用のpgを持ち込まない。
  */
 export async function resolveStaffToken(token: string): Promise<StaffSession | null> {
@@ -40,7 +48,12 @@ export async function resolveStaffToken(token: string): Promise<StaffSession | n
   return {
     email: user.email,
     userId: user.id,
+    displayName: user.displayName,
     role: user.role,
+    roleId: user.roleId,
+    roleName: user.roleName,
+    roleColor: user.roleColor,
+    permissions: user.permissions,
     sessionVersion: user.sessionVersion,
   }
 }
@@ -68,7 +81,50 @@ export async function requireStaffSession(req: NextRequest): Promise<StaffAuthRe
   return { ok: false, response }
 }
 
-/** 管理者だけが利用できるAPIの共通ガード。 */
+/** 指定した権限を持つスタッフだけが利用できるAPIの共通ガード。 */
+export async function requirePermission(
+  req: NextRequest,
+  permission: PermissionKey,
+): Promise<StaffAuthResult> {
+  const auth = await requireStaffSession(req)
+  if (!auth.ok) return auth
+  if (
+    (permission === 'staff.manage' || permission === 'roles.manage') &&
+    process.env.DATABASE_URL?.trim() &&
+    !auth.session.userId
+  ) {
+    return { ok: false, response: staffJson({ error: 'Forbidden' }, { status: 403 }) }
+  }
+  if (!hasPermission(auth.session, permission)) {
+    return {
+      ok: false,
+      response: staffJson({ error: 'この操作を行う権限がありません', requiredPermission: permission }, { status: 403 }),
+    }
+  }
+  return auth
+}
+
+/** 指定した権限のいずれか1つを持つスタッフだけが利用できるAPIの共通ガード。 */
+export async function requireAnyPermission(
+  req: NextRequest,
+  permissions: readonly PermissionKey[],
+): Promise<StaffAuthResult> {
+  const auth = await requireStaffSession(req)
+  if (!auth.ok) return auth
+  const needsAdminDb = permissions.some((p) => p === 'staff.manage' || p === 'roles.manage')
+  if (needsAdminDb && process.env.DATABASE_URL?.trim() && !auth.session.userId) {
+    return { ok: false, response: staffJson({ error: 'Forbidden' }, { status: 403 }) }
+  }
+  if (!hasAnyPermission(auth.session, permissions)) {
+    return {
+      ok: false,
+      response: staffJson({ error: 'この操作を行う権限がありません' }, { status: 403 }),
+    }
+  }
+  return auth
+}
+
+/** 管理者（オーナー）だけが利用できるAPIの共通ガード。 */
 export async function requireAdminSession(req: NextRequest): Promise<StaffAuthResult> {
   const auth = await requireStaffSession(req)
   if (!auth.ok) return auth
@@ -80,4 +136,3 @@ export async function requireAdminSession(req: NextRequest): Promise<StaffAuthRe
   }
   return auth
 }
-

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import StaffQuestionnaireCheck from '@/components/StaffQuestionnaireCheck'
 import Navigation from '@/components/Navigation'
+import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
@@ -672,8 +673,13 @@ function I({ label, value }: { label: string; value: string }) {
 }
 export default function ScanPage() {
   return (
-    <Suspense>
-      <ScanContent />
-    </Suspense>
+    <PermissionGuard
+      anyOf={['questionnaires.read', 'questionnaires.write', 'roster.write']}
+      title="QR受付・問診確認の権限がありません"
+    >
+      <Suspense>
+        <ScanContent />
+      </Suspense>
+    </PermissionGuard>
   )
 }

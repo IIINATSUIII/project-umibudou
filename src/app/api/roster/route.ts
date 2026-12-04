@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store } from '@/lib/dataStore'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { withStoreWriteLock } from '@/lib/storeLock'
@@ -24,7 +24,7 @@ function normalizePhone(value: string): string {
 
 /** GET /api/roster — 名簿一覧（スタッフ専用） */
 export async function GET(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'roster.read')
   if (!auth.ok) return auth.response
 
   return staffJson(await store.getRoster())
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/roster — 問診・予約・顧客を名簿へ追加（スタッフ専用） */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'roster.write')
   if (!auth.ok) return auth.response
 
   try {
