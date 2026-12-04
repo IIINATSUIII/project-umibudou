@@ -21,7 +21,10 @@ function normalizePhone(value: string): string {
 
 /** ID・予約ID・QRトークン・氏名（漢字/カナ）・電話番号による部分検索。 */
 export function matchesQuestionnaire(
-  questionnaire: QuestionnaireData,
+  questionnaire: Pick<
+    QuestionnaireData,
+    'id' | 'reservationId' | 'lastName' | 'firstName' | 'lastNameKana' | 'firstNameKana' | 'phone' | 'qrToken'
+  >,
   query: string
 ): boolean {
   const rawQuery = query.trim()

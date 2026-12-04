@@ -221,7 +221,7 @@ export default function DashboardPage() {
                         {statusLabel(r.status)}
                       </span>
                       {questionnaireId && (
-                        <Link href={`/questionnaire/scan?id=${questionnaireId}`}
+                        <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}
                           className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded hover:bg-teal-100">
                           📋 問診確認
                         </Link>

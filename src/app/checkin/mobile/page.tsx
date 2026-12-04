@@ -155,7 +155,7 @@ export default function MobileCheckinPage() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-6">
       <div className="mx-auto max-w-md space-y-5">
-        <Link href="/questionnaire/scan" className="text-sm text-ocean-700 underline">← PC受付・問診確認へ</Link>
+        <Link href="/questionnaire/scan" className="text-sm text-ocean-700 underline">← PC受付へ</Link>
         <header>
           <h1 className="text-2xl font-bold text-gray-800">店舗スマホ・QR読取</h1>
           <p className="mt-2 text-sm leading-relaxed text-gray-600">お客さんの受付QRを読み取ります。送信後、PCで問診を確認して名簿へ追加してください。</p>

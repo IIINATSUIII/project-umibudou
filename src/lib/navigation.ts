@@ -8,6 +8,7 @@ import {
   Home,
   QrCode,
   Settings,
+  Stethoscope,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -28,6 +29,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/reservations', label: '予約管理', mobileLabel: '予約', icon: CalendarDays, requiredAny: ['reservations.read'] },
   { href: '/customers', label: '顧客台帳', mobileLabel: '顧客', icon: Users, requiredAny: ['customers.read'] },
   { href: '/roster', label: '名簿', mobileLabel: '名簿', icon: ClipboardList, requiredAny: ['roster.read'] },
+  { href: '/questionnaires', label: '問診票', mobileLabel: '問診', icon: Stethoscope, requiredAny: ['questionnaires.read'] },
   {
     href: '/questionnaire/scan',
     label: 'QR受付',

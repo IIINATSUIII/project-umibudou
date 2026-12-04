@@ -33,15 +33,15 @@ beforeEach(() => {
 })
 
 describe('visibleNavItems / canCreateReservation', () => {
-  it('問診の閲覧だけの役職には、ホームとQR受付だけを出し、新規予約の近道も出さない', () => {
+  it('問診の閲覧だけの役職には、ホーム・問診票・QR受付だけを出し、新規予約の近道も出さない', () => {
     const user = userWith(['questionnaires.read'])
-    expect(hrefs(user)).toEqual(['/dashboard', '/questionnaire/scan'])
+    expect(hrefs(user)).toEqual(['/dashboard', '/questionnaires', '/questionnaire/scan'])
     expect(canCreateReservation(user)).toBe(false)
   })
 
   it('インストラクター：予約・顧客は閲覧のみなので、予約の作成の近道は出さない。スタッフ管理も出さない', () => {
     const user = userWith([...preset('role_instructor').permissions])
-    expect(hrefs(user)).toEqual(['/dashboard', '/reservations', '/customers', '/roster', '/questionnaire/scan'])
+    expect(hrefs(user)).toEqual(['/dashboard', '/reservations', '/customers', '/roster', '/questionnaires', '/questionnaire/scan'])
     expect(canCreateReservation(user)).toBe(false)
   })
 
@@ -58,7 +58,7 @@ describe('visibleNavItems / canCreateReservation', () => {
   })
 
   it('ログイン情報の読み込み中は、スタッフ・役職だけを隠す。未ログインはホームだけ', () => {
-    expect(hrefs(undefined)).toEqual(['/dashboard', '/reservations', '/customers', '/roster', '/questionnaire/scan'])
+    expect(hrefs(undefined)).toEqual(['/dashboard', '/reservations', '/customers', '/roster', '/questionnaires', '/questionnaire/scan'])
     expect(canCreateReservation(undefined)).toBe(false)
     expect(hrefs(null)).toEqual(['/dashboard'])
   })
@@ -73,6 +73,7 @@ describe('メニューの表示（Navigation・AppShell）', () => {
 
     const html = renderToStaticMarkup(render())
 
+    expect(html).toContain('href="/questionnaires"')
     expect(html).toContain('href="/questionnaire/scan"')
     for (const href of ['/reservations', '/customers', '/roster', '/staff', '/reservations/new']) {
       expect(html).not.toContain(`href="${href}"`)
