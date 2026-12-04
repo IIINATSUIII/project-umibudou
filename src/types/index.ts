@@ -10,6 +10,8 @@ export interface Reservation {
   createdAt?: string
   updatedAt?: string
   customerId?: string
+  /** スタッフが予約編集で代表者の顧客を手動指定・解除したか（true のときは自動判定で上書きしない） */
+  customerIdManual?: boolean
   guestName: string
   guestPhone: string
   guestEmail?: string
