@@ -72,13 +72,27 @@ describe('JSON保存方式：公開問診から台帳への反映', () => {
     expect(await local.getCustomers()).toHaveLength(3)
   })
 
-  it('同じ送信IDの再送では来店回数を二重に加算しない', async () => {
+  it('同じ送信IDの再送でも顧客は1人で、問診では来店回数を加算しない（受付時に加算。Issue #96）', async () => {
     await seed([])
     await submission({}, '00000000-0000-4000-8000-00000000aaaa')
     await submission({}, '00000000-0000-4000-8000-00000000aaaa')
     const customers = await local.getCustomers()
     expect(customers).toHaveLength(1)
-    expect(customers[0]).toMatchObject({ visitCount: 1, healthNotes: '心臓疾患' })
+    expect(customers[0]).toMatchObject({ visitCount: 0, lastVisit: '', healthNotes: '心臓疾患' })
+  })
+
+  it('完了済みの問診を同じ送信IDで再送しても、スタッフが直した台帳を戻さない', async () => {
+    const submissionId = '00000000-0000-4000-8000-00000000cccc'
+    await seed([])
+    expect((await submission({}, submissionId)).status).toBe(200)
+    const [created] = await local.getCustomers()
+    await local.updateCustomer(created.id, { healthNotes: 'スタッフ確認：持病は完治', updatedAt: '2026-10-06T01:00:00.000Z' })
+
+    expect((await submission({}, submissionId)).status).toBe(200)
+
+    expect(await local.getCustomers()).toEqual([
+      expect.objectContaining({ healthNotes: 'スタッフ確認：持病は完治', updatedAt: '2026-10-06T01:00:00.000Z' }),
+    ])
   })
 
   it('顧客IDのない保存済み問診の再送では顧客を作らず、本人確認待ちにする', async () => {

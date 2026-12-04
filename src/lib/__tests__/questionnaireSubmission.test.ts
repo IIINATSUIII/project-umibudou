@@ -62,8 +62,9 @@ for(const afterWrite of [false,true]) {
     await saveSubmission(memory.reservations[0],validAnswers)
     expect(memory.qs).toHaveLength(1)
     expect(memory.customers).toHaveLength(1)
-    expect(memory.customers[0]).toMatchObject({visitCount:1,totalDives:null})
-    expect(JSON.parse(memory.customers[0].countedReservationIds!)).toEqual(['R-1'])
+    // 来店回数は当日受付（名簿追加）で加算する。問診の保存・再送では増やさない（Issue #96）。
+    expect(memory.customers[0]).toMatchObject({visitCount:0,lastVisit:'',totalDives:null})
+    expect(JSON.parse(memory.customers[0].countedReservationIds!)).toEqual([])
     expect(memory.reservations[0]).toMatchObject({questionnaireCompleted:true,questionnaireId:q.id,customerId:q.customerId})
     expect(memory.qs[0].submissionState).toBe('complete')
   })
@@ -73,7 +74,7 @@ it('同一連絡先の別予約を同時提出しても顧客を二重作成し�
   memory.reservations.push(second)
   const qs=await Promise.all([saveSubmission(memory.reservations[0],validAnswers),saveSubmission(second,validAnswers)])
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0].visitCount).toBe(2)
+  expect(memory.customers[0].visitCount).toBe(0)
   expect(qs[0].customerId).toBe(qs[1].customerId)
 })
 it('旧回答のID・健康情報・同意を保持して欠落する受付QRを補完する', async () => {
@@ -83,16 +84,16 @@ it('旧回答のID・健康情報・同意を保持して欠落する受付QRを
   expect(restored).toMatchObject({id:first.id,customerId:first.customerId,agreePhoto:false})
   expect(restored.qrToken).toBeTruthy()
   expect(Number.isFinite(Date.parse(restored.qrExpiresAt!))).toBe(true)
-  expect(memory.customers[0].visitCount).toBe(1)
+  expect(memory.customers[0].visitCount).toBe(0)
 })
-it.each([false,true])('既存顧客の加算失敗も再開して一回だけ加算する %s', async afterWrite => {
+it.each([false,true])('既存顧客の更新失敗も再開し、問診では来店回数を加算しない %s', async afterWrite => {
   const first=await saveSubmission(memory.reservations[0],validAnswers)
   const second={id:'R-2',diveDate:'2026-10-06'} as Reservation
   memory.reservations.push(second);memory.fail='updateCustomer';memory.afterWrite=afterWrite
   await expect(saveSubmission(second,validAnswers)).rejects.toThrow()
   await saveSubmission(second,validAnswers)
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0].visitCount).toBe(2)
+  expect(memory.customers[0].visitCount).toBe(0)
   expect(memory.qs[1].customerId).toBe(first.customerId)
 })
 it('代表者本人の問診だけが予約の顧客IDになり、同伴者の問診では上書きしない', async () => {
@@ -112,7 +113,8 @@ it('既存顧客と曖昧に一致する代理入力は顧客ID空欄の要対�
   expect(family.customerId).toBeUndefined()
   expect(family.staffReviewStatus).toBe('要対応')
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0].visitCount).toBe(1)
+  // 台帳を変えない（来店回数も問診では加算しない。Issue #96）
+  expect(memory.customers[0].visitCount).toBe(0)
   expect(memory.qs[1].submissionState).toBe('complete')
 })
 it('顧客IDのない旧問診を再保存すると、照合ルールで既存顧客に紐付け、問診に顧客IDを記録する', async () => {
@@ -122,7 +124,8 @@ it('顧客IDのない旧問診を再保存すると、照合ルールで既存�
   expect(q.customerId).toBe('C-0001')
   expect(memory.qs[0]).toMatchObject({customerId:'C-0001',submissionState:'complete'})
   expect(memory.customers).toHaveLength(1)
-  expect(memory.customers[0]).toMatchObject({visitCount:3,lastVisit:'2026-10-06'})
+  // 来店回数・最終来店日は問診では変えない（受付時に加算する。Issue #96）
+  expect(memory.customers[0]).toMatchObject({visitCount:2,lastVisit:'2026/05/01'})
 })
 it('顧客IDのない旧問診に該当顧客がいなければ、新規顧客を作って紐付ける（再試行でも1人だけ）', async () => {
   memory.qs=[{...validAnswers,id:'Q-OLD',reservationId:'R-1',submittedAt:'2026-10-06T00:00:00.000Z',qrToken:'legacy-token',qrExpiresAt:'2026-10-06T15:00:00.000Z'} as unknown as QuestionnaireData]
@@ -131,7 +134,7 @@ it('顧客IDのない旧問診に該当顧客がいなければ、新規顧客�
   const q=await saveSubmission(memory.reservations[0],validAnswers)
   expect(memory.customers).toHaveLength(1)
   expect(memory.qs[0].customerId).toBe(q.customerId)
-  expect(memory.customers[0]).toMatchObject({id:q.customerId,visitCount:1})
+  expect(memory.customers[0]).toMatchObject({id:q.customerId,visitCount:0})
 })
 it('顧客IDのない旧問診が既存顧客と曖昧に一致するときは、紐付けずに本人確認待ちにする', async () => {
   memory.customers=[{id:'C-0001',lastName:'山田',firstName:'太郎',email:'taro@example.com',phone:'09012345678',visitCount:2,countedReservationIds:'[]'} as Customer]
@@ -148,4 +151,11 @@ it('本人確認待ちで顧客IDのない問診は、再保存しても台帳�
   expect(q.customerId).toBeUndefined()
   expect(memory.customers).toHaveLength(1)
   expect(memory.customers[0].visitCount).toBe(2)
+})
+it('完了済みの問診をスタッフが再保存しても、スタッフが直した台帳を古い問診で戻さない', async () => {
+  await saveSubmission(memory.reservations[0],validAnswers)
+  Object.assign(memory.customers[0],{healthNotes:'スタッフ確認済みのメモ',updatedAt:'2026-10-06T09:00:00.000Z'})
+  await saveSubmission(memory.reservations[0],validAnswers)
+  expect(memory.customers).toHaveLength(1)
+  expect(memory.customers[0]).toMatchObject({healthNotes:'スタッフ確認済みのメモ',updatedAt:'2026-10-06T09:00:00.000Z'})
 })

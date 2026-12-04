@@ -15,6 +15,7 @@ import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/li
 import { isReservationRepresentative, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
 import { nextCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
+import { recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const runtime = 'nodejs'
 
@@ -356,6 +357,8 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (createCustomer) return registerAsNewCustomer(questionnaire)
 
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
+      // 反映済みの再操作。前回、最後の来店加算だけ失敗していた場合もここで1回だけ加算して収束させる。
+      await recordCheckinVisitInLock(store, questionnaire.id, { questionnaires })
       return staffJson({ ok: true, questionnaire })
     }
     if (questionnaire.staffReviewStatus !== '要対応') {
@@ -378,8 +381,8 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
     }
 
-    // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても
-    // 別顧客へ誤って紐付けず、来店回数の処理済み予約IDで二重加算を防ぐ。
+    // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても、別顧客へ誤って紐付けない。
+    // 来店回数はここでは加算せず、最後に受付（名簿追加）済みかを見て1回だけ加算する（docs/13）。
     if (questionnaire.customerId !== customerId) {
       await store.updateQuestionnaire(questionnaire.id, { customerId })
     }
@@ -396,6 +399,8 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       staffReviewStatus: '確認済',
       staffReviewNotes: `本人確認済み。顧客ID ${customerId} へ反映しました。`,
     })
+    // 来店回数は本人確認では加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
+    await recordCheckinVisitInLock(store, questionnaire.id)
     return staffJson({ ok: true, questionnaire: resolved })
   } catch (err) {
     console.error('[PATCH /api/questionnaires]', err)
@@ -409,6 +414,11 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
  */
 async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<NextResponse> {
   if (questionnaire.staffReviewStatus !== '要対応') {
+    // 新規登録まで済んだ問診の再操作。前回、最後の来店加算だけ失敗していた場合もここで収束させる。
+    if (questionnaire.customerId && questionnaire.staffReviewNotes === newCustomerRegisteredNote(questionnaire.customerId)) {
+      await recordCheckinVisitInLock(store, questionnaire.id)
+      return staffJson({ ok: true, questionnaire })
+    }
     return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
   }
   const customers = await store.getCustomers()
@@ -431,9 +441,15 @@ async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<
   const resolved = await store.updateQuestionnaire(questionnaire.id, {
     customerId,
     staffReviewStatus: '確認済',
-    staffReviewNotes: `本人確認の結果、新規顧客 ${customerId} として登録しました。`,
+    staffReviewNotes: newCustomerRegisteredNote(customerId),
   })
+  // 新規登録では来店回数を加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
+  await recordCheckinVisitInLock(store, questionnaire.id)
   return staffJson({ ok: true, questionnaire: resolved })
+}
+
+function newCustomerRegisteredNote(customerId: string): string {
+  return `本人確認の結果、新規顧客 ${customerId} として登録しました。`
 }
 
 /** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */

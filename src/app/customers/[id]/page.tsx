@@ -291,7 +291,8 @@ function CustomerDetailContent() {
           <div className="grid grid-cols-3 gap-3 mt-4">
             {[
               { label: '来店回数', value: `${customer.visitCount}回` },
-              { label: '最終来店', value: customer.lastVisit },
+              // 来店回数・最終来店は当日受付（名簿追加）の実績（Issue #96）。予約・問診だけでは増えない。
+              { label: '最終来店', value: customer.lastVisit || '受付実績なし' },
               {
                 label: '総本数',
                 value:

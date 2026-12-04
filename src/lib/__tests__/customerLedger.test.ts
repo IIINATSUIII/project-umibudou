@@ -15,19 +15,19 @@ const questionnaire = questionnaireFrom(taroForm, {
 })
 
 describe('newCustomerFromQuestionnaire', () => {
-  it('問診の内容で新規顧客を作り、この予約を来店1回として記録する', () => {
+  it('問診の内容で新規顧客を作る。来店回数は受付時に加算するので0回（Issue #96）', () => {
     const customer = newCustomerFromQuestionnaire(questionnaire, 'C-0100')
     expect(customer).toMatchObject({
       id: 'C-0100', lastName: '山田', phone: '070-0000-1111', email: 'taro@example.com',
-      visitCount: 1, lastVisit: '2026-10-06', healthNotes: '心臓疾患', guideNotes: '',
+      visitCount: 0, lastVisit: '', healthNotes: '心臓疾患', guideNotes: '',
       hasCCard: true, cCardType: 'OW', cCardOrg: 'PADI', totalDives: 12, lastDivePeriod: '半年以内',
     })
-    expect(JSON.parse(customer.countedReservationIds!)).toEqual(['R-1'])
+    expect(JSON.parse(customer.countedReservationIds!)).toEqual([])
   })
 })
 
 describe('autoLinkedCustomerUpdate（自動紐付け）', () => {
-  it('台帳のプロフィール・連絡先は上書きせず、最新の申告と来店回数だけ更新する', () => {
+  it('台帳のプロフィール・連絡先は上書きせず、最新の申告だけ更新する', () => {
     const delta = autoLinkedCustomerUpdate(taroCustomer(), questionnaire)
     expect(delta).not.toHaveProperty('phone')
     expect(delta).not.toHaveProperty('address')
@@ -36,9 +36,7 @@ describe('autoLinkedCustomerUpdate（自動紐付け）', () => {
     expect(delta).not.toHaveProperty('dmConsent')
     expect(delta).toMatchObject({
       healthNotes: '心臓疾患', hasCCard: true, cCardType: 'OW', totalDives: 12,
-      visitCount: 4, lastVisit: '2026-10-06',
     })
-    expect(JSON.parse(delta.countedReservationIds!)).toEqual(['R-OLD', 'R-1'])
   })
 
   it('台帳が空欄の項目だけ問診の値で補完する', () => {
@@ -46,16 +44,35 @@ describe('autoLinkedCustomerUpdate（自動紐付け）', () => {
     expect(delta).toMatchObject({ address: '沖縄県恩納村', emergencyRelation: '家族' })
   })
 
-  it('同じ予約の再送では来店回数を加算しない', () => {
-    const delta = autoLinkedCustomerUpdate(taroCustomer({ countedReservationIds: '["R-OLD","R-1"]' }), questionnaire)
-    expect(delta.visitCount).toBe(3)
+  it('問診では来店回数・最終来店日・処理済み予約IDを変えない（受付時に加算。Issue #96）', () => {
+    for (const delta of [
+      autoLinkedCustomerUpdate(taroCustomer(), questionnaire),
+      staffConfirmedCustomerUpdate(taroCustomer(), questionnaire),
+    ]) {
+      expect(delta).not.toHaveProperty('visitCount')
+      expect(delta).not.toHaveProperty('lastVisit')
+      expect(delta).not.toHaveProperty('countedReservationIds')
+    }
   })
 
-  it('台帳の最終来店より古い問診では、新しい申告を巻き戻さない', () => {
-    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026-11-01' }), questionnaire)
+  it('同じ顧客により新しい問診が紐付いていれば、古い問診で申告を巻き戻さない', () => {
+    const newer = { id: 'Q-NEW', customerId: 'C-0001', submittedAt: '2026-11-01T00:00:00.000Z' }
+    const delta = autoLinkedCustomerUpdate(taroCustomer(), questionnaire, [newer])
     expect(delta).not.toHaveProperty('healthNotes')
     expect(delta).not.toHaveProperty('totalDives')
-    expect(delta.lastVisit).toBe('2026-11-01')
+  })
+
+  it('別の顧客や自分自身の問診は、新しさの判定に使わない', () => {
+    const delta = autoLinkedCustomerUpdate(taroCustomer(), questionnaire, [
+      { id: questionnaire.id, customerId: 'C-0001', submittedAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'Q-OTHER', customerId: 'C-9999', submittedAt: '2026-12-01T00:00:00.000Z' },
+    ])
+    expect(delta).toMatchObject({ healthNotes: '心臓疾患', totalDives: 12 })
+  })
+
+  it('最終来店日（受付したダイビング日）が問診より新しくても、最新の問診なら申告を反映する', () => {
+    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026-11-01' }), questionnaire)
+    expect(delta).toMatchObject({ healthNotes: '心臓疾患', totalDives: 12 })
   })
 })
 
@@ -70,22 +87,12 @@ describe('最終来店日の書式', () => {
     expect(normalizeVisitDate(undefined)).toBe('')
   })
 
-  it('スラッシュ区切りの最終来店日でも、新しい問診の申告と来店日を反映する', () => {
-    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026/05/01' }), questionnaire)
-    expect(delta).toMatchObject({ healthNotes: '心臓疾患', totalDives: 12, lastVisit: '2026-10-06' })
-  })
-
-  it('スラッシュ区切りでも台帳の来店日の方が新しければ巻き戻さない', () => {
-    const delta = autoLinkedCustomerUpdate(taroCustomer({ lastVisit: '2026/11/1' }), questionnaire)
-    expect(delta).not.toHaveProperty('healthNotes')
-    expect(delta.lastVisit).toBe('2026-11-01')
-  })
 })
 
 describe('staffConfirmedCustomerUpdate（本人確認後の反映）', () => {
   it('スタッフ操作なのでプロフィール・連絡先も問診の値で更新する（スタッフ専用項目は残す）', () => {
     const delta = staffConfirmedCustomerUpdate(taroCustomer(), questionnaire)
-    expect(delta).toMatchObject({ phone: '070-0000-1111', address: '沖縄県恩納村', visitCount: 4 })
+    expect(delta).toMatchObject({ phone: '070-0000-1111', address: '沖縄県恩納村' })
     expect(delta).not.toHaveProperty('guideNotes')
     expect(delta).not.toHaveProperty('dmConsent')
   })

@@ -250,6 +250,8 @@ export const searchCustomers = async (query: string) =>
 
 export const getRoster = () => read<RosterEntry>('ROSTER')
 export const addRoster = (data: RosterEntry) => add('ROSTER', data)
+export const updateRoster = (id: string, data: Pick<RosterEntry, 'customerId'>) =>
+  update<RosterEntry>('ROSTER', id, data)
 export const getReservationEmails = () => read<ReservationEmail>('RESERVATION_EMAILS')
 export const addReservationEmail = (v: ReservationEmail) => add('RESERVATION_EMAILS', v)
 export const updateReservationEmail = (id: string, v: Partial<ReservationEmail>) =>

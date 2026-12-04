@@ -82,15 +82,16 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     const customers = await local.getCustomers()
     expect(customers).toHaveLength(2)
     const created = customers.find((customer) => customer.id === questionnaire.customerId)!
-    expect(created).toMatchObject({ lastName: '山田', email: 'taro@example.com', visitCount: 1, healthNotes: '心臓疾患' })
+    // 来店回数は受付（名簿追加）で加算する（Issue #96）
+    expect(created).toMatchObject({ lastName: '山田', email: 'taro@example.com', visitCount: 0, lastVisit: '', healthNotes: '心臓疾患' })
     expect(questionnaire.staffReviewStatus).toBe('未確認')
     expect((await local.getReservations())[0].customerId).toBe(created.id)
   })
 
-  it('3点一致：既存顧客へ自動紐付けし、台帳の表記・ガイドメモを保ったまま来店を加算する', async () => {
+  it('3点一致：既存顧客へ自動紐付けし、台帳の表記・ガイドメモを保ったまま申告を更新する（来店は受付時に加算）', async () => {
     await seed([taroCustomer(), otherCustomer()])
     expect((await submission({ email: 'ＴＡＲＯ@example.com' })).status).toBe(200)
-    // 同じ送信IDの再送でも二重加算しない
+    // 同じ送信IDの再送でも台帳は変わらない
     const questionnaire = await latestQuestionnaire()
     expect((await submission({}, questionnaire.submissionId)).status).toBe(200)
 
@@ -98,7 +99,7 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     expect(questionnaire).toMatchObject({ customerId: 'C-0001', staffReviewStatus: '未確認' })
     expect(taro).toMatchObject({
       phone: '09012345678', email: 'Taro@Example.com', guideNotes: '耳抜きが苦手。ゆっくり潜降。',
-      healthNotes: '心臓疾患', cCardType: 'OW', totalDives: 12, visitCount: 4, lastVisit: '2026-10-06',
+      healthNotes: '心臓疾患', cCardType: 'OW', totalDives: 12, visitCount: 3, lastVisit: '2026-05-01',
     })
     expect(await local.getCustomers()).toHaveLength(2)
   })
@@ -111,11 +112,11 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     expect(questionnaire.customerId).toBe('C-0001')
     expect(questionnaire.staffReviewStatus).toBe('要対応')
     expect(questionnaire.staffReviewNotes).toContain('電話番号・住所が台帳と異なります')
-    expect((await local.getCustomers())[0]).toMatchObject({ phone: '09012345678', visitCount: 4 })
+    expect((await local.getCustomers())[0]).toMatchObject({ phone: '09012345678', visitCount: 3 })
 
     expect((await staffResolve({ questionnaireId: questionnaire.id, customerId: 'C-0001' })).status).toBe(200)
     expect((await local.getCustomers())[0]).toMatchObject({
-      phone: '070-0000-1111', address: '沖縄県恩納村', visitCount: 4, guideNotes: '耳抜きが苦手。ゆっくり潜降。',
+      phone: '070-0000-1111', address: '沖縄県恩納村', visitCount: 3, guideNotes: '耳抜きが苦手。ゆっくり潜降。',
     })
     expect((await latestQuestionnaire()).staffReviewStatus).toBe('確認済')
   })
@@ -136,13 +137,13 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     const customers = await local.getCustomers()
     expect(customers).toHaveLength(2)
     const hanako = customers.find((customer) => customer.firstName === '花子')!
-    expect(hanako).toMatchObject({ email: 'taro@example.com', visitCount: 1, birthDate: '2015-04-04' })
+    expect(hanako).toMatchObject({ email: 'taro@example.com', visitCount: 0, birthDate: '2015-04-04' })
     expect(await latestQuestionnaire()).toMatchObject({ customerId: hanako.id, staffReviewStatus: '確認済' })
     // 花子さんは予約の代表者ではないので、予約の顧客IDにはしない
     expect((await local.getReservations())[0].customerId).toBeFalsy()
 
-    // 再操作しても顧客を二重登録しない
-    expect((await staffResolve({ questionnaireId: pending.id, createCustomer: true })).status).toBe(409)
+    // 再操作しても顧客を二重登録しない（登録済みとして同じ結果を返す）
+    expect((await staffResolve({ questionnaireId: pending.id, createCustomer: true })).status).toBe(200)
     expect(await local.getCustomers()).toHaveLength(2)
   })
 
@@ -158,7 +159,8 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     expect((await local.getCustomers()).map((customer) => customer.visitCount)).toEqual([3, 1])
 
     expect((await staffResolve({ questionnaireId: questionnaire.id, customerId: 'C-0009' })).status).toBe(200)
-    expect((await local.getCustomers()).map((customer) => customer.visitCount)).toEqual([3, 2])
+    // 本人確認では来店回数を加算しない（受付時に加算。Issue #96）
+    expect((await local.getCustomers()).map((customer) => customer.visitCount)).toEqual([3, 1])
     expect((await local.getReservations())[0].customerId).toBe('C-0009')
   })
 
@@ -171,7 +173,23 @@ describe('JSON保存方式：公開問診の名寄せ', () => {
     expect(questionnaire.staffReviewNotes).toContain('メールアドレスが異なります')
 
     await staffResolve({ questionnaireId: questionnaire.id, customerId: 'C-0001' })
-    expect((await local.getCustomers())[0]).toMatchObject({ email: 'taro.new@example.com', visitCount: 4 })
+    expect((await local.getCustomers())[0]).toMatchObject({ email: 'taro.new@example.com', visitCount: 3 })
+  })
+
+  it('受付（名簿追加）が先なら、新規顧客として登録した時点で来店を1回だけ加算する（Issue #96）', async () => {
+    await seed([taroCustomer()], [reservationFor()])
+    await submission({ firstName: '花子', firstNameKana: 'ハナコ', birthDate: '2015-04-04', gender: 'female' })
+    const pending = await latestQuestionnaire()
+    await fs.writeFile(path.join(directory, 'roster.json'), JSON.stringify([
+      { id: 'L-1', questionnaireId: pending.id, reservationId: pending.reservationId, customerId: '' },
+    ]))
+
+    expect((await staffResolve({ questionnaireId: pending.id, createCustomer: true })).status).toBe(200)
+    expect((await staffResolve({ questionnaireId: pending.id, createCustomer: true })).status).toBe(200)
+
+    const hanako = (await local.getCustomers()).find((customer) => customer.firstName === '花子')!
+    const diveDate = (await local.getReservations())[0].diveDate
+    expect(hanako).toMatchObject({ visitCount: 1, lastVisit: diveDate })
   })
 
   it('健康確認の状態には本人確認の「要対応」を流用しない', async () => {

@@ -13,7 +13,8 @@ import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires,
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
-import { describeReasons, findCustomerCandidates, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+import { describeReasons, findCustomerCandidates, isAutoLinkedProfileReview, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+import { hasConfirmedCustomer } from '@/lib/visitCount'
 
 /** 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済み）。続きから登録し直せる */
 function isPendingNewCustomer(questionnaire: QuestionnaireData): boolean {
@@ -365,7 +366,7 @@ function ScanContent() {
     const guestName = `${result.lastName} ${result.firstName}`
     const customerName = `${customer.lastName} ${customer.firstName}`
     if (!window.confirm(
-      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。氏名・連絡先・健康情報を問診の内容で更新し、この予約の来店回数を一度だけ加算します。よろしいですか？`
+      `${guestName} 様の問診票を、本人確認した顧客 ${customer.id}（${customerName}）へ反映します。氏名・連絡先・健康情報を問診の内容で更新します。来店回数は名簿へ追加（受付）した予約だけ一度加算します。よろしいですか？`
     )) return
     await submitResolution({ customerId: customer.id })
   }
@@ -657,12 +658,27 @@ function ScanContent() {
                   ? '✅ 名簿に追加しました'
                   : '名簿へ追加'}
             </button>
+            <p className="text-xs text-gray-500">{visitCountGuide(result)}</p>
           </section>
         )}
       </main>
     </div>
   )
 }
+/** 名簿追加（受付）で来店回数がどうなるかの案内（Issue #96、docs/13） */
+function visitCountGuide(questionnaire: QuestionnaireData): string {
+  if (isAutoLinkedProfileReview(questionnaire)) {
+    return `名簿へ追加（受付）すると、顧客 ${questionnaire.customerId} の来店回数を一度だけ加算します。連絡先などの違いは、上で本人確認して顧客台帳へ反映してください。`
+  }
+  if (hasConfirmedCustomer(questionnaire)) {
+    return '名簿へ追加（受付）すると、この予約の来店回数を顧客台帳へ一度だけ加算します。'
+  }
+  if (questionnaire.staffReviewStatus === '要対応') {
+    return '名簿への追加（受付）はできます。来店回数は、上で本人確認して顧客台帳へ反映（または新規顧客として登録）した時点で加算されます。'
+  }
+  return 'この問診は顧客台帳に紐付いていないため、名簿へ追加しても来店回数には入りません。'
+}
+
 function I({ label, value }: { label: string; value: string }) {
   return (
     <div>
