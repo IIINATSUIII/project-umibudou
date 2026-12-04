@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { Customer } from '@/types'
-import { validateCustomerUpdate, pickEditableFields, isValidEmail } from '../customerValidation'
+import {
+  validateCustomerUpdate,
+  pickEditableFields,
+  isValidEmail,
+  findDuplicateEmailCustomers,
+} from '../customerValidation'
 
 function fakeCustomer(overrides: Partial<Customer> = {}): Customer {
   return {
@@ -61,10 +66,10 @@ describe('validateCustomerUpdate', () => {
     expect(validateCustomerUpdate({ phone: '090-1234-5678' }, current).phone).toBeUndefined()
   })
 
-  it('メールアドレスは形式チェック＋他顧客との重複チェック', () => {
+  it('メールアドレスは形式チェックのみ行い、共有メール（他顧客との重複）は保存を許容する', () => {
     const others = [fakeCustomer({ id: 'C-0002', email: 'other@example.com' })]
     expect(validateCustomerUpdate({ email: 'not-an-email' }, current, others).email).toBeTruthy()
-    expect(validateCustomerUpdate({ email: 'OTHER@example.com' }, current, others).email).toBeTruthy()
+    expect(validateCustomerUpdate({ email: 'OTHER@example.com' }, current, others).email).toBeUndefined()
     expect(validateCustomerUpdate({ email: 'new@example.com' }, current, others).email).toBeUndefined()
   })
 
@@ -88,5 +93,19 @@ describe('validateCustomerUpdate', () => {
   it('備考・ガイドメモは1000文字以内', () => {
     expect(validateCustomerUpdate({ guideNotes: 'あ'.repeat(1001) }, current).guideNotes).toBeTruthy()
     expect(validateCustomerUpdate({ guideNotes: 'あ'.repeat(1000) }, current).guideNotes).toBeUndefined()
+  })
+})
+
+describe('findDuplicateEmailCustomers', () => {
+  it('大文字小文字・全角半角の揺れを吸収して同じメールの他顧客を返し、自分自身は除外する', () => {
+    const customers = [
+      fakeCustomer({ id: 'C-0001', email: 'family@example.com' }),
+      fakeCustomer({ id: 'C-0002', email: 'FAMILY@example.com' }),
+      fakeCustomer({ id: 'C-0004', email: 'other@example.com' }),
+    ]
+    const dupes = findDuplicateEmailCustomers('ｆａｍｉｌｙ＠ｅｘａｍｐｌｅ．ｃｏｍ', 'C-0001', customers)
+    expect(dupes.map((c) => c.id)).toEqual(['C-0002'])
+    expect(findDuplicateEmailCustomers('', 'C-0001', customers)).toEqual([])
+    expect(findDuplicateEmailCustomers('not-an-email', 'C-0001', customers)).toEqual([])
   })
 })
