@@ -116,8 +116,9 @@ export default function AppShell({
       <aside
         id="app-navigation-drawer"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ease-out print:hidden',
-          menuOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white shadow-xl transition-[transform,visibility] duration-200 ease-out print:hidden',
+          // 閉じている間は invisible で、Tab キーの移動先と読み上げの対象から外す
+          menuOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'
         )}
       >
         <div className="flex h-14 items-center justify-between border-b border-slate-100 px-4">
