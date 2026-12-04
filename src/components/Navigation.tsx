@@ -2,15 +2,34 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
+import {
+  CalendarDays,
+  ClipboardList,
+  Home,
+  LogOut,
+  QrCode,
+  Settings,
+  Users,
+  Waves,
+  type LucideIcon,
+} from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
+import { cn } from '@/lib/utils'
 
-const links = [
-  {href:'/roster',label:'📋 名簿'},
-  { href: '/dashboard',          label: '🏠 ダッシュボード' },
-  { href: '/reservations',       label: '📅 予約管理' },
-  { href: '/customers',          label: '👥 顧客台帳' },
-  { href: '/questionnaire/scan', label: '📷 QR読取' },
+interface NavItem {
+  href: string
+  label: string
+  mobileLabel: string
+  icon: LucideIcon
+}
+
+const baseLinks: NavItem[] = [
+  { href: '/dashboard', label: 'ホーム', mobileLabel: 'ホーム', icon: Home },
+  { href: '/reservations', label: '予約管理', mobileLabel: '予約', icon: CalendarDays },
+  { href: '/customers', label: '顧客台帳', mobileLabel: '顧客', icon: Users },
+  { href: '/roster', label: '名簿', mobileLabel: '名簿', icon: ClipboardList },
+  { href: '/questionnaire/scan', label: 'QR受付', mobileLabel: 'QR', icon: QrCode },
 ]
 
 export default function Navigation() {
@@ -19,6 +38,13 @@ export default function Navigation() {
   const refreshAuth = useAuthRefresh()
   const user = useAuthUser()
 
+  const navItems: NavItem[] = [
+    ...baseLinks,
+    ...(user?.role === 'admin'
+      ? [{ href: '/staff', label: 'スタッフ管理', mobileLabel: 'スタッフ', icon: Settings }]
+      : []),
+  ]
+
   async function handleLogout() {
     await logout()
     await refreshAuth()
@@ -26,50 +52,86 @@ export default function Navigation() {
   }
 
   return (
-    <nav className="bg-ocean-700 text-white">
-      <div className="max-w-5xl mx-auto px-4 flex items-center justify-between h-14">
-        <span className="font-bold text-lg tracking-tight">🤿 沖ダイブ・パートナー</span>
+    <>
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 text-slate-900 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
+          <Link
+            href="/dashboard"
+            className="flex items-center gap-2 font-bold tracking-tight text-slate-900"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ocean-600 text-white shadow-sm">
+              <Waves className="h-4 w-4" />
+            </span>
+            <span className="text-sm sm:text-base">沖ダイブ・パートナー</span>
+          </Link>
 
-        <div className="hidden md:flex gap-1">
-          {[...links, ...(user?.role === 'admin' ? [{ href: '/staff', label: '⚙️ スタッフ管理' }] : [])].map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className={`px-3 py-1.5 rounded text-sm transition-colors ${
-                pathname.startsWith(l.href)
-                  ? 'bg-white/20 font-semibold'
-                  : 'hover:bg-white/10'
-              }`}
-            >
-              {l.label}
-            </Link>
-          ))}
+          <nav aria-label="メインナビゲーション" className="hidden md:flex items-center gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon
+              const active = pathname.startsWith(item.href)
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                    active
+                      ? 'bg-ocean-50 text-ocean-700'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{item.label}</span>
+                </Link>
+              )
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>ログアウト</span>
+          </button>
         </div>
-
-        <button
-          onClick={handleLogout}
-          className="text-sm text-white/70 hover:text-white transition-colors"
-        >
-          ログアウト
-        </button>
-      </div>
+      </header>
 
       {/* モバイル用ボトムナビ */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-ocean-700 flex z-50">
-        {[...links, ...(user?.role === 'admin' ? [{ href: '/staff', label: '⚙️ スタッフ' }] : [])].map((l) => (
-          <Link
-            key={l.href}
-            href={l.href}
-            className={`flex-1 py-3 text-center text-xs transition-colors ${
-              pathname.startsWith(l.href) ? 'bg-white/20' : 'hover:bg-white/10'
-            }`}
-          >
-            {l.label.split(' ')[0]}
-            <div className="text-[10px] mt-0.5">{l.label.split(' ')[1]}</div>
-          </Link>
-        ))}
-      </div>
-    </nav>
+      <nav
+        aria-label="モバイルナビゲーション"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+      >
+        <div className="flex items-stretch">
+          {navItems.map((item) => {
+            const Icon = item.icon
+            const active = pathname.startsWith(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors',
+                  active ? 'text-ocean-700' : 'text-slate-500 hover:text-slate-900'
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-10 items-center justify-center rounded-full transition-colors',
+                    active && 'bg-ocean-50 text-ocean-700'
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span>{item.mobileLabel}</span>
+              </Link>
+            )
+          })}
+        </div>
+      </nav>
+    </>
   )
 }
-

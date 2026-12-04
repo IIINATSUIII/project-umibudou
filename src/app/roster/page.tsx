@@ -2,37 +2,106 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import Navigation from '@/components/Navigation'
+import {
+  Check,
+  ClipboardList,
+  Download,
+  PlusCircle,
+  Printer,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import AppShell from '@/components/AppShell'
 import { useAuth } from '@/lib/authContext'
 import { fetchRoster } from '@/lib/api'
 import { toSafeCsvCell } from '@/lib/csv'
 import type { RosterEntry } from '@/types'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
 
-const GENDER_LABELS: Record<string,string> = {male:"男性",female:"女性",other:"その他",unanswered:"未回答"}
+const GENDER_LABELS: Record<string, string> = {
+  male: '男性',
+  female: '女性',
+  other: 'その他',
+  unanswered: '未回答',
+}
+
+type OptionalColumnKey =
+  | 'nameKana'
+  | 'birthDate'
+  | 'age'
+  | 'gender'
+  | 'address'
+  | 'phone'
+  | 'emergency'
+  | 'staffName'
+  | 'checkedInAt'
+  | 'checkInMethod'
+
+const COLUMN_LABELS: Record<OptionalColumnKey, string> = {
+  nameKana: 'カナ',
+  birthDate: '生年月日',
+  age: '年齢',
+  gender: '性別',
+  address: '住所',
+  phone: '電話番号',
+  emergency: '緊急連絡先',
+  staffName: '担当',
+  checkedInAt: '受付日時',
+  checkInMethod: '受付方法',
+}
 
 function toCsv(rows: RosterEntry[]): string {
   const headers = [
-    '氏名', '氏名（カナ）', '生年月日', '年齢', '性別', '住所', '電話番号',
-    '緊急連絡先', '緊急連絡先電話番号', 'ダイブ日', 'コース', '担当スタッフ', '受付日時', '受付方法',
+    '氏名',
+    '氏名（カナ）',
+    '生年月日',
+    '年齢',
+    '性別',
+    '住所',
+    '電話番号',
+    '緊急連絡先',
+    '緊急連絡先電話番号',
+    'ダイブ日',
+    'コース',
+    '担当スタッフ',
+    '受付日時',
+    '受付方法',
   ]
-  const lines = rows.map((r) => [
-    r.name,
-    r.nameKana,
-    r.birthDate,
-    String(r.age),
-    GENDER_LABELS[r.gender] || "未回答",
-    r.address,
-    r.phone,
-    r.emergencyContact,
-    r.emergencyPhone,
-    r.diveDate,
-    r.course,
-    r.staffName,
-    new Date(r.checkedInAt).toLocaleString('ja-JP'),
-    r.checkInMethod,
-  ].map(toSafeCsvCell).join(','))
+  const lines = rows.map((r) =>
+    [
+      r.name,
+      r.nameKana,
+      r.birthDate,
+      String(r.age),
+      GENDER_LABELS[r.gender] || '未回答',
+      r.address,
+      r.phone,
+      r.emergencyContact,
+      r.emergencyPhone,
+      r.diveDate,
+      r.course,
+      r.staffName,
+      new Date(r.checkedInAt).toLocaleString('ja-JP'),
+      r.checkInMethod,
+    ]
+      .map(toSafeCsvCell)
+      .join(',')
+  )
   // 先頭にBOMを付けてExcelでの文字化けを防ぐ
-  return '﻿' + [headers.map(toSafeCsvCell).join(','), ...lines].join('\r\n')
+  return '\uFEFF' + [headers.map(toSafeCsvCell).join(','), ...lines].join('\r\n')
 }
 
 export default function RosterPage() {
@@ -40,13 +109,32 @@ export default function RosterPage() {
   const router = useRouter()
   const [roster, setRoster] = useState<RosterEntry[]>([])
   const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
+  const [visibleColumns, setVisibleColumns] = useState<Record<OptionalColumnKey, boolean>>({
+    nameKana: true,
+    birthDate: true,
+    age: true,
+    gender: true,
+    address: true,
+    phone: true,
+    emergency: true,
+    staffName: true,
+    checkedInAt: true,
+    checkInMethod: true,
+  })
 
   useEffect(() => {
     if (user === undefined) return
-    if (!user) { router.push('/login'); return }
-    fetchRoster().then((data) => { setRoster(data); setLoading(false) })
+    if (!user) {
+      router.push('/login')
+      return
+    }
+    fetchRoster().then((data) => {
+      setRoster(data)
+      setLoading(false)
+    })
   }, [user, router])
 
   const courses = useMemo(
@@ -54,19 +142,44 @@ export default function RosterPage() {
     [roster]
   )
 
-  const filtered = roster
-    .filter((r) => !dateFilter || r.diveDate === dateFilter)
-    .filter((r) => !courseFilter || r.course === courseFilter)
-    .sort((a, b) => a.diveDate.localeCompare(b.diveDate) || a.checkedInAt.localeCompare(b.checkedInAt))
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return roster
+      .filter((r) => !dateFilter || r.diveDate === dateFilter)
+      .filter((r) => !courseFilter || r.course === courseFilter)
+      .filter((r) => {
+        if (!q) return true
+        return [r.name, r.nameKana, r.phone, r.course, r.staffName, r.address].some((v) =>
+          (v ?? '').toLowerCase().includes(q)
+        )
+      })
+      .sort(
+        (a, b) => a.diveDate.localeCompare(b.diveDate) || a.checkedInAt.localeCompare(b.checkedInAt)
+      )
+  }, [roster, dateFilter, courseFilter, search])
+
+  const isFiltered = Boolean(search.trim() || dateFilter || courseFilter)
+
+  function clearFilters() {
+    setSearch('')
+    setDateFilter('')
+    setCourseFilter('')
+  }
+
+  function toggleColumn(key: OptionalColumnKey) {
+    setVisibleColumns((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
 
   function handleCsvExport() {
+    const filename = `名簿_${dateFilter || 'all'}.csv`
     const blob = new Blob([toCsv(filtered)], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `名簿_${dateFilter || 'all'}.csv`
+    a.download = filename
     a.click()
     URL.revokeObjectURL(url)
+    toast.success(`${filename} を出力しました（${filtered.length}件）`)
   }
 
   function handlePdfExport() {
@@ -74,80 +187,275 @@ export default function RosterPage() {
     window.print()
   }
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">読み込み中…</div>
+  if (loading) {
+    return (
+      <AppShell title="名簿">
+        <div className="space-y-4">
+          <Skeleton className="h-12 w-72" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-96 w-full rounded-lg" />
+        </div>
+      </AppShell>
+    )
+  }
 
   return (
-    <div className="min-h-screen">
-      <div className="print:hidden">
-        <Navigation />
+    <AppShell
+      title="名簿"
+      subtitle={`${filtered.length}件表示`}
+      actions={
+        <div className="flex items-center gap-2 print:hidden">
+          <Button type="button" variant="outline" size="sm" onClick={handleCsvExport}>
+            <Download className="h-3.5 w-3.5 text-ocean-600" />
+            <span>CSV出力</span>
+          </Button>
+          <Button type="button" size="sm" onClick={handlePdfExport}>
+            <Printer className="h-3.5 w-3.5" />
+            <span>PDF出力</span>
+          </Button>
+        </div>
+      }
+    >
+      {/* ページヘッダー（印刷時は非表示） */}
+      <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            参加者名簿
+          </h2>
+          <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
+            沖縄水上安全条例の備付け要件に基づく参加者名簿（永続化済みの記録のみ表示）
+          </p>
+        </div>
+        <Badge variant="secondary" className="px-3 py-1 text-xs font-medium">
+          {isFiltered ? `${filtered.length}件 / 全${roster.length}件` : `全 ${roster.length} 件`}
+        </Badge>
       </div>
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4 print:p-0 print:max-w-none">
 
-        <div className="flex flex-wrap items-center gap-3 print:hidden">
-          <h1 className="text-xl font-bold text-gray-800 w-full sm:w-auto sm:flex-1">📋 名簿エクスポート</h1>
-          <input
+      {/* 印刷時のみ表示する帳票タイトル */}
+      <div className="hidden print:block mb-3">
+        <h1 className="text-lg font-bold text-slate-900">
+          参加者名簿{dateFilter ? `（${dateFilter}）` : ''}
+        </h1>
+        <p className="text-xs text-slate-600">
+          沖縄水上安全条例に基づく参加者名簿 ／ {filtered.length}名
+        </p>
+      </div>
+
+      {/* Shadcn Admin 風ツールバー（印刷時は非表示） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="氏名・カナ・電話・コースで検索..."
+            aria-label="名簿のフリーワード検索"
+            className="h-8 w-full max-w-[240px] rounded-md text-xs sm:text-sm"
+          />
+
+          <Input
             type="date"
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500"
+            aria-label="ダイブ日で絞り込み"
+            className="h-8 w-36 rounded-md text-xs"
           />
-          <select
-            value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500"
-          >
-            <option value="">すべてのコース</option>
-            {courses.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button onClick={handleCsvExport}
-            className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors">
-            📥 CSV出力
-          </button>
-          <button onClick={handlePdfExport}
-            className="bg-ocean-600 text-white text-sm px-4 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
-            🖨️ PDF出力
-          </button>
-        </div>
 
-        <p className="text-xs text-gray-400 print:hidden">
-          {filtered.length}件 ／ 沖縄水上安全条例の備付け要件に基づく参加者名簿（永続化済みの記録のみ表示）
-        </p>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 border-dashed px-2.5 text-xs font-medium"
+              >
+                <PlusCircle className="h-3.5 w-3.5 text-slate-500" />
+                <span>コース</span>
+                {courseFilter && (
+                  <>
+                    <span className="mx-1 h-3.5 w-px bg-slate-200" />
+                    <Badge variant="secondary" className="rounded px-1.5 py-0 text-[11px]">
+                      {courseFilter}
+                    </Badge>
+                  </>
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuLabel>コースで絞り込み</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => setCourseFilter('')}>
+                <Check
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    courseFilter === '' ? 'opacity-100 text-ocean-600' : 'opacity-0'
+                  )}
+                />
+                <span>すべてのコース</span>
+              </DropdownMenuItem>
+              {courses.length > 0 && <DropdownMenuSeparator />}
+              {courses.map((c) => (
+                <DropdownMenuItem key={c} onSelect={() => setCourseFilter(c)}>
+                  <Check
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      courseFilter === c ? 'opacity-100 text-ocean-600' : 'opacity-0'
+                    )}
+                  />
+                  <span className="truncate">{c}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-        <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto print:border-none">
-          {filtered.length === 0 ? (
-            <p className="text-center text-gray-400 py-12 text-sm">対象の名簿データはありません</p>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-500 text-xs">
-                <tr>
-                  {['氏名', 'カナ', '生年月日', '年齢', '性別', '住所', '電話番号', '緊急連絡先', 'ダイブ日', 'コース', '担当', '受付日時', '方法'].map((h) => (
-                    <th key={h} className="text-left px-3 py-2 whitespace-nowrap">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filtered.map((r) => (
-                  <tr key={r.id}>
-                    <td className="px-3 py-2 whitespace-nowrap font-medium text-gray-800">{r.name}</td>
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-500">{r.nameKana}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.birthDate}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.age}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{GENDER_LABELS[r.gender] || "未回答"}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.address}</td>
-                    <td className="px-3 py-2 whitespace-nowrap font-mono">{r.phone}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.emergencyContact} / {r.emergencyPhone}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.diveDate}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.course}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.staffName}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{new Date(r.checkedInAt).toLocaleString('ja-JP')}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{r.checkInMethod}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {isFiltered && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearFilters}
+              className="h-8 px-2.5 text-xs text-slate-600"
+            >
+              <span>リセット</span>
+              <X className="h-3.5 w-3.5" />
+            </Button>
           )}
         </div>
-      </main>
-    </div>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="hidden h-8 px-2.5 text-xs md:inline-flex"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>表示列</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuLabel>画面の表示列（印刷時は全列出力）</DropdownMenuLabel>
+            {(Object.keys(COLUMN_LABELS) as OptionalColumnKey[]).map((key) => (
+              <DropdownMenuItem
+                key={key}
+                onSelect={(e) => {
+                  e.preventDefault()
+                  toggleColumn(key)
+                }}
+              >
+                <Check
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    visibleColumns[key] ? 'opacity-100 text-ocean-600' : 'opacity-0'
+                  )}
+                />
+                <span>{COLUMN_LABELS[key]}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* 名簿データテーブル */}
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white print:overflow-visible print:rounded-none print:border-none">
+        {filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2.5 py-16 text-center">
+            <ClipboardList className="h-6 w-6 text-slate-300" />
+            <p className="text-sm font-medium text-slate-600">対象の名簿データはありません</p>
+            {isFiltered && (
+              <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                条件をリセット
+              </Button>
+            )}
+          </div>
+        ) : (
+          <table className="w-full border-collapse text-left text-sm print:text-[11px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/60 text-xs font-medium text-slate-500 print:bg-slate-100">
+                <th className="whitespace-nowrap py-2.5 pl-4 pr-3 font-medium">氏名</th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.nameKana && 'hidden print:table-cell')}>
+                  カナ
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.birthDate && 'hidden print:table-cell')}>
+                  生年月日
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.age && 'hidden print:table-cell')}>
+                  年齢
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.gender && 'hidden print:table-cell')}>
+                  性別
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.address && 'hidden print:table-cell')}>
+                  住所
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.phone && 'hidden print:table-cell')}>
+                  電話番号
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.emergency && 'hidden print:table-cell')}>
+                  緊急連絡先
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-medium">ダイブ日</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-medium">コース</th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.staffName && 'hidden print:table-cell')}>
+                  担当
+                </th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.checkedInAt && 'hidden print:table-cell')}>
+                  受付日時
+                </th>
+                <th className={cn('whitespace-nowrap py-2.5 pl-3 pr-4 font-medium', !visibleColumns.checkInMethod && 'hidden print:table-cell')}>
+                  方法
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((r) => (
+                <tr key={r.id} className="transition-colors hover:bg-slate-50/90">
+                  <td className="whitespace-nowrap py-3 pl-4 pr-3 font-medium text-slate-900">
+                    {r.name}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-500', !visibleColumns.nameKana && 'hidden print:table-cell')}>
+                    {r.nameKana}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-600', !visibleColumns.birthDate && 'hidden print:table-cell')}>
+                    {r.birthDate}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-700', !visibleColumns.age && 'hidden print:table-cell')}>
+                    {r.age}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-700', !visibleColumns.gender && 'hidden print:table-cell')}>
+                    {GENDER_LABELS[r.gender] || '未回答'}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-600', !visibleColumns.address && 'hidden print:table-cell')}>
+                    {r.address}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-600', !visibleColumns.phone && 'hidden print:table-cell')}>
+                    {r.phone}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-600', !visibleColumns.emergency && 'hidden print:table-cell')}>
+                    {r.emergencyContact} / {r.emergencyPhone}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-xs font-medium text-slate-800">
+                    {r.diveDate}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-700">
+                    {r.course}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-600', !visibleColumns.staffName && 'hidden print:table-cell')}>
+                    {r.staffName}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-500', !visibleColumns.checkedInAt && 'hidden print:table-cell')}>
+                    {new Date(r.checkedInAt).toLocaleString('ja-JP')}
+                  </td>
+                  <td className={cn('whitespace-nowrap py-3 pl-3 pr-4', !visibleColumns.checkInMethod && 'hidden print:table-cell')}>
+                    <Badge variant="outline" className="rounded-md text-[11px]">
+                      {r.checkInMethod}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </AppShell>
   )
 }

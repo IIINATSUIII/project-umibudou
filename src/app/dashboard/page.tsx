@@ -3,9 +3,26 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import Navigation from '@/components/Navigation'
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  BellRing,
+  Calendar,
+  CalendarCheck2,
+  Check,
+  ClipboardCheck,
+  Monitor,
+  Plus,
+  QrCode,
+  Smartphone,
+  Users,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import AppShell from '@/components/AppShell'
 import WindyWidget from '@/components/WindyWidget'
 import WeatherWidget from '@/components/WeatherWidget'
+import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import { useAuth } from '@/lib/authContext'
 import { useReservationLists } from '@/lib/useReservationLists'
 import { patchReservation, ApiRequestError } from '@/lib/api'
@@ -17,24 +34,42 @@ import {
   reservationStatusStyle,
 } from '@/lib/reservationStatus'
 import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
-import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import type { Reservation, QuestionnaireData } from '@/types'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Skeleton } from '@/components/ui/skeleton'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
-  hp: 'HP', email: 'メール', phone: '電話', ota: 'OTA', sns:'SNS',google_form:'Googleフォーム',
+  hp: 'HP',
+  email: 'メール',
+  phone: '電話',
+  ota: 'OTA',
+  sns: 'SNS',
+  google_form: 'Googleフォーム',
 }
 const TIME_SLOT_LABELS: Record<Reservation['timeSlot'], string> = {
-  morning: '午前', afternoon: '午後', full: '1日', unspecified: '指定なし',
+  morning: '午前',
+  afternoon: '午後',
+  full: '1日',
+  unspecified: '指定なし',
 }
 const TIME_SLOT_ORDER: Record<Reservation['timeSlot'], number> = {
-  morning: 0, afternoon: 1, full: 2, unspecified: 3,
+  morning: 0,
+  afternoon: 1,
+  full: 2,
+  unspecified: 3,
 }
 
 function displayTime(reservation: Reservation): string {
   return reservation.time || TIME_SLOT_LABELS[reservation.timeSlot] || reservation.timeSlot
 }
 
-function questionnaireIdFor(reservation: Reservation, questionnaires: QuestionnaireData[]): string | undefined {
+function questionnaireIdFor(
+  reservation: Reservation,
+  questionnaires: QuestionnaireData[]
+): string | undefined {
   const parsedIds = (() => {
     try {
       const value: unknown = JSON.parse(reservation.questionnaireIds ?? '[]')
@@ -43,8 +78,11 @@ function questionnaireIdFor(reservation: Reservation, questionnaires: Questionna
       return []
     }
   })()
-  return questionnaires.find((q) => q.reservationId === reservation.id)?.id ??
-    reservation.questionnaireId ?? parsedIds[0]
+  return (
+    questionnaires.find((q) => q.reservationId === reservation.id)?.id ??
+    reservation.questionnaireId ??
+    parsedIds[0]
+  )
 }
 
 function statusLabel(status: string): string {
@@ -54,10 +92,19 @@ function statusLabel(status: string): string {
 export default function DashboardPage() {
   const user = useAuth()
   const router = useRouter()
-  const [actionError,setActionError]=useState('')
+  const [actionError, setActionError] = useState('')
+  const [confirmingId, setConfirmingId] = useState<string | null>(null)
 
-  const today    = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
-  const tomorrowDate = new Date()
+  const now = new Date()
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const todayFormatted = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  }).format(now)
+  const tomorrowDate = new Date(now)
   tomorrowDate.setDate(tomorrowDate.getDate() + 1)
   const tomorrow = tomorrowDate.toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
 
@@ -65,207 +112,420 @@ export default function DashboardPage() {
     if (user === null) router.push('/login')
   }, [user, router])
 
-  const { reservations, setReservations, questionnaires, loading, loadError, reloadReservationsFresh } =
-    useReservationLists(Boolean(user))
+  const {
+    reservations,
+    setReservations,
+    questionnaires,
+    loading,
+    loadError,
+    reloadReservationsFresh,
+  } = useReservationLists(Boolean(user))
 
   async function handleConfirm(id: string) {
     const reservation = reservations.find((item) => item.id === id)
     if (!reservation) return
+    setConfirmingId(id)
     try {
       const status = confirmedReservationStatus(reservation)
       const updatedAt = await patchReservation(id, { status }, reservation.updatedAt ?? '')
-      setReservations((prev) => prev.map((r) => r.id === id ? { ...r, status, updatedAt } : r))
+      setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, status, updatedAt } : r)))
       setActionError('')
+      toast.success(`${reservation.guestName}様の予約を確定しました`)
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '保存できませんでした')
+      const msg = err instanceof Error ? err.message : '保存できませんでした'
+      setActionError(msg)
+      toast.error(msg)
       if (err instanceof ApiRequestError && err.status === 409) await reloadReservationsFresh()
+    } finally {
+      setConfirmingId(null)
     }
   }
 
   const byTimeSlot = (a: Reservation, b: Reservation) =>
     TIME_SLOT_ORDER[a.timeSlot] - TIME_SLOT_ORDER[b.timeSlot] ||
     (a.time ?? '').localeCompare(b.time ?? '')
-  const todayRes    = reservations.filter((r) => r.diveDate === today).sort(byTimeSlot)
+  const todayRes = reservations.filter((r) => r.diveDate === today).sort(byTimeSlot)
   const tomorrowRes = reservations.filter((r) => r.diveDate === tomorrow).sort(byTimeSlot)
-  // 未確定の申し込みは日付に関係なくすべて表示する（客側フォームからの申し込みを見逃さないため）
   const pendingRes = reservations
     .filter((r) => isPendingReservationStatus(r.status))
     .sort((a, b) => a.diveDate.localeCompare(b.diveDate) || byTimeSlot(a, b))
-  // お客様からのキャンセル申請（Issue #97）。通知の正はこの一覧で、見落とさないよう最上部に出す。
   const cancelRequests = reservations
     .filter(hasPendingCancellationRequest)
     .sort((a, b) => a.diveDate.localeCompare(b.diveDate) || byTimeSlot(a, b))
   const totalGuests = todayRes.reduce((s, r) => s + r.guestCount, 0)
-  const withQr = todayRes.filter((r) =>
-    r.questionnaireCompleted || r.questionnaireId || r.questionnaireIds || questionnaireIdFor(r, questionnaires)
+  const withQr = todayRes.filter(
+    (r) =>
+      r.questionnaireCompleted ||
+      r.questionnaireId ||
+      r.questionnaireIds ||
+      questionnaireIdFor(r, questionnaires)
   ).length
+  const qrRate = todayRes.length > 0 ? Math.round((withQr / todayRes.length) * 100) : 0
+  const attentionCount = cancelRequests.length + pendingRes.length
 
-  if (loading) return <LoadingScreen />
-
-  return (
-    <div className="min-h-screen">
-      <Navigation />
-      {actionError && <p role="alert" className="p-4 text-red-700">{actionError}</p>}
-      {loadError && <p role="status" className="p-4 text-amber-700">{loadError}</p>}
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-6">
-
-        <section className="rounded-xl border border-ocean-200 bg-white p-4 space-y-3" aria-label="チェックイン受付">
-          <h2 className="font-bold text-gray-800">チェックイン受付</h2>
-          <p className="text-sm text-gray-600">店舗スマホでお客さんのQRを読み取り、PCで問診を確認して受付します。</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Link href="/questionnaire/scan" className="rounded-lg bg-ocean-600 px-4 py-3 text-center font-medium text-white">PCで受付を開く</Link>
-            <Link href="/checkin/mobile" className="rounded-lg border border-ocean-600 px-4 py-3 text-center font-medium text-ocean-700">このスマホでQRを読み取る</Link>
-          </div>
-        </section>
-
-        {cancelRequests.length > 0 && (
-          <section aria-label="キャンセル申請" className="bg-rose-50 border border-rose-300 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-rose-200">
-              <h2 className="font-semibold text-rose-900">
-                ⚠ お客様からのキャンセル申請（{cancelRequests.length}件）
-              </h2>
-              <Link href="/reservations?category=cancelRequest" className="text-xs text-rose-800 underline hover:text-rose-950">
-                予約管理で対応する
-              </Link>
-            </div>
-            <div className="divide-y divide-rose-100">
-              {cancelRequests.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-rose-900 shrink-0">
-                    {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-500 truncate">
-                      {r.courseName}{r.cancellationRequestNote ? ` ／ 理由: ${r.cancellationRequestNote}` : ''}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {pendingRes.length > 0 && (
-          <div className="bg-yellow-50 border border-yellow-300 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-yellow-200">
-              <h2 className="font-semibold text-yellow-800">
-                🔔 未確定の申し込み（{pendingRes.length}件）
-              </h2>
-              <Link href="/reservations" className="text-xs text-yellow-700 underline hover:text-yellow-900">
-                予約管理で見る
-              </Link>
-            </div>
-            <div className="divide-y divide-yellow-100">
-              {pendingRes.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-yellow-800 shrink-0">
-                    {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-500">{r.courseName} ／ {CHANNEL_LABELS[r.channel]}経由</div>
-                  </div>
-                  <button onClick={() => handleConfirm(r.id)}
-                    className="text-xs bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 shrink-0">
-                    ✓ 確定する
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-3 gap-4">
-          {[
-            { label: '今日の予約', value: `${todayRes.length} 件`, color: 'text-ocean-600' },
-            { label: '参加者合計', value: `${totalGuests} 名`, color: 'text-teal-600' },
-            { label: '問診票提出', value: `${withQr} / ${todayRes.length}`, color: 'text-purple-600' },
-          ].map((c) => (
-            <div key={c.label} className="bg-white rounded-xl border border-gray-200 p-4 text-center">
-              <div className={`text-2xl font-bold ${c.color}`}>{c.value}</div>
-              <div className="text-xs text-gray-500 mt-1">{c.label}</div>
-            </div>
+  if (loading) {
+    return (
+      <AppShell title="ホーム" subtitle={todayFormatted}>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 rounded-xl" />
           ))}
         </div>
+        <div className="grid gap-5 lg:grid-cols-12">
+          <Skeleton className="h-80 rounded-xl lg:col-span-8" />
+          <Skeleton className="h-80 rounded-xl lg:col-span-4" />
+        </div>
+      </AppShell>
+    )
+  }
 
-        <WeatherWidget />
-        <WindyWidget />
+  return (
+    <AppShell
+      title="ホーム"
+      subtitle={todayFormatted}
+      actions={
+        <Button asChild variant="outline" size="sm">
+          <Link href="/reservations">
+            <span>予約一覧</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </Button>
+      }
+    >
+      {actionError && (
+        <Alert variant="destructive" role="alert">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
+      )}
+      {loadError && (
+        <Alert variant="warning" role="status">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription>{loadError}</AlertDescription>
+        </Alert>
+      )}
 
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-            <h2 className="font-semibold text-gray-800">📅 今日の予約</h2>
-            <Link href="/reservations/new"
-              className="text-xs bg-ocean-600 text-white px-3 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
-              ＋ 予約追加
-            </Link>
-          </div>
-          {todayRes.length === 0 ? (
-            <p className="text-center text-gray-400 py-8 text-sm">今日の予約はありません</p>
-          ) : (
-            <div className="divide-y divide-gray-50">
-              {todayRes.map((r) => {
-                const questionnaireId = questionnaireIdFor(r, questionnaires)
-                return (
-                  <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                    <div className="text-sm font-mono font-semibold text-ocean-600 w-12">{displayTime(r)}</div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                      <div className="text-xs text-gray-500">{r.courseName}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-                        {CHANNEL_LABELS[r.channel]}
-                      </span>
-                      <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>
-                        {statusLabel(r.status)}
-                      </span>
-                      {questionnaireId && (
-                        <Link href={`/questionnaire/scan?id=${questionnaireId}`}
-                          className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded hover:bg-teal-100">
-                          📋 問診確認
-                        </Link>
-                      )}
-                      <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
+      {/* KPI 4枚（Shadcn Admin 風） */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Card className="rounded-xl shadow-none">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">今日の予約</span>
+              <CalendarCheck2 className="h-4 w-4 text-slate-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-1">
+              <span className="text-2xl font-bold tracking-tight text-slate-900">
+                {todayRes.length}
+              </span>
+              <span className="text-xs text-slate-500">件</span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">明日 {tomorrowRes.length}件予定</p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-xl shadow-none">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">本日の参加者</span>
+              <Users className="h-4 w-4 text-slate-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-1">
+              <span className="text-2xl font-bold tracking-tight text-slate-900">
+                {totalGuests}
+              </span>
+              <span className="text-xs text-slate-500">名</span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">今日の予約合計人数</p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-xl shadow-none">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">問診票提出</span>
+              <ClipboardCheck className="h-4 w-4 text-slate-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-1">
+              <span className="text-2xl font-bold tracking-tight text-slate-900">{withQr}</span>
+              <span className="text-xs text-slate-400">/ {todayRes.length}件</span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-ocean-600 transition-all"
+                style={{ width: `${qrRate}%` }}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card
+          className={`rounded-xl shadow-none ${
+            attentionCount > 0 ? 'border-amber-200 bg-amber-50/30' : ''
+          }`}
+        >
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">要対応</span>
+              <BellRing
+                className={`h-4 w-4 ${attentionCount > 0 ? 'text-amber-600' : 'text-slate-400'}`}
+              />
+            </div>
+            <div className="mt-2 flex items-baseline gap-1">
+              <span
+                className={`text-2xl font-bold tracking-tight ${
+                  attentionCount > 0 ? 'text-amber-700' : 'text-slate-900'
+                }`}
+              >
+                {attentionCount}
+              </span>
+              <span className="text-xs text-slate-500">件</span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              申請 {cancelRequests.length} ・ 未確定 {pendingRes.length}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* メイン 2 カラム（左: 予約＆要対応 / 右: 受付＆海況） */}
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        {/* 左カラム (8/12) */}
+        <div className="space-y-5 lg:col-span-8">
+          {/* キャンセル申請 */}
+          {cancelRequests.length > 0 && (
+            <Card
+              aria-label="キャンセル申請"
+              className="overflow-hidden rounded-xl border-rose-200 shadow-none"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  <h2 className="text-sm font-semibold text-rose-900">
+                    お客様からのキャンセル申請
+                  </h2>
+                  <Badge variant="destructive">{cancelRequests.length}件</Badge>
+                </div>
+                <Button asChild variant="link" size="xs" className="h-auto p-0 text-rose-700">
+                  <Link href="/reservations?category=cancelRequest">
+                    予約管理で対応する
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </Button>
+              </div>
+              <div className="divide-y divide-rose-100/70">
+                {cancelRequests.map((r) => (
+                  <div key={r.id} className="flex items-center gap-3 px-4 py-3">
+                    <span className="shrink-0 rounded-md bg-rose-50 px-2 py-0.5 font-mono text-xs font-semibold text-rose-800">
+                      {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-slate-900">
+                        {r.guestName}
+                        <span className="ml-1.5 text-xs font-normal text-slate-500">
+                          {r.guestCount}名
+                        </span>
+                      </div>
+                      <div className="truncate text-xs text-slate-500">
+                        {r.courseName}
+                        {r.cancellationRequestNote ? ` ／ 理由: ${r.cancellationRequestNote}` : ''}
+                      </div>
                     </div>
                   </div>
-                )
-              })}
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* 未確定の申し込み */}
+          {pendingRes.length > 0 && (
+            <Card className="overflow-hidden rounded-xl border-amber-200 shadow-none">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 bg-amber-50/70 px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <BellRing className="h-4 w-4 text-amber-600" />
+                  <h2 className="text-sm font-semibold text-amber-900">未確定の申し込み</h2>
+                  <Badge variant="warning">{pendingRes.length}件</Badge>
+                </div>
+                <Button asChild variant="link" size="xs" className="h-auto p-0 text-amber-800">
+                  <Link href="/reservations?category=progress">
+                    すべて見る
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </Button>
+              </div>
+              <div className="divide-y divide-amber-100/70">
+                {pendingRes.map((r) => (
+                  <div key={r.id} className="flex items-center gap-3 px-4 py-3">
+                    <span className="shrink-0 rounded-md bg-amber-50 px-2 py-0.5 font-mono text-xs font-semibold text-amber-900">
+                      {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-slate-900">
+                        {r.guestName}
+                        <span className="ml-1.5 text-xs font-normal text-slate-500">
+                          {r.guestCount}名
+                        </span>
+                      </div>
+                      <div className="truncate text-xs text-slate-500">
+                        {r.courseName} ・ {CHANNEL_LABELS[r.channel]}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="success"
+                      size="xs"
+                      disabled={confirmingId === r.id}
+                      onClick={() => handleConfirm(r.id)}
+                      className="shrink-0"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{confirmingId === r.id ? '処理中…' : '確定する'}</span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* 今日の予約 */}
+          <Card className="overflow-hidden rounded-xl shadow-none">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-ocean-600" />
+                <h2 className="text-sm font-semibold text-slate-900">今日の予約</h2>
+                <Badge variant="secondary">{todayRes.length}件</Badge>
+              </div>
+              <Button asChild size="xs" variant="outline">
+                <Link href="/reservations/new">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>予約追加</span>
+                </Link>
+              </Button>
             </div>
+            {todayRes.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+                <Calendar className="h-6 w-6 text-slate-300" />
+                <p className="text-sm text-slate-500">今日の予約はありません</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {todayRes.map((r) => {
+                  const questionnaireId = questionnaireIdFor(r, questionnaires)
+                  return (
+                    <div
+                      key={r.id}
+                      className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-slate-50/80 sm:flex-row sm:items-center"
+                    >
+                      <div className="flex flex-1 items-center gap-3 min-w-0">
+                        <span className="w-12 shrink-0 rounded-md bg-slate-100 px-1.5 py-1 text-center font-mono text-xs font-semibold text-slate-700">
+                          {displayTime(r)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {r.guestName}
+                            </span>
+                            <span className="text-xs text-slate-500">{r.guestCount}名</span>
+                            <Badge variant="outline" className="text-[10px] px-1.5">
+                              {CHANNEL_LABELS[r.channel]}
+                            </Badge>
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${reservationStatusStyle(r.status)}`}
+                            >
+                              {statusLabel(r.status)}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-slate-500">{r.courseName}</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                        {questionnaireId && (
+                          <Button asChild variant="tealSoft" size="xs">
+                            <Link href={`/questionnaire/scan?id=${questionnaireId}`}>
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                              <span>問診確認</span>
+                            </Link>
+                          </Button>
+                        )}
+                        <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </Card>
+
+          {/* 明日の予約 */}
+          {tomorrowRes.length > 0 && (
+            <Card className="overflow-hidden rounded-xl shadow-none">
+              <CardHeader className="flex-row items-center justify-between space-y-0 border-b border-slate-100 px-4 py-3">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                  <Calendar className="h-4 w-4 text-slate-400" />
+                  明日の予約
+                </CardTitle>
+                <Badge variant="secondary">{tomorrowRes.length}件</Badge>
+              </CardHeader>
+              <div className="divide-y divide-slate-100">
+                {tomorrowRes.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/70"
+                  >
+                    <span className="w-12 shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-center font-mono text-xs font-medium text-slate-600">
+                      {displayTime(r)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-sm font-medium text-slate-800">{r.guestName}</span>
+                      <span className="ml-1.5 text-xs text-slate-500">{r.guestCount}名</span>
+                      <span className="ml-2 hidden text-xs text-slate-400 sm:inline">
+                        {r.courseName}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${reservationStatusStyle(r.status)}`}
+                    >
+                      {statusLabel(r.status)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
           )}
         </div>
 
-        {tomorrowRes.length > 0 && (
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <h2 className="font-semibold text-gray-800">📅 明日の予約</h2>
-            </div>
-            <div className="divide-y divide-gray-50">
-              {tomorrowRes.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-gray-500 w-12">{displayTime(r)}</div>
-                  <div className="flex-1">
-                    <div className="font-medium text-gray-700 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-400">{r.courseName}</div>
-                  </div>
-                  <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>
-                    {statusLabel(r.status)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
+        {/* 右カラム (4/12): チェックイン受付 */}
+        <div className="space-y-5 lg:col-span-4">
+          <Card className="rounded-xl shadow-none" aria-label="チェックイン受付">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <QrCode className="h-4 w-4 text-ocean-600" />
+                チェックイン受付
+              </CardTitle>
+              <p className="text-xs text-slate-500">
+                店舗スマホでお客さんのQRを読み取り、PCで問診を確認して受付します。
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <Button asChild className="w-full justify-center" size="default">
+                <Link href="/questionnaire/scan">
+                  <Monitor className="h-4 w-4" />
+                  <span>PCで受付を開く</span>
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="w-full justify-center" size="default">
+                <Link href="/checkin/mobile">
+                  <Smartphone className="h-4 w-4 text-ocean-600" />
+                  <span>このスマホでQRを読み取る</span>
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* 海況情報（全幅でゆとりをもって表示） */}
+      <WeatherWidget />
+      <WindyWidget />
+    </AppShell>
   )
 }
-
-function LoadingScreen() {
-  return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="text-gray-400 text-sm">読み込み中…</div>
-    </div>
-  )
-}
-
