@@ -78,6 +78,30 @@ describe('classifyLegacyStaffCheck', () => {
       }),
     ).toEqual({ action: 'skip_manual', reason: 'has_doctor_clearance' })
 
+    // Sheets の行：新しい列は空のセル（''）、旧列にだけ許可書の記録がある
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0004',
+        staffReviewStatus: '要対応',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        doctorClearance: '',
+        doctorDivingPermit: '持参あり',
+      }),
+    ).toEqual({ action: 'skip_manual', reason: 'has_doctor_clearance' })
+
+    // PostgreSQL の行：doctor_clearance が空でも doctor_diving_permit に記録がある
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0005',
+        staff_review_status: '要対応',
+        staff_check_status: '要対応',
+        staff_check_note: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        doctor_clearance: '',
+        doctor_diving_permit: '持参あり',
+      }),
+    ).toEqual({ action: 'skip_manual', reason: 'has_doctor_clearance' })
+
     expect(
       classifyLegacyStaffCheck({
         id: 'M-0004',

@@ -145,9 +145,14 @@ export function classifyLegacyStaffCheck(record) {
     return { action: 'unaffected', reason: 'not_both_pending' }
   }
 
-  const doctorClearance = text(
-    record.doctorClearance ?? record.doctor_clearance ?? record.doctorDivingPermit ?? record.doctor_diving_permit,
-  )
+  // Sheets は空のセルも '' として読むため、?? ではなく「空でない最初の値」を使う。
+  // 新しい列（doctorClearance）が空でも、旧列（doctorDivingPermit）に記録があれば確認済みとして扱う。
+  const doctorClearance = [
+    record.doctorClearance,
+    record.doctor_clearance,
+    record.doctorDivingPermit,
+    record.doctor_diving_permit,
+  ].map(text).find(Boolean) ?? ''
   if (doctorClearance) {
     return { action: 'skip_manual', reason: 'has_doctor_clearance' }
   }
