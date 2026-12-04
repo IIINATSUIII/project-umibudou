@@ -30,7 +30,9 @@ export default function QuestionnaireIdentityReview({
 }) {
   const canWriteQuestionnaires = usePermission('questionnaires.write')
   const canWriteCustomers = usePermission('customers.write')
+  // 本人確認（台帳への反映・新規登録）と付け替えは、サーバー側でも両方の権限を求める
   const canReassignCustomer = canWriteQuestionnaires && canWriteCustomers
+  const canResolveIdentity = canReassignCustomer
   const [customers, setCustomers] = useState<Customer[]>([])
   const [selectedCustomerId, setSelectedCustomerId] = useState(() => initialCustomerId(result))
   const [customerLoadError, setCustomerLoadError] = useState(false)
@@ -46,8 +48,8 @@ export default function QuestionnaireIdentityReview({
     void fetchCustomers().then(setCustomers).catch(() => setCustomerLoadError(true))
   }
 
-  // 本人確認が要対応の問診では、反映先の候補を出すため顧客一覧を読む
-  const needsReview = result.staffReviewStatus === '要対応'
+  // 本人確認が要対応の問診では、反映先の候補を出すため顧客一覧を読む（反映できる役職だけ）
+  const needsReview = result.staffReviewStatus === '要対応' && canResolveIdentity
   useEffect(() => {
     if (!needsReview) return
     let active = true
@@ -151,6 +153,12 @@ export default function QuestionnaireIdentityReview({
           <p className="text-sm text-amber-900">
             {result.staffReviewNotes || 'この問診票は本人確認が必要です。内容を確認してください。'}
           </p>
+          {!canResolveIdentity && (
+            <p className="text-xs text-amber-900">
+              閲覧のみです。本人確認と顧客台帳への反映には、問診の更新と顧客情報の編集の権限が必要です。
+            </p>
+          )}
+          {canResolveIdentity && (<>
           <div>
             <label htmlFor="review-customer" className="block text-sm font-medium text-amber-950 mb-1">
               本人確認後、反映する顧客を選択
@@ -197,6 +205,7 @@ export default function QuestionnaireIdentityReview({
               別人のため新規顧客として登録
             </button>
           )}
+          </>)}
         </div>
       )}
       {result.staffReviewStatus === '確認済' && (
