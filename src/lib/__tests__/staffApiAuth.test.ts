@@ -44,6 +44,7 @@ import * as reservations from '@/app/api/reservations/route'
 import * as reservationImport from '@/app/api/reservations/import/route'
 import * as reservationEmailRetry from '@/app/api/reservations/email-retry/route'
 import * as questionnaires from '@/app/api/questionnaires/route'
+import * as questionnaireReassign from '@/app/api/questionnaires/reassign/route'
 import * as checkin from '@/app/api/questionnaires/checkin/route'
 import * as handoff from '@/app/api/checkin-handoff/route'
 
@@ -65,6 +66,7 @@ const actions = [
   { path: '/api/questionnaires', method: 'GET', handler: questionnaires.GET, status: 200 },
   { path: '/api/questionnaires', method: 'POST', handler: questionnaires.POST, body: null, status: 400 },
   { path: '/api/questionnaires', method: 'PATCH', handler: questionnaires.PATCH, body: {}, status: 400 },
+  { path: '/api/questionnaires/reassign', method: 'POST', handler: questionnaireReassign.POST, body: {}, status: 400 },
   { path: '/api/questionnaires/checkin', method: 'GET', handler: checkin.GET, status: 400 }, { path: '/api/questionnaires/checkin', method: 'POST', handler: checkin.POST, body: {}, status: 400 },
   { path: '/api/checkin-handoff', method: 'GET', handler: handoff.GET, status: 200 },
   { path: '/api/checkin-handoff', method: 'POST', handler: handoff.POST, body: {}, status: 400 },

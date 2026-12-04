@@ -179,6 +179,30 @@ export async function submitQuestionnaire(
   if (!res.ok) throw new Error('Failed to submit questionnaire')
 }
 
+export interface ReassignQuestionnaireResult {
+  ok: true
+  questionnaire: QuestionnaireData
+  previousCustomerId: string
+  newCustomerId: string
+  warning: string
+}
+
+export async function reassignQuestionnaireCustomer(
+  questionnaireId: string,
+  target: { customerId: string } | { createCustomer: true }
+): Promise<ReassignQuestionnaireResult> {
+  const res = await fetch('/api/questionnaires/reassign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questionnaireId, ...target }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiRequestError(body?.error || '顧客の付け替えに失敗しました', res.status)
+  }
+  return body as ReassignQuestionnaireResult
+}
+
 // ─── 顧客台帳 ─────────────────────────────────────────────────
 
 export async function fetchCustomers(): Promise<Customer[]> {

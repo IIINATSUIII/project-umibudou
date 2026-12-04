@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import StaffQuestionnaireCheck from '@/components/StaffQuestionnaireCheck'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
-import { useAuth } from '@/lib/authContext'
-import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations } from '@/lib/api'
+import { useAuth, usePermission } from '@/lib/authContext'
+import { addRoster, fetchCustomers, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, reassignQuestionnaireCustomer } from '@/lib/api'
 import type { Customer, QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
@@ -51,6 +52,7 @@ type DetectorWindow = Window & {
 
 function ScanContent() {
   const user = useAuth()
+  const canReassignCustomer = usePermission('questionnaires.write') && usePermission('customers.write')
   const router = useRouter()
   const searchParams = useSearchParams()
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -68,6 +70,11 @@ function ScanContent() {
   const [customerLoadError, setCustomerLoadError] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [resolveError, setResolveError] = useState('')
+  const [reassignOpen, setReassignOpen] = useState(false)
+  const [reassignCustomerId, setReassignCustomerId] = useState('')
+  const [reassigning, setReassigning] = useState(false)
+  const [reassignError, setReassignError] = useState('')
+  const [reassignNotice, setReassignNotice] = useState<{ previousCustomerId: string; warning: string } | null>(null)
   const [candidates, setCandidates] = useState<QuestionnaireData[]>([])
   const [error, setError] = useState('')
   const [cameraError, setCameraError] = useState('')
@@ -124,6 +131,10 @@ function ScanContent() {
       setAdded(false)
       setSelectedCustomerId('')
       setResolveError('')
+      setReassignOpen(false)
+      setReassignCustomerId('')
+      setReassignError('')
+      setReassignNotice(null)
       setCustomerLoadError(false)
       setError('')
       if (!q) return
@@ -379,6 +390,46 @@ function ScanContent() {
     await submitResolution({ createCustomer: true })
   }
 
+  function openReassignPanel() {
+    setReassignOpen(true)
+    setReassignError('')
+    setReassignCustomerId('')
+    if (customers.length === 0) {
+      void fetchCustomers().then(setCustomers).catch(() => setCustomerLoadError(true))
+    }
+  }
+
+  async function handleReassign(target: { customerId: string } | { createCustomer: true }) {
+    if (!result || !result.customerId) return
+    const targetLabel = 'createCustomer' in target
+      ? '新規顧客として登録して付け替え'
+      : (() => {
+          const c = customers.find((item) => item.id === target.customerId)
+          return c ? `${c.id}（${c.lastName} ${c.firstName}）へ付け替え` : `${target.customerId} へ付け替え`
+        })()
+    if (!window.confirm(
+      `この問診票の顧客紐付けを ${result.customerId} から ${targetLabel} ます。\n\n` +
+      `・元の顧客（${result.customerId}）からは、この予約の来店加算を取り消します（同じ予約に他の問診が残っている場合を除く）。\n` +
+      `・元の顧客のプロフィールや申告内容は自動では戻せないため、必要に応じて顧客詳細画面で手修正してください。\n\nよろしいですか？`
+    )) return
+
+    setReassigning(true)
+    setReassignError('')
+    try {
+      const res = await reassignQuestionnaireCustomer(result.id, target)
+      setResult(res.questionnaire)
+      setQuestionnaires((prev) => prev.map((q) => q.id === res.questionnaire.id ? res.questionnaire : q))
+      setReassignOpen(false)
+      setReassignCustomerId('')
+      setReassignNotice({ previousCustomerId: res.previousCustomerId, warning: res.warning })
+      void fetchCustomers().then(setCustomers).catch(() => undefined)
+    } catch (err) {
+      setReassignError(err instanceof Error ? err.message : '顧客の付け替えに失敗しました。')
+    } finally {
+      setReassigning(false)
+    }
+  }
+
   const matchCandidates = result && result.staffReviewStatus === '要対応'
     ? findCustomerCandidates(customers, result)
     : []
@@ -531,8 +582,115 @@ function ScanContent() {
               </div>
             )}
             {result.staffReviewStatus === '確認済' && (
-              <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-sm text-green-800">
-                {result.staffReviewNotes || '本人確認済みで、顧客台帳へ反映されています。'}
+              <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-sm text-green-800 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <p>{result.staffReviewNotes || '本人確認済みで、顧客台帳へ反映されています。'}</p>
+                  {canReassignCustomer && result.customerId && !reassignOpen && (
+                    <button
+                      type="button"
+                      onClick={openReassignPanel}
+                      className="text-xs text-ocean-700 hover:text-ocean-900 underline shrink-0"
+                    >
+                      顧客を付け替える
+                    </button>
+                  )}
+                </div>
+                {result.customerId && (
+                  <p className="text-xs text-green-700">
+                    紐付け中の顧客：{' '}
+                    <Link href={`/customers/${result.customerId}`} className="underline font-medium">
+                      {result.customerId}
+                    </Link>
+                  </p>
+                )}
+              </div>
+            )}
+            {result.staffReviewStatus !== '要対応' && result.staffReviewStatus !== '確認済' && result.customerId && canReassignCustomer && !reassignOpen && (
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-700 flex items-center justify-between gap-2">
+                <span>
+                  紐付け中の顧客：{' '}
+                  <Link href={`/customers/${result.customerId}`} className="text-ocean-700 underline font-medium">
+                    {result.customerId}
+                  </Link>
+                </span>
+                <button
+                  type="button"
+                  onClick={openReassignPanel}
+                  className="text-ocean-700 hover:text-ocean-900 underline shrink-0"
+                >
+                  誤って紐付けた顧客を付け替える
+                </button>
+              </div>
+            )}
+            {reassignNotice && (
+              <div role="status" className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+                <p className="font-semibold">顧客の付け替えを完了しました。</p>
+                <p>{reassignNotice.warning}</p>
+                <p>
+                  <Link href={`/customers/${reassignNotice.previousCustomerId}`} className="underline font-medium text-amber-950">
+                    元の顧客（{reassignNotice.previousCustomerId}）の詳細画面を開いて確認・手修正する →
+                  </Link>
+                </p>
+              </div>
+            )}
+            {reassignOpen && result.customerId && canReassignCustomer && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold text-amber-950">
+                    顧客の紐付けを付け替える（現在：{result.customerId}）
+                  </p>
+                  <button
+                    type="button"
+                    disabled={reassigning}
+                    onClick={() => setReassignOpen(false)}
+                    className="text-xs text-amber-800 hover:underline"
+                  >
+                    閉じる
+                  </button>
+                </div>
+                <p className="text-xs text-amber-900">
+                  元の顧客からこの予約の来店加算を取り消し、新しい顧客へ反映します。元の顧客のプロフィール・申告内容は自動では戻らないため、付け替え後に顧客詳細で手修正してください。
+                </p>
+                <div>
+                  <label htmlFor="reassign-customer" className="block text-xs font-medium text-amber-950 mb-1">
+                    付け替え先の顧客を選択
+                  </label>
+                  <select
+                    id="reassign-customer"
+                    value={reassignCustomerId}
+                    onChange={(e) => setReassignCustomerId(e.target.value)}
+                    disabled={reassigning || customerLoadError}
+                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800"
+                  >
+                    <option value="">付け替え先の顧客を選択してください</option>
+                    {customers
+                      .filter((c) => c.id !== result.customerId)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} · {c.lastName} {c.firstName} · {c.birthDate || '生年月日なし'} · {c.phone}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {reassignError && <p role="alert" className="text-sm text-red-700">{reassignError}</p>}
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    disabled={reassigning || !reassignCustomerId || customerLoadError}
+                    onClick={() => void handleReassign({ customerId: reassignCustomerId })}
+                    className="w-full rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {reassigning ? '付け替え中…' : '選択した顧客へ付け替える'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reassigning}
+                    onClick={() => void handleReassign({ createCustomer: true })}
+                    className="w-full rounded-lg border border-amber-700 bg-white px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    新規顧客を作成して付け替える
+                  </button>
+                </div>
               </div>
             )}
             {alerts.length > 0 && (
