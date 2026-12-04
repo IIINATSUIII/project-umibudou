@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -7,6 +7,7 @@ import {
   classifyLegacyStaffCheck,
   cleanupJsonFile,
   cleanupPostgresWithClient,
+  cleanupSheetsWithClient,
   isIdentityReviewTemplateNote,
   parseArgs,
 } from './cleanup-legacy-staff-check.mjs'
@@ -165,6 +166,97 @@ describe('cleanupJsonFile', () => {
     // スタッフが書いた健康確認メモは変更されない
     expect(after[1].staffCheckStatus).toBe('要対応')
     expect(after[1].staffCheckNote).toBe('医師許可書を当日確認する')
+    // ロックは解放されている
+    expect(existsSync(path.join(dir, '.write-lock'))).toBe(false)
+  })
+
+  it('アプリが書込ロックを持っている間は --apply しない。ロック解放後は、その時点の内容で判定する', async () => {
+    const filePath = path.join(dir, 'questionnaires.json')
+    const template = '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。'
+    writeFileSync(filePath, JSON.stringify([
+      { id: 'M-0001', staffReviewStatus: '要対応', staffCheckStatus: '要対応', staffCheckNote: template },
+    ]), 'utf8')
+    expect((await cleanupJsonFile(filePath)).resetIds).toEqual(['M-0001'])
+
+    // アプリの保存中（ロックあり）
+    mkdirSync(path.join(dir, '.write-lock'))
+    await expect(cleanupJsonFile(filePath, { apply: true, lockWaitMs: 50 })).rejects.toThrow('書込ロック')
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))[0].staffCheckNote).toBe(template)
+
+    // 保存中にスタッフが健康確認のメモを書いた
+    writeFileSync(filePath, JSON.stringify([
+      { id: 'M-0001', staffReviewStatus: '要対応', staffCheckStatus: '要対応', staffCheckNote: '耳抜きに不安あり' },
+    ]), 'utf8')
+    rmSync(path.join(dir, '.write-lock'), { recursive: true })
+
+    const applied = await cleanupJsonFile(filePath, { apply: true })
+    expect(applied.resetIds).toEqual([])
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))[0].staffCheckNote).toBe('耳抜きに不安あり')
+  })
+})
+
+describe('cleanupSheetsWithClient', () => {
+  const template = '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。'
+  const headers = ['id', 'staffReviewStatus', 'staffCheckStatus', 'staffCheckNote', 'doctorClearance']
+
+  function fakeSheets(rowsRef, log) {
+    return {
+      spreadsheets: {
+        values: {
+          get: async () => {
+            log.push('read')
+            return { data: { values: [headers, ...rowsRef.rows] } }
+          },
+          batchUpdate: async ({ requestBody }) => {
+            log.push('write')
+            rowsRef.written = requestBody.data
+          },
+        },
+      },
+    }
+  }
+
+  it('--apply では、書込ロックの中でシートを読み直してから書き込む', async () => {
+    const log = []
+    const rowsRef = { rows: [['M-0020', '要対応', '要対応', template, '']] }
+    const withLock = async (work) => {
+      log.push('lock')
+      try {
+        return await work()
+      } finally {
+        log.push('unlock')
+      }
+    }
+
+    const result = await cleanupSheetsWithClient(fakeSheets(rowsRef, log), 'sheet-id', { apply: true, withLock })
+
+    expect(result.applied).toBe(true)
+    expect(log).toEqual(['lock', 'read', 'write', 'unlock'])
+    expect(rowsRef.written).toEqual([
+      { range: '問診票!C2', values: [['未確認']] },
+      { range: '問診票!D2', values: [['']] },
+    ])
+  })
+
+  it('dry-run のあとにスタッフがメモを書いた行は、--apply で書き換えない', async () => {
+    const log = []
+    const rowsRef = { rows: [['M-0020', '要対応', '要対応', template, '']] }
+    const sheets = fakeSheets(rowsRef, log)
+    expect((await cleanupSheetsWithClient(sheets, 'sheet-id')).resetIds).toEqual(['M-0020'])
+
+    rowsRef.rows = [['M-0020', '要対応', '要対応', '当日、医師許可書を確認する', '']]
+    const result = await cleanupSheetsWithClient(sheets, 'sheet-id', { apply: true, withLock: (work) => work() })
+
+    expect(result.resetIds).toEqual([])
+    expect(log).not.toContain('write')
+  })
+
+  it('書込ロックを渡さない --apply は実行しない', async () => {
+    const log = []
+    const sheets = fakeSheets({ rows: [['M-0020', '要対応', '要対応', template, '']] }, log)
+
+    await expect(cleanupSheetsWithClient(sheets, 'sheet-id', { apply: true })).rejects.toThrow('書込ロック')
+    expect(log).toEqual([])
   })
 })
 
@@ -215,5 +307,50 @@ describe('cleanupPostgresWithClient', () => {
       { id: 'M-0010', staff_review_status: '要対応', staff_check_status: '未確認', staff_check_note: '' },
     ])
     expect(summary.resetIds).toEqual([])
+  })
+
+  it('--apply では、判定の読み込みから更新までを1つのトランザクションで行い、対象行を行ロックする', async () => {
+    const calls = []
+    const client = {
+      query: async (sql) => {
+        const text = sql.replace(/\s+/g, ' ').trim()
+        calls.push(text)
+        if (text.startsWith('SELECT count(*)')) return { rows: [{ count: 5 }] }
+        if (text.startsWith('SELECT id,')) {
+          return {
+            rows: [{
+              id: 'M-0010', staff_review_status: '要対応', staff_check_status: '要対応',
+              staff_check_note: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+              doctor_clearance: '', doctor_diving_permit: '',
+            }],
+          }
+        }
+        return { rows: [], rowCount: 1 }
+      },
+    }
+
+    const result = await cleanupPostgresWithClient(client, { apply: true })
+
+    expect(result).toMatchObject({ total: 5, resetIds: ['M-0010'], applied: true })
+    expect(calls[0]).toBe('BEGIN')
+    expect(calls[2]).toMatch(/^SELECT id,.*FOR UPDATE$/)
+    expect(calls[3]).toMatch(/^UPDATE questionnaires/)
+    expect(calls.at(-1)).toBe('COMMIT')
+  })
+
+  it('--apply で対象がなければ、何も更新せずにトランザクションを閉じる', async () => {
+    const calls = []
+    const client = {
+      query: async (sql) => {
+        calls.push(sql.replace(/\s+/g, ' ').trim())
+        return { rows: [] }
+      },
+    }
+
+    const result = await cleanupPostgresWithClient(client, { apply: true })
+
+    expect(result.applied).toBe(false)
+    expect(calls.some((sql) => sql.startsWith('UPDATE'))).toBe(false)
+    expect(calls.at(-1)).toBe('ROLLBACK')
   })
 })

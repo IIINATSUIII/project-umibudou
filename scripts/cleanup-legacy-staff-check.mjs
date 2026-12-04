@@ -1,4 +1,4 @@
-import { copyFile, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -11,6 +11,90 @@ const { Client } = pg
 const { loadEnvConfig } = nextEnv
 
 const QUESTIONNAIRES_SHEET = '問診票'
+
+// ─── アプリと共通の書込ロック ─────────────────────────────────
+// --apply では、アプリの withStoreWriteLock（src/lib/storeLock.ts）と同じロックを取り、
+// 対象の読み込みから書き込みまでをその中で行う。読み込み後にスタッフが保存したメモを上書きしないため。
+// ロックの仕組み（ロック用のフォルダ名・Firestore の文書名・待ち時間）を変えるときは、両方を合わせて変更すること。
+
+const LOCK_WAIT_MS = 10000
+const LOCK_BUSY_MESSAGE = 'アプリが保存処理中のため、書込ロックを取得できませんでした。時間をおいて再実行してください。'
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function lockOwner() {
+  return JSON.stringify({ owner: randomUUID(), acquiredAt: new Date().toISOString(), by: 'cleanup-legacy-staff-check' })
+}
+
+/** ローカルJSON用。アプリと同じ `<LOCAL_DATA_DIR>/.write-lock` フォルダで排他する。 */
+export async function withLocalWriteLock(directory, work, { waitMs = LOCK_WAIT_MS } = {}) {
+  await mkdir(directory, { recursive: true })
+  const lockPath = path.join(directory, '.write-lock')
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    try {
+      await mkdir(lockPath)
+      break
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err
+      if (Date.now() >= deadline) throw new Error(LOCK_BUSY_MESSAGE)
+      await wait(30)
+    }
+  }
+  const ownerFile = path.join(lockPath, 'owner.json')
+  try {
+    await writeFile(ownerFile, lockOwner(), 'utf8')
+  } catch (err) {
+    await rmdir(lockPath)
+    throw err
+  }
+  try {
+    return await work()
+  } finally {
+    await unlink(ownerFile)
+    await rmdir(lockPath)
+  }
+}
+
+/** Sheets用。アプリと同じ Firestore の文書 `odpLocks/write` を作れた間だけ排他する。 */
+async function withFirestoreWriteLock(work, { waitMs = LOCK_WAIT_MS } = {}) {
+  const project = process.env.GOOGLE_DATASTORE_LOCK_PROJECT_ID
+  if (!project) {
+    throw new Error('--source=sheets --apply には GOOGLE_DATASTORE_LOCK_PROJECT_ID が必要です（アプリと同じ書込ロックを取るため）')
+  }
+  const auth = new google.auth.JWT({
+    email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+    key: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
+    scopes: ['https://www.googleapis.com/auth/datastore'],
+  })
+  const documents = google.firestore({ version: 'v1', auth }).projects.databases.documents
+  const parent = `projects/${project}/databases/(default)/documents`
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    try {
+      await documents.createDocument({
+        parent,
+        collectionId: 'odpLocks',
+        documentId: 'write',
+        requestBody: {
+          fields: {
+            owner: { stringValue: lockOwner() },
+            acquiredAt: { timestampValue: new Date().toISOString() },
+          },
+        },
+      })
+      break
+    } catch (err) {
+      if (err?.code !== 409) throw err
+      if (Date.now() >= deadline) throw new Error(LOCK_BUSY_MESSAGE)
+      await wait(100)
+    }
+  }
+  try {
+    return await work()
+  } finally {
+    await documents.delete({ name: `${parent}/odpLocks/write` })
+  }
+}
 
 /**
  * 本人確認（名寄せ）処理が自動生成する確認メモの定型文パターン（#95 以前・以降を含む）。
@@ -129,8 +213,20 @@ function columnLetter(index) {
   return letter
 }
 
-/** JSON（LOCAL_DATA_DIR/questionnaires.json）の洗い出しと更新 */
-export async function cleanupJsonFile(filePath, { apply = false } = {}) {
+/**
+ * JSON（LOCAL_DATA_DIR/questionnaires.json）の洗い出しと更新。
+ * --apply では、アプリと同じ書込ロックの中で読み込みから書き込みまでを行う。
+ */
+export async function cleanupJsonFile(filePath, { apply = false, lockWaitMs } = {}) {
+  if (!apply) return cleanupJsonFileUnlocked(filePath, { apply: false })
+  return withLocalWriteLock(
+    path.dirname(filePath),
+    () => cleanupJsonFileUnlocked(filePath, { apply: true }),
+    lockWaitMs === undefined ? {} : { waitMs: lockWaitMs },
+  )
+}
+
+async function cleanupJsonFileUnlocked(filePath, { apply }) {
   const raw = await readFile(filePath, 'utf8')
   const records = JSON.parse(raw)
   if (!Array.isArray(records)) throw new Error('questionnaires.json must contain a JSON array')
@@ -185,6 +281,20 @@ async function createSheetsClient() {
 
 async function cleanupSheets({ apply = false } = {}) {
   const { sheets, spreadsheetId } = await createSheetsClient()
+  return cleanupSheetsWithClient(sheets, spreadsheetId, { apply, withLock: withFirestoreWriteLock })
+}
+
+/**
+ * Sheets の洗い出しと更新。--apply では withLock（アプリと同じ書込ロック）の中で
+ * シートを読み直してから行番号を決めて書き込む。ロックの外で読んだ内容では書き込まない。
+ */
+export async function cleanupSheetsWithClient(sheets, spreadsheetId, { apply = false, withLock } = {}) {
+  if (!apply) return cleanupSheetsUnlocked(sheets, spreadsheetId, { apply: false })
+  if (typeof withLock !== 'function') throw new Error('Sheets の --apply には書込ロックが必要です')
+  return withLock(() => cleanupSheetsUnlocked(sheets, spreadsheetId, { apply: true }))
+}
+
+async function cleanupSheetsUnlocked(sheets, spreadsheetId, { apply }) {
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId,
     range: `${QUESTIONNAIRES_SHEET}!A:ZZ`,
@@ -235,20 +345,37 @@ async function cleanupSheets({ apply = false } = {}) {
 }
 
 /** PostgreSQL（questionnaires テーブル）の洗い出しと更新 */
-export async function cleanupPostgresWithClient(client, { apply = false, syncSheets = false } = {}) {
-  const result = await client.query(
-    `SELECT id, staff_review_status, staff_review_notes, staff_check_status, staff_check_note,
+const POSTGRES_SELECT = `SELECT id, staff_review_status, staff_review_notes, staff_check_status, staff_check_note,
             doctor_clearance, doctor_diving_permit
-       FROM questionnaires
-      ORDER BY id`,
-  )
-  const summary = analyzeQuestionnaires(result.rows)
-  if (!apply || summary.resetIds.length === 0) {
-    return { ...summary, applied: false }
+       FROM questionnaires`
+
+export async function cleanupPostgresWithClient(client, { apply = false, syncSheets = false } = {}) {
+  if (!apply) {
+    const result = await client.query(`${POSTGRES_SELECT} ORDER BY id`)
+    return { ...analyzeQuestionnaires(result.rows), applied: false }
   }
 
+  // 判定と更新を同じトランザクションで行い、判定に使った行を行ロックする。
+  // 判定のあとにスタッフが画面で許可書やメモを保存しても、その内容を上書きしないため。
   await client.query('BEGIN')
   try {
+    const total = await client.query('SELECT count(*)::int AS count FROM questionnaires')
+    const result = await client.query(
+      `${POSTGRES_SELECT}
+      WHERE staff_review_status = '要対応'
+        AND staff_check_status = '要対応'
+      ORDER BY id
+      FOR UPDATE`,
+    )
+    const summary = {
+      ...analyzeQuestionnaires(result.rows),
+      total: Number(total.rows[0]?.count ?? result.rows.length),
+    }
+    if (summary.resetIds.length === 0) {
+      await client.query('ROLLBACK')
+      return { ...summary, applied: false }
+    }
+
     await client.query(
       `UPDATE questionnaires
           SET staff_check_status = '未確認',
@@ -267,12 +394,11 @@ export async function cleanupPostgresWithClient(client, { apply = false, syncShe
       )
     }
     await client.query('COMMIT')
+    return { ...summary, applied: true }
   } catch (err) {
     await client.query('ROLLBACK')
     throw err
   }
-
-  return { ...summary, applied: true }
 }
 
 async function cleanupPostgres({ apply = false } = {}) {
