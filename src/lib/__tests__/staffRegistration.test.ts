@@ -3,32 +3,44 @@ import { NextRequest } from 'next/server'
 
 const deps = vi.hoisted(() => ({
   registerStaffAccount: vi.fn(),
-  deletePendingStaffUser: vi.fn(),
   registerInitialAdmin: vi.fn(),
   hasActiveAdmin: vi.fn(),
+  deletePendingStaffUser: vi.fn(),
   updateStaffUser: vi.fn(),
+  getStaffUserById: vi.fn(),
   hasStaffDatabase: vi.fn(() => true),
   sendStaffApprovalEmail: vi.fn(),
+  listPublicRoleOptions: vi.fn(),
+  getStaffRoleById: vi.fn(),
+  requirePermission: vi.fn(),
 }))
 
 vi.mock('@/lib/staffAccounts', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/staffAccounts')>(),
   registerStaffAccount: deps.registerStaffAccount,
-  deletePendingStaffUser: deps.deletePendingStaffUser,
   registerInitialAdmin: deps.registerInitialAdmin,
   hasActiveAdmin: deps.hasActiveAdmin,
+  deletePendingStaffUser: deps.deletePendingStaffUser,
   updateStaffUser: deps.updateStaffUser,
+  getStaffUserById: deps.getStaffUserById,
   hasStaffDatabase: deps.hasStaffDatabase,
+}))
+vi.mock('@/lib/staffRoles', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/staffRoles')>(),
+  listPublicRoleOptions: deps.listPublicRoleOptions,
+  getStaffRoleById: deps.getStaffRoleById,
 }))
 vi.mock('@/lib/staffEmail', () => ({ sendStaffApprovalEmail: deps.sendStaffApprovalEmail }))
 vi.mock('@/lib/staffAuth', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/staffAuth')>(),
   requireAdminSession: vi.fn(async () => ({ ok: true, session: { email: 'admin@example.com', role: 'admin', userId: 'STU-admin' } })),
+  requirePermission: deps.requirePermission,
 }))
 
-import { GET as adminSetupStatus, POST as register } from '@/app/api/auth/register/route'
+import { GET as registerOptions, POST as register } from '@/app/api/auth/register/route'
 import { DELETE as rejectStaff, PATCH as updateStaff } from '@/app/api/auth/staff/route'
 import { AdminAlreadyExistsError, DuplicateStaffAccountError } from '@/lib/staffAccounts'
+import { publicRolePresets } from '@/lib/staffRoles'
 import { SESSION_COOKIE } from '@/lib/session'
 import { consumeRegistrationAttempt, registrationClientKey, resetRegistrationAttempts } from '@/lib/registerRateLimit'
 
@@ -62,13 +74,26 @@ beforeEach(() => {
     role: 'staff', status: 'suspended', sessionVersion: 0, lastLoginAt: null,
   })
   deps.registerInitialAdmin.mockReset().mockResolvedValue({
-    id: 'STU-admin', email: 'owner@example.com', displayName: 'オーナー',
-    role: 'admin', status: 'active', sessionVersion: 0, lastLoginAt: null,
+    id: 'STU-owner', email: 'owner@example.com', displayName: '新人スタッフ',
+    role: 'admin', roleId: 'role_owner', status: 'active', sessionVersion: 0, lastLoginAt: null,
   })
   deps.hasActiveAdmin.mockReset().mockResolvedValue(false)
   deps.updateStaffUser.mockReset()
+  deps.getStaffUserById.mockReset().mockResolvedValue(null)
   deps.hasStaffDatabase.mockReset().mockReturnValue(true)
   deps.sendStaffApprovalEmail.mockReset().mockResolvedValue({ sent: true, provider: 'resend' })
+  deps.listPublicRoleOptions.mockReset().mockResolvedValue([
+    { id: 'role_owner', name: 'オーナー', description: '全権限', color: '#d97706' },
+    { id: 'role_staff', name: 'スタッフ', description: '通常業務', color: '#64748b' },
+  ])
+  deps.getStaffRoleById.mockReset().mockResolvedValue({
+    id: 'role_staff', name: 'スタッフ', description: '通常業務', color: '#64748b',
+    permissions: ['reservations.read'], isSystem: true, isAdmin: false, sortOrder: 40,
+  })
+  deps.requirePermission.mockReset().mockResolvedValue({
+    ok: true,
+    session: { email: 'admin@example.com', role: 'admin', userId: 'STU-admin' },
+  })
 })
 
 afterEach(() => {
@@ -95,10 +120,37 @@ describe('招待なしのスタッフ登録', () => {
     expect(Object.keys(input).sort()).toEqual(['displayName', 'email', 'password'])
   })
 
-  it('登録済みのメールアドレスでも新規登録と同じ応答を返す', async () => {
+  it('希望役職（requestedRoleId）を登録申請へ渡し、存在しない役職なら400を返す', async () => {
+    const okRes = await registerRequest({ ...validBody, requestedRoleId: 'role_instructor' })
+    expect(okRes.status).toBe(202)
+    expect(deps.registerStaffAccount).toHaveBeenCalledWith({
+      email: 'new.staff@example.com',
+      displayName: '新人スタッフ',
+      password: 'secret-pass',
+      requestedRoleId: 'role_instructor',
+    })
+
+    deps.registerStaffAccount.mockRejectedValueOnce(new Error('ROLE_NOT_FOUND'))
+    const badRes = await registerRequest({ ...validBody, requestedRoleId: 'role_unknown' })
+    expect(badRes.status).toBe(400)
+  })
+
+  it('オーナー（role_owner）を希望しても、承認待ちとして受け付けるだけでログイン状態にしない', async () => {
+    vi.stubEnv('SESSION_SECRET', 'staff-registration-test-secret-never-use')
+
+    const res = await registerRequest({ ...validBody, requestedRoleId: 'role_owner' })
+
+    expect(res.status).toBe(202)
+    expect(await res.json()).toEqual({ ok: true, pending: true })
+    expect(res.headers.get('set-cookie')).toBeNull()
+    expect(deps.registerStaffAccount).toHaveBeenCalledWith(expect.objectContaining({ requestedRoleId: 'role_owner' }))
+    expect(deps.registerInitialAdmin).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'role_owner'])('登録済みのメールアドレスでも、希望役職（%s）によらず新規登録と同じ応答を返す', async (requestedRoleId) => {
     deps.registerStaffAccount.mockRejectedValue(new DuplicateStaffAccountError())
 
-    const response = await registerRequest(validBody)
+    const response = await registerRequest({ ...validBody, ...(requestedRoleId ? { requestedRoleId } : {}) })
 
     expect(response.status).toBe(202)
     expect(await response.json()).toEqual({ ok: true, pending: true })
@@ -136,7 +188,32 @@ describe('招待なしのスタッフ登録', () => {
   })
 })
 
-describe('初期設定コードによる最初の管理者登録', () => {
+describe('登録画面の役職一覧取得', () => {
+  it('希望役職の一覧と、初期設定コード欄を出すかを返す', async () => {
+    deps.listPublicRoleOptions.mockResolvedValue([
+      { id: 'role_staff', name: 'スタッフ', description: '通常業務', color: '#64748b' },
+    ])
+
+    const data = await (await registerOptions()).json()
+
+    expect(data).toEqual({
+      roles: [{ id: 'role_staff', name: 'スタッフ', description: '通常業務', color: '#64748b' }],
+      adminSetupAvailable: false,
+    })
+  })
+
+  it('DBから読めないときの組み込み一覧にも、オーナーを含めない', async () => {
+    deps.listPublicRoleOptions.mockRejectedValue(new Error('db down'))
+
+    const data = await (await registerOptions()).json()
+
+    expect(data.roles.length).toBeGreaterThan(0)
+    expect(data.roles.map((role: { id: string }) => role.id)).not.toContain('role_owner')
+    expect(publicRolePresets().map((role) => role.id)).not.toContain('role_owner')
+  })
+})
+
+describe('初期設定コードによる最初のオーナー登録', () => {
   const setupCode = 'correct-setup-code-1234'
   const adminBody = { ...validBody, email: 'owner@example.com', setupCode }
 
@@ -146,19 +223,19 @@ describe('初期設定コードによる最初の管理者登録', () => {
   })
 
   it('管理者が0人でコードが設定されていれば、コード欄を出す', async () => {
-    expect(await (await adminSetupStatus()).json()).toEqual({ adminSetupAvailable: true })
+    expect(await (await registerOptions()).json()).toMatchObject({ adminSetupAvailable: true })
   })
 
   it('管理者がいる、またはコードが短すぎる・未設定なら、コード欄を出さない', async () => {
     deps.hasActiveAdmin.mockResolvedValue(true)
-    expect(await (await adminSetupStatus()).json()).toEqual({ adminSetupAvailable: false })
+    expect(await (await registerOptions()).json()).toMatchObject({ adminSetupAvailable: false })
 
     deps.hasActiveAdmin.mockResolvedValue(false)
     vi.stubEnv('ADMIN_SETUP_CODE', 'short')
-    expect(await (await adminSetupStatus()).json()).toEqual({ adminSetupAvailable: false })
+    expect(await (await registerOptions()).json()).toMatchObject({ adminSetupAvailable: false })
   })
 
-  it('正しいコードなら管理者として作成し、ログイン状態にする', async () => {
+  it('正しいコードならオーナーとして作成し、ログイン状態にする', async () => {
     const response = await registerRequest(adminBody)
 
     expect(response.status).toBe(201)
@@ -177,18 +254,18 @@ describe('初期設定コードによる最初の管理者登録', () => {
     expect(deps.registerStaffAccount).not.toHaveBeenCalled()
   })
 
-  it('コードが未設定の環境では、どんなコードでも管理者を作れない', async () => {
+  it('コードが未設定の環境では、どんなコードでもオーナーを作れない', async () => {
     vi.stubEnv('ADMIN_SETUP_CODE', '')
 
-    const response = await registerRequest({ ...adminBody, setupCode: '   ' })
+    const blank = await registerRequest({ ...adminBody, setupCode: '   ' })
     const withCode = await registerRequest(adminBody)
 
-    expect(response.status).toBe(202)
+    expect(blank.status).toBe(202)
     expect(withCode.status).toBe(403)
     expect(deps.registerInitialAdmin).not.toHaveBeenCalled()
   })
 
-  it('全体の回数上限に達していても、正しいコードなら最初の管理者を作れる（誤ったコードは429）', async () => {
+  it('全体の回数上限に達していても、正しいコードなら最初のオーナーを作れる（誤ったコードは429）', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     for (let i = 0; i < 30; i += 1) consumeRegistrationAttempt(`198.51.100.${i}`)
 
@@ -301,11 +378,26 @@ describe('管理者による承認', () => {
   })
 
   it('承認以外の更新ではメールを送らない', async () => {
-    deps.updateStaffUser.mockResolvedValue({ staff: { ...approvedStaff, role: 'admin' }, approved: false })
+    deps.updateStaffUser.mockResolvedValue({ staff: { ...approvedStaff, role: 'admin', roleName: 'オーナー' }, approved: false })
 
     const response = await patchRequest({ id: 'STU-1', role: 'admin' })
 
     expect(response.status).toBe(200)
     expect(deps.sendStaffApprovalEmail).not.toHaveBeenCalled()
+  })
+
+  it('オーナー以外のスタッフ管理者は、オーナー権限の付与やオーナーの変更ができない（権限昇格防止）', async () => {
+    deps.requirePermission.mockResolvedValueOnce({
+      ok: true,
+      session: { email: 'manager@example.com', role: 'staff', userId: 'STU-manager', permissions: ['staff.manage'] },
+    })
+    deps.getStaffRoleById.mockResolvedValueOnce({
+      id: 'role_owner', name: 'オーナー', description: '', color: '#d97706',
+      permissions: [], isSystem: true, isAdmin: true, sortOrder: 10,
+    })
+
+    const promote = await patchRequest({ id: 'STU-1', roleId: 'role_owner', status: 'active' })
+    expect(promote.status).toBe(403)
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
   })
 })

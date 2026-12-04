@@ -206,8 +206,9 @@ it('classifies every exported API operation so a newly added route cannot silent
     // 招待なしのスタッフ登録申請。作成されたアカウントは管理者の承認までログインできない。
     // GETは初期設定コード欄を出すかどうかだけを返す。
     'GET /api/auth/register', 'POST /api/auth/register',
-    // 管理APIは各ハンドラー内でrequireAdminSessionを実行するため、認証分類上明示する。
+    // 管理APIは各ハンドラー内でrequirePermission / requireAdminSessionを実行するため、認証分類上明示する。
     'GET /api/auth/staff', 'PATCH /api/auth/staff', 'DELETE /api/auth/staff',
+    'GET /api/auth/roles', 'POST /api/auth/roles', 'PATCH /api/auth/roles', 'DELETE /api/auth/roles',
     'POST /api/public/bookings', 'GET /api/public/questionnaires', 'POST /api/public/questionnaires',
     'POST /api/public/checkin-qr',
     // お客様のキャンセル申請。予約番号と推測困難な確認コードの両方で本人確認し、申請だけではキャンセルを成立させない。

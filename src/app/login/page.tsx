@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { login } from '@/lib/auth'
+import { DEFAULT_STAFF_ROLE_ID, type PublicRoleOption } from '@/lib/permissions'
 import { staffLoginDestination } from '@/lib/staffLoginDestination'
 
 export default function LoginPage() {
@@ -10,6 +11,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [roles, setRoles] = useState<PublicRoleOption[]>([])
+  const [requestedRoleId, setRequestedRoleId] = useState(DEFAULT_STAFF_ROLE_ID)
   const [setupCode, setSetupCode] = useState('')
   const [adminSetupAvailable, setAdminSetupAvailable] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -17,25 +20,24 @@ export default function LoginPage() {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
 
-  // 管理者が0人のときだけ、最初の管理者を作るための初期設定コード欄を出す。
+  // 登録画面で選択できる希望役職一覧と、最初のオーナー用の初期設定コード欄を出すかを取得する。
   useEffect(() => {
     fetch('/api/auth/register', { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : null)
-      .then((data) => setAdminSetupAvailable(data?.adminSetupAvailable === true))
-      .catch(() => setAdminSetupAvailable(false))
+      .then((data) => {
+        setAdminSetupAvailable(data?.adminSetupAvailable === true)
+        if (Array.isArray(data?.roles) && data.roles.length > 0) {
+          const loadedRoles = data.roles as PublicRoleOption[]
+          setRoles(loadedRoles)
+          if (!loadedRoles.some((r) => r.id === DEFAULT_STAFF_ROLE_ID)) {
+            setRequestedRoleId(loadedRoles[0].id)
+          }
+        }
+      })
+      .catch(() => undefined)
   }, [])
 
-  /**
-   * ログイン後はページを読み込み直して遷移する。
-   * ログアウト直後は、未ログイン時の「/dashboard → /login」リダイレクトがクライアントのルーターに
-   * 残っていることがあり、router.push では /login に戻されてしまうため。
-   * 読み込み直すと AuthProvider もCookieから状態を取り直す。
-   */
-  function goToDashboard() {
-    // Cookie認証を取り直すため、クライアントルーターではなく全ページを再読込する。
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign('/dashboard')
-  }
+  const selectedRole = roles.find((r) => r.id === requestedRoleId)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -53,6 +55,7 @@ export default function LoginPage() {
             displayName,
             password,
             passwordConfirmation,
+            ...(requestedRoleId ? { requestedRoleId } : {}),
             ...(adminSetupAvailable && setupCode.trim() ? { setupCode } : {}),
           }),
         })
@@ -63,7 +66,9 @@ export default function LoginPage() {
           return
         }
         if (data.admin) {
-          goToDashboard()
+          // Cookie認証を取り直すため、クライアントルーターではなく全ページを再読込する。
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          window.location.assign('/dashboard')
           return
         }
         setMode('login')
@@ -71,7 +76,7 @@ export default function LoginPage() {
         setPasswordConfirmation('')
         setDisplayName('')
         setShowPassword(false)
-        setNotice('登録を受け付けました。管理者が承認するとログインできるようになります。')
+        setNotice('登録を受け付けました。管理者が役職を確認・承認するとログインできるようになります。')
         return
       }
 
@@ -113,14 +118,48 @@ export default function LoginPage() {
           {mode === 'register' && (
             <p className={`rounded-lg text-sm px-3 py-2 ${adminSetupAvailable ? 'bg-amber-50 text-amber-900' : 'bg-blue-50 text-blue-800'}`}>
               {adminSetupAvailable
-                ? 'まだ管理者が登録されていません。最初の管理者として登録し、初期設定コードを入力してください。'
-                : '登録後、管理者が承認するとログインできるようになります。'}
+                ? 'まだオーナーが登録されていません。最初のオーナーとして登録する場合は、初期設定コードを入力してください。'
+                : '登録後、オーナーまたは店長が承認するとログインできるようになります。'}
             </p>
           )}
           {mode === 'register' && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">氏名</label>
-              <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={100} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
+              <label htmlFor="staff-display-name" className="block text-sm font-medium text-gray-700 mb-1">氏名</label>
+              <input id="staff-display-name" type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={100} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
+            </div>
+          )}
+          {mode === 'register' && roles.length > 0 && (
+            <div>
+              <label htmlFor="requested-role" className="block text-sm font-medium text-gray-700 mb-1">
+                希望する役職
+              </label>
+              <select
+                id="requested-role"
+                value={requestedRoleId}
+                onChange={(e) => setRequestedRoleId(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-ocean-500"
+              >
+                {roles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                  </option>
+                ))}
+              </select>
+              {selectedRole && (
+                <div className="mt-1.5 flex items-start gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
+                  <span
+                    className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: selectedRole.color }}
+                  />
+                  <div>
+                    <p className="font-medium text-slate-700">{selectedRole.name}</p>
+                    {selectedRole.description && <p className="mt-0.5 text-slate-500">{selectedRole.description}</p>}
+                  </div>
+                </div>
+              )}
+              <p className="mt-1 text-[11px] text-gray-400">
+                ※ 選択した役職は希望として送信されます。承認されるまで権限は付与されません。
+              </p>
             </div>
           )}
           <div>
@@ -158,18 +197,18 @@ export default function LoginPage() {
           {mode === 'register' && (
             <>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">パスワード（確認）</label>
-                <input type={showPassword ? 'text' : 'password'} value={passwordConfirmation} onChange={(e) => setPasswordConfirmation(e.target.value)} required className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
+                <label htmlFor="staff-password-confirmation" className="block text-sm font-medium text-gray-700 mb-1">パスワード（確認）</label>
+                <input id="staff-password-confirmation" type={showPassword ? 'text' : 'password'} value={passwordConfirmation} onChange={(e) => setPasswordConfirmation(e.target.value)} required className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
               </div>
               <label className="flex items-center gap-2 text-xs text-gray-500">
                 <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} /> パスワードを表示
               </label>
               <p className="text-xs text-gray-400">5文字以上で設定してください。</p>
               {adminSetupAvailable && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
-                  <label htmlFor="setup-code" className="block text-sm font-medium text-amber-900 mb-1">初期設定コード（最初の管理者のみ）</label>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <label htmlFor="setup-code" className="block text-sm font-medium text-amber-900 mb-1">初期設定コード（最初のオーナーのみ）</label>
                   <input id="setup-code" type="password" value={setupCode} onChange={(e) => setSetupCode(e.target.value)} autoComplete="off" className="w-full border border-amber-300 bg-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
-                  <p className="text-xs text-amber-800 mt-1">サーバーに設定した初期設定コード（ADMIN_SETUP_CODE）を入力すると、管理者として登録してすぐにログインできます。</p>
+                  <p className="text-xs text-amber-800 mt-1">サーバーに設定した初期設定コード（ADMIN_SETUP_CODE）を入力すると、オーナーとして登録してすぐにログインできます。空欄なら通常の登録申請になります。</p>
                 </div>
               )}
             </>
@@ -195,4 +234,3 @@ export default function LoginPage() {
     </div>
   )
 }
-

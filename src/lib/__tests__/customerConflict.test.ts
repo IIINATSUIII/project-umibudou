@@ -16,9 +16,11 @@ import { DataStoreConflictError } from '../dataStoreErrors'
 
 vi.mock('@/lib/staffAuth', async () => {
   const actual = await vi.importActual<typeof import('@/lib/staffAuth')>('@/lib/staffAuth')
+  const authed = vi.fn().mockResolvedValue({ ok: true, session: { email: 'staff@example.com' } })
   return {
     ...actual,
-    requireStaffSession: vi.fn().mockResolvedValue({ ok: true, session: { email: 'staff@example.com' } }),
+    requireStaffSession: authed,
+    requirePermission: authed,
   }
 })
 

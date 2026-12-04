@@ -1,9 +1,17 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { PoolClient, QueryResultRow } from 'pg'
+import type { QueryResultRow } from 'pg'
 import { query, withTransaction } from '@/lib/db'
 import type { StaffRole } from '@/lib/session'
+import {
+  ALL_PERMISSIONS,
+  DEFAULT_STAFF_PERMISSIONS,
+  DEFAULT_STAFF_ROLE_ID,
+  normalizePermissions,
+  OWNER_ROLE_ID,
+  type PermissionKey,
+} from '@/lib/permissions'
 
 const PASSWORD_MIN_LENGTH = 5
 const PASSWORD_MAX_LENGTH = 256
@@ -20,6 +28,13 @@ export type StaffUser = {
   email: string
   displayName: string
   role: StaffRole
+  roleId: string
+  roleName: string
+  roleColor: string
+  permissions: PermissionKey[]
+  requestedRoleId: string | null
+  requestedRoleName: string | null
+  requestedRoleColor: string | null
   status: StaffStatus
   sessionVersion: number
   lastLoginAt: string | null
@@ -59,22 +74,69 @@ type StaffUserRow = QueryResultRow & {
   display_name: string
   password_hash: string
   role: StaffRole
+  role_id?: string | null
+  role_name?: string | null
+  role_color?: string | null
+  role_permissions?: string[] | null
+  role_is_admin?: boolean | null
+  requested_role_id?: string | null
+  requested_role_name?: string | null
+  requested_role_color?: string | null
   status: StaffStatus
   session_version: number
   last_login_at: Date | string | null
 }
+
+const STAFF_USER_SELECT = `
+  SELECT u.id, u.email, u.display_name, u.password_hash, u.role, u.role_id,
+         u.requested_role_id, u.status, u.session_version, u.last_login_at,
+         r.name AS role_name, r.color AS role_color, r.permissions AS role_permissions, r.is_admin AS role_is_admin,
+         rr.name AS requested_role_name, rr.color AS requested_role_color
+    FROM staff_users u
+    LEFT JOIN staff_roles r ON r.id = u.role_id
+    LEFT JOIN staff_roles rr ON rr.id = u.requested_role_id
+`
 
 function asIso(value: Date | string | null): string | null {
   if (value === null) return null
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 }
 
+function defaultRoleInfo(role: StaffRole) {
+  return role === 'admin'
+    ? {
+      roleId: OWNER_ROLE_ID,
+      roleName: 'オーナー',
+      roleColor: '#d97706',
+      permissions: [...ALL_PERMISSIONS] as PermissionKey[],
+    }
+    : {
+      roleId: DEFAULT_STAFF_ROLE_ID,
+      roleName: 'スタッフ',
+      roleColor: '#64748b',
+      permissions: [...DEFAULT_STAFF_PERMISSIONS] as PermissionKey[],
+    }
+}
+
 function mapUser(row: StaffUserRow): StaffUser {
+  const fallback = defaultRoleInfo(row.role)
+  const isAdminRole = row.role_is_admin ?? row.role === 'admin'
   return {
     id: row.id,
     email: row.email,
     displayName: row.display_name,
-    role: row.role,
+    role: isAdminRole ? 'admin' : row.role,
+    roleId: row.role_id || fallback.roleId,
+    roleName: row.role_name || fallback.roleName,
+    roleColor: row.role_color || fallback.roleColor,
+    permissions: isAdminRole
+      ? [...ALL_PERMISSIONS]
+      : row.role_permissions
+        ? normalizePermissions(row.role_permissions)
+        : fallback.permissions,
+    requestedRoleId: row.requested_role_id ?? null,
+    requestedRoleName: row.requested_role_name ?? null,
+    requestedRoleColor: row.requested_role_color ?? null,
     status: row.status,
     sessionVersion: Number(row.session_version),
     lastLoginAt: asIso(row.last_login_at),
@@ -145,12 +207,20 @@ async function writeLocalStaffUsers(rows: LocalStaffUser[]): Promise<void> {
 }
 
 function mapLocalStaffUser(row: LocalStaffUser): StaffUser {
+  const info = defaultRoleInfo(row.role)
   return {
     // ローカルフォールバックのセッションをDBセッションとして扱わない。
     id: '',
     email: row.email,
     displayName: row.displayName,
     role: row.role,
+    roleId: info.roleId,
+    roleName: info.roleName,
+    roleColor: info.roleColor,
+    permissions: info.permissions,
+    requestedRoleId: null,
+    requestedRoleName: null,
+    requestedRoleColor: null,
     status: row.status,
     sessionVersion: row.sessionVersion,
     lastLoginAt: row.lastLoginAt,
@@ -233,19 +303,13 @@ function ensureDatabase(): void {
 
 export async function getStaffUserById(userId: string): Promise<StaffUser | null> {
   ensureDatabase()
-  const result = await query<StaffUserRow>(
-    `SELECT id, email, display_name, password_hash, role, status, session_version, last_login_at
-       FROM staff_users WHERE id = $1`, [userId]
-  )
+  const result = await query<StaffUserRow>(`${STAFF_USER_SELECT} WHERE u.id = $1`, [userId])
   return result.rows[0] ? mapUser(result.rows[0]) : null
 }
 
 export async function getStaffUserByEmail(email: string): Promise<{ user: StaffUser; passwordHash: string } | null> {
   ensureDatabase()
-  const result = await query<StaffUserRow>(
-    `SELECT id, email, display_name, password_hash, role, status, session_version, last_login_at
-       FROM staff_users WHERE normalized_email = $1`, [normalizeStaffEmail(email)]
-  )
+  const result = await query<StaffUserRow>(`${STAFF_USER_SELECT} WHERE u.normalized_email = $1`, [normalizeStaffEmail(email)])
   return result.rows[0] ? { user: mapUser(result.rows[0]), passwordHash: result.rows[0].password_hash } : null
 }
 
@@ -256,15 +320,18 @@ export async function ensureLegacyStaffUser(email: string, password: string): Pr
   if (existing) return existing.user
   const passwordHash = await hashStaffPassword(password)
   const role: StaffRole = normalizeStaffEmail(process.env.STAFF_ADMIN_EMAIL ?? '') === normalizedEmail ? 'admin' : 'staff'
+  const roleId = role === 'admin' ? OWNER_ROLE_ID : DEFAULT_STAFF_ROLE_ID
   try {
-    const result = await query<StaffUserRow>(
+    const newId = id('STU')
+    await query(
       `INSERT INTO staff_users
-         (id, email, normalized_email, display_name, password_hash, role, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active')
-       RETURNING id, email, display_name, password_hash, role, status, session_version, last_login_at`,
-      [id('STU'), normalizedEmail, normalizedEmail, normalizedEmail, passwordHash, role]
+         (id, email, normalized_email, display_name, password_hash, role, role_id, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')`,
+      [newId, normalizedEmail, normalizedEmail, normalizedEmail, passwordHash, role, roleId],
     )
-    return mapUser(result.rows[0])
+    const created = await getStaffUserById(newId)
+    if (!created) throw new StaffAuthDatabaseError('Created staff user could not be loaded')
+    return created
   } catch (error) {
     if ((error as { code?: string }).code === '23505') {
       const raced = await getStaffUserByEmail(normalizedEmail)
@@ -279,33 +346,6 @@ export async function touchStaffLogin(userId: string): Promise<void> {
   await query('UPDATE staff_users SET last_login_at = now() WHERE id = $1', [userId])
 }
 
-/**
- * 招待なしのスタッフ登録。権限は常に staff、管理者が承認するまで suspended のまま作成する。
- */
-export async function registerStaffAccount(input: {
-  email: string
-  displayName: string
-  password: string
-}): Promise<StaffUser> {
-  ensureDatabase()
-  const normalizedEmail = normalizeStaffEmail(input.email)
-  const passwordHash = await hashStaffPassword(input.password)
-  try {
-    const result = await query<StaffUserRow>(
-      `INSERT INTO staff_users
-         (id, email, normalized_email, display_name, password_hash, role, status)
-       VALUES ($1, $2, $3, $4, $5, 'staff', 'suspended')
-       RETURNING id, email, display_name, password_hash, role, status, session_version, last_login_at`,
-      [id('STU'), normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash]
-    )
-    return mapUser(result.rows[0])
-  } catch (error) {
-    if ((error as { code?: string }).code === '23505') throw new DuplicateStaffAccountError()
-    throw error
-  }
-}
-
-/** 有効な管理者がいるかどうか。初期設定コードによる管理者登録を出すかの判定に使う。 */
 export async function hasActiveAdmin(): Promise<boolean> {
   ensureDatabase()
   const result = await query("SELECT 1 FROM staff_users WHERE role = 'admin' AND status = 'active' LIMIT 1")
@@ -313,8 +353,8 @@ export async function hasActiveAdmin(): Promise<boolean> {
 }
 
 /**
- * 有効な管理者が1人もいないときだけ、最初の管理者を承認済みで作成する。
- * 呼び出し側で初期設定コードを確認してから使う。
+ * 有効な管理者（オーナー）が1人もいないときだけ、最初のオーナーを承認済みで作成する。
+ * 呼び出し側で初期設定コード（ADMIN_SETUP_CODE）を確認してから使う。
  */
 export async function registerInitialAdmin(input: {
   email: string
@@ -324,21 +364,63 @@ export async function registerInitialAdmin(input: {
   ensureDatabase()
   const normalizedEmail = normalizeStaffEmail(input.email)
   const passwordHash = await hashStaffPassword(input.password)
+  const newId = id('STU')
   try {
-    return await withTransaction(async (client) => {
-      // 権限変更と同じロックで直列化し、同時に2人が最初の管理者になるのを防ぐ。
+    await withTransaction(async (client) => {
+      // 権限変更（updateStaffUser）と同じロックで直列化し、同時に2人が最初のオーナーになるのを防ぐ。
       await client.query('SELECT pg_advisory_xact_lock(1902592027, 0)')
       const admins = await client.query("SELECT 1 FROM staff_users WHERE role = 'admin' AND status = 'active' LIMIT 1")
       if (admins.rowCount) throw new AdminAlreadyExistsError()
-      const result = await client.query<StaffUserRow>(
+      await client.query(
         `INSERT INTO staff_users
-           (id, email, normalized_email, display_name, password_hash, role, status)
-         VALUES ($1, $2, $3, $4, $5, 'admin', 'active')
-         RETURNING id, email, display_name, password_hash, role, status, session_version, last_login_at`,
-        [id('STU'), normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash]
+           (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
+         VALUES ($1, $2, $3, $4, $5, 'admin', $6, NULL, 'active')`,
+        [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, OWNER_ROLE_ID],
       )
-      return mapUser(result.rows[0])
     })
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new DuplicateStaffAccountError()
+    throw error
+  }
+  const created = await getStaffUserById(newId)
+  if (!created) throw new StaffAuthDatabaseError('Created staff user could not be loaded')
+  return created
+}
+
+/**
+ * 招待なしのスタッフ登録。どの役職を希望しても、承認前は staff・suspended で作成し、希望役職（requestedRoleId）だけを記録する。
+ * オーナー（is_admin の役職）を希望しても権限は付かない。付与できるのは承認するオーナーだけ（/api/auth/staff）。
+ * 最初のオーナーは registerInitialAdmin（管理者0人＋初期設定コード）でだけ作る。
+ */
+export async function registerStaffAccount(input: {
+  email: string
+  displayName: string
+  password: string
+  requestedRoleId?: string
+}): Promise<StaffUser> {
+  ensureDatabase()
+  const normalizedEmail = normalizeStaffEmail(input.email)
+  const passwordHash = await hashStaffPassword(input.password)
+  let requestedRoleId: string | null = null
+  if (input.requestedRoleId?.trim()) {
+    const roleCheck = await query<{ id: string }>(
+      'SELECT id FROM staff_roles WHERE id = $1 LIMIT 1',
+      [input.requestedRoleId.trim()],
+    )
+    if (!roleCheck.rows[0]) throw new Error('ROLE_NOT_FOUND')
+    requestedRoleId = roleCheck.rows[0].id
+  }
+  try {
+    const newId = id('STU')
+    await query(
+      `INSERT INTO staff_users
+         (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
+       VALUES ($1, $2, $3, $4, $5, 'staff', $6, $7, 'suspended')`,
+      [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, DEFAULT_STAFF_ROLE_ID, requestedRoleId],
+    )
+    const created = await getStaffUserById(newId)
+    if (!created) throw new StaffAuthDatabaseError('Created staff user could not be loaded')
+    return created
   } catch (error) {
     if ((error as { code?: string }).code === '23505') throw new DuplicateStaffAccountError()
     throw error
@@ -354,7 +436,7 @@ export async function deletePendingStaffUser(userId: string): Promise<boolean> {
   const result = await query(
     `DELETE FROM staff_users
       WHERE id = $1 AND role = 'staff' AND status = 'suspended' AND last_login_at IS NULL`,
-    [userId]
+    [userId],
   )
   return (result.rowCount ?? 0) > 0
 }
@@ -362,8 +444,7 @@ export async function deletePendingStaffUser(userId: string): Promise<boolean> {
 export async function listStaffUsers(): Promise<StaffUser[]> {
   ensureDatabase()
   const result = await query<StaffUserRow>(
-    `SELECT id, email, display_name, password_hash, role, status, session_version, last_login_at
-       FROM staff_users ORDER BY display_name ASC, email ASC`
+    `${STAFF_USER_SELECT} ORDER BY u.display_name ASC, u.email ASC`,
   )
   return result.rows.map(mapUser)
 }
@@ -371,34 +452,62 @@ export async function listStaffUsers(): Promise<StaffUser[]> {
 export async function updateStaffUser(input: {
   id: string
   role?: StaffRole
+  roleId?: string
   status?: StaffStatus
 }): Promise<{ staff: StaffUser; approved: boolean }> {
   ensureDatabase()
-  return withTransaction(async (client) => {
+  const approved = await withTransaction(async (client) => {
     // Serialize role/status changes so concurrent admin demotions cannot remove every admin.
     await client.query('SELECT pg_advisory_xact_lock(1902592027, 0)')
     const current = await client.query<StaffUserRow>(
-      `SELECT id, email, display_name, password_hash, role, status, session_version, last_login_at
-         FROM staff_users WHERE id = $1 FOR UPDATE`, [input.id]
+      `SELECT id, email, display_name, password_hash, role, role_id, requested_role_id, status, session_version, last_login_at
+         FROM staff_users WHERE id = $1 FOR UPDATE`,
+      [input.id],
     )
     const target = current.rows[0]
     if (!target) throw new Error('STAFF_NOT_FOUND')
-    const nextRole = input.role ?? target.role
+
+    let nextRoleId = target.role_id || (target.role === 'admin' ? OWNER_ROLE_ID : DEFAULT_STAFF_ROLE_ID)
+    let nextRole: StaffRole = target.role
+
+    if (input.roleId !== undefined) {
+      const roleResult = await client.query<{ id: string; is_admin: boolean }>(
+        'SELECT id, is_admin FROM staff_roles WHERE id = $1',
+        [input.roleId],
+      )
+      const targetRole = roleResult.rows[0]
+      if (!targetRole) throw new Error('ROLE_NOT_FOUND')
+      nextRoleId = targetRole.id
+      nextRole = targetRole.is_admin ? 'admin' : 'staff'
+    } else if (input.role !== undefined) {
+      nextRole = input.role
+      nextRoleId = input.role === 'admin' ? OWNER_ROLE_ID : DEFAULT_STAFF_ROLE_ID
+    }
+
     const nextStatus = input.status ?? target.status
     if (target.role === 'admin' && target.status === 'active' && (nextRole !== 'admin' || nextStatus !== 'active')) {
       const admins = await client.query("SELECT count(*)::int AS count FROM staff_users WHERE role = 'admin' AND status = 'active'")
       if (Number(admins.rows[0]?.count ?? 0) <= 1) throw new LastAdminError()
     }
-    const updated = await client.query<StaffUserRow>(
-      `UPDATE staff_users
-          SET role = $2, status = $3, session_version = session_version + 1
-        WHERE id = $1
-      RETURNING id, email, display_name, password_hash, role, status, session_version, last_login_at`,
-      [input.id, nextRole, nextStatus]
-    )
+
     // 一度もログインしていない承認待ちアカウントを有効にした場合だけ「承認」とみなす。
-    const approved = target.status === 'suspended' && nextStatus === 'active' && target.last_login_at === null
-    return { staff: mapUser(updated.rows[0]), approved }
+    const isApproved = target.status === 'suspended' && nextStatus === 'active' && target.last_login_at === null
+    await client.query(
+      `UPDATE staff_users
+          SET role = $2,
+              role_id = $3,
+              status = $4,
+              requested_role_id = CASE WHEN $5 THEN NULL ELSE requested_role_id END,
+              session_version = session_version + 1,
+              updated_at = now()
+        WHERE id = $1`,
+      [input.id, nextRole, nextRoleId, nextStatus, isApproved],
+    )
+    return isApproved
   })
+
+  const updated = await getStaffUserById(input.id)
+  if (!updated) throw new Error('STAFF_NOT_FOUND')
+  return { staff: updated, approved }
 }
 

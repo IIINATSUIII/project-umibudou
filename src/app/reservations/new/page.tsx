@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
+import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth } from '@/lib/authContext'
 import { ApiRequestError, createReservation } from '@/lib/api'
 import { COURSES, CONFIRMED_STATUS_ID, STAFF, STATUSES } from '@/lib/masters'
@@ -13,6 +14,14 @@ const TIME_SLOTS: [Reservation['timeSlot'], string][] = [
 ]
 
 export default function NewReservationPage() {
+  return (
+    <PermissionGuard permission="reservations.write" title="予約を作成する権限がありません">
+      <NewReservationContent />
+    </PermissionGuard>
+  )
+}
+
+function NewReservationContent() {
   const user = useAuth()
   const router = useRouter()
   const [form, setForm] = useState({

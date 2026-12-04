@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import Navigation from '@/components/Navigation'
+import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth } from '@/lib/authContext'
 import { fetchCustomers } from '@/lib/api'
 import { matchesCustomer } from '@/lib/customerSearch'
@@ -41,9 +42,11 @@ function LoadingScreen() {
 // useSearchParams を使う都合上、Suspense 境界の内側に本体を置く
 export default function CustomersPage() {
   return (
-    <Suspense fallback={<LoadingScreen />}>
-      <CustomersView />
-    </Suspense>
+    <PermissionGuard permission="customers.read" title="顧客台帳の閲覧権限がありません">
+      <Suspense fallback={<LoadingScreen />}>
+        <CustomersView />
+      </Suspense>
+    </PermissionGuard>
   )
 }
 

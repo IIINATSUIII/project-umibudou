@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
+import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth } from '@/lib/authContext'
 import { fetchRoster } from '@/lib/api'
 import { toSafeCsvCell } from '@/lib/csv'
@@ -36,6 +37,14 @@ function toCsv(rows: RosterEntry[]): string {
 }
 
 export default function RosterPage() {
+  return (
+    <PermissionGuard permission="roster.read" title="乗船名簿の閲覧権限がありません">
+      <RosterContent />
+    </PermissionGuard>
+  )
+}
+
+function RosterContent() {
   const user = useAuth()
   const router = useRouter()
   const [roster, setRoster] = useState<RosterEntry[]>([])

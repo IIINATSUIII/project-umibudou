@@ -1,5 +1,6 @@
 import { NextRequest, type NextResponse } from 'next/server'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { hasPermission } from '@/lib/permissions'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, QuestionnaireFormData, Reservation } from '@/types'
@@ -92,7 +93,7 @@ function toPostgresQuestionnaireForm(body: Record<string, unknown>):
 
 /** GET /api/questionnaires?q=... — 条件を指定して問診票を検索 */
 export async function GET(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'questionnaires.read')
   if (!auth.ok) return auth.response
 
   try {
@@ -154,7 +155,7 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/questionnaires — 問診票提出 */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'questionnaires.write')
   if (!auth.ok) return auth.response
 
 
@@ -244,7 +245,7 @@ export async function POST(req: NextRequest) {
 
 /** PATCH /api/questionnaires — スタッフが本人確認後に既存顧客へ問診票を反映 */
 export async function PATCH(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'questionnaires.write')
   if (!auth.ok) return auth.response
 
 
@@ -255,6 +256,13 @@ export async function PATCH(req: NextRequest) {
   const isIdentityResolution =
     typeof body.questionnaireId === 'string' &&
     (typeof body.customerId === 'string' || body.createCustomer === true)
+  // 本人確認は顧客台帳の上書き・新規登録を伴うため、顧客の編集権限も必要。
+  if (isIdentityResolution && !hasPermission(auth.session, 'customers.write')) {
+    return staffJson(
+      { error: 'この操作を行う権限がありません', requiredPermission: 'customers.write' },
+      { status: 403 },
+    )
+  }
   if (!isIdentityResolution) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })

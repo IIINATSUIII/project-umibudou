@@ -1,5 +1,5 @@
 import { nextUpdatedAt } from '@/lib/updateVersion'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { NextRequest } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
@@ -10,7 +10,7 @@ import {
   isReservationActive,
 } from '@/lib/questionnaireToken'
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
 
   const body: unknown = await req.json().catch(() => null)
@@ -62,7 +62,7 @@ export const dynamic = 'force-dynamic'
 
 /** 入力URLだけを失効させる。提出済みの同意・受付QRは変更しない。 */
 export async function DELETE(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
 
   const body = await req.json().catch(() => null)

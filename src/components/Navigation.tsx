@@ -4,13 +4,31 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
+import { hasAnyPermission, hasPermission, type PermissionKey } from '@/lib/permissions'
 
-const links = [
-  {href:'/roster',label:'📋 名簿'},
-  { href: '/dashboard',          label: '🏠 ダッシュボード' },
-  { href: '/reservations',       label: '📅 予約管理' },
-  { href: '/customers',          label: '👥 顧客台帳' },
-  { href: '/questionnaire/scan', label: '📷 QR読取' },
+type NavItem = {
+  href: string
+  label: string
+  mobileLabel?: string
+  requiredAny?: readonly PermissionKey[]
+}
+
+const allLinks: NavItem[] = [
+  { href: '/roster', label: '📋 名簿', requiredAny: ['roster.read'] },
+  { href: '/dashboard', label: '🏠 ダッシュボード' },
+  { href: '/reservations', label: '📅 予約管理', requiredAny: ['reservations.read'] },
+  { href: '/customers', label: '👥 顧客台帳', requiredAny: ['customers.read'] },
+  {
+    href: '/questionnaire/scan',
+    label: '📷 QR読取',
+    requiredAny: ['questionnaires.read', 'questionnaires.write', 'roster.write'],
+  },
+  {
+    href: '/staff',
+    label: '⚙️ スタッフ・役職',
+    mobileLabel: '⚙️ スタッフ',
+    requiredAny: ['staff.manage', 'roles.manage'],
+  },
 ]
 
 export default function Navigation() {
@@ -18,6 +36,13 @@ export default function Navigation() {
   const router = useRouter()
   const refreshAuth = useAuthRefresh()
   const user = useAuthUser()
+
+  const visibleLinks = allLinks.filter((item) => {
+    if (!item.requiredAny) return true
+    if (user === undefined) return item.href !== '/staff'
+    if (item.requiredAny.length === 1) return hasPermission(user, item.requiredAny[0])
+    return hasAnyPermission(user, item.requiredAny)
+  })
 
   async function handleLogout() {
     await logout()
@@ -31,7 +56,7 @@ export default function Navigation() {
         <span className="font-bold text-lg tracking-tight">🤿 沖ダイブ・パートナー</span>
 
         <div className="hidden md:flex gap-1">
-          {[...links, ...(user?.role === 'admin' ? [{ href: '/staff', label: '⚙️ スタッフ管理' }] : [])].map((l) => (
+          {visibleLinks.map((l) => (
             <Link
               key={l.href}
               href={l.href}
@@ -46,30 +71,43 @@ export default function Navigation() {
           ))}
         </div>
 
-        <button
-          onClick={handleLogout}
-          className="text-sm text-white/70 hover:text-white transition-colors"
-        >
-          ログアウト
-        </button>
+        <div className="flex items-center gap-3">
+          {user?.roleName && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-xs">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: user.roleColor || '#cbd5e1' }}
+              />
+              <span>{user.roleName}</span>
+            </span>
+          )}
+          <button
+            onClick={handleLogout}
+            className="text-sm text-white/70 hover:text-white transition-colors"
+          >
+            ログアウト
+          </button>
+        </div>
       </div>
 
       {/* モバイル用ボトムナビ */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 bg-ocean-700 flex z-50">
-        {[...links, ...(user?.role === 'admin' ? [{ href: '/staff', label: '⚙️ スタッフ' }] : [])].map((l) => (
-          <Link
-            key={l.href}
-            href={l.href}
-            className={`flex-1 py-3 text-center text-xs transition-colors ${
-              pathname.startsWith(l.href) ? 'bg-white/20' : 'hover:bg-white/10'
-            }`}
-          >
-            {l.label.split(' ')[0]}
-            <div className="text-[10px] mt-0.5">{l.label.split(' ')[1]}</div>
-          </Link>
-        ))}
+        {visibleLinks.map((l) => {
+          const mobile = l.mobileLabel ?? l.label
+          return (
+            <Link
+              key={l.href}
+              href={l.href}
+              className={`flex-1 py-3 text-center text-xs transition-colors ${
+                pathname.startsWith(l.href) ? 'bg-white/20' : 'hover:bg-white/10'
+              }`}
+            >
+              {mobile.split(' ')[0]}
+              <div className="text-[10px] mt-0.5">{mobile.split(' ')[1]}</div>
+            </Link>
+          )
+        })}
       </div>
     </nav>
   )
 }
-

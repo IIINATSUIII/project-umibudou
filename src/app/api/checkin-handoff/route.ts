@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { store } from '@/lib/dataStore'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { getQuestionnairesForList, getReservationsForList } from '@/lib/listReads'
 import { getQrError } from '@/lib/questionnaireToken'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
@@ -11,7 +11,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 const response = (body: unknown, status = 200) => staffJson(body, { status })
 async function authorize(req: NextRequest, mutation = false) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, mutation ? 'questionnaires.write' : 'questionnaires.read')
   if (!auth.ok) return auth.response
   if (mutation && req.headers.get('origin') !== req.nextUrl.origin) return response({ error: '同じサイトから操作してください。' }, 403)
   return null

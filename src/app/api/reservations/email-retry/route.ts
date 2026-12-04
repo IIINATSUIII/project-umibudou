@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { retryReservationEmail } from '@/lib/reservationEmailWorker'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 
 /** POST /api/reservations/email-retry — スタッフ用の受付メール手動再送。 */
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const auth = await requireStaffSession(request)
+  const auth = await requirePermission(request, 'reservations.write')
   if (!auth.ok) return auth.response
 
   const body: unknown = await request.json().catch(() => null)

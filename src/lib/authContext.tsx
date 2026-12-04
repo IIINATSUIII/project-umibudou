@@ -7,11 +7,16 @@ import {
   useEffect,
   useState,
 } from 'react'
+import { hasAnyPermission, hasPermission, type PermissionKey } from '@/lib/permissions'
 
 export type AuthUser = {
   email: string
   displayName?: string
   role?: 'admin' | 'staff'
+  roleId?: string
+  roleName?: string
+  roleColor?: string
+  permissions?: PermissionKey[]
 }
 
 /** undefined = 初期化中, null = 未ログイン */
@@ -70,8 +75,19 @@ export function useAuthUser(): AuthUser | null | undefined {
   return useContext(AuthContext).user
 }
 
+/** 現在ユーザーが指定した権限を持つか返す（初期化中は false）。 */
+export function usePermission(permission: PermissionKey): boolean {
+  const user = useContext(AuthContext).user
+  return hasPermission(user, permission)
+}
+
+/** 現在ユーザーが指定した権限のいずれかを持つか返す（初期化中は false）。 */
+export function useHasAnyPermission(permissions: readonly PermissionKey[]): boolean {
+  const user = useContext(AuthContext).user
+  return hasAnyPermission(user, permissions)
+}
+
 /** 認証状態の再取得関数を返す（ログイン/ログアウト直後に呼ぶ） */
 export function useAuthRefresh(): () => Promise<void> {
   return useContext(AuthContext).refresh
 }
-

@@ -6,6 +6,7 @@ type StaffApprovalEmailInput = {
   to: string
   displayName: string
   role: 'admin' | 'staff'
+  roleName?: string
   loginUrl: string
 }
 
@@ -18,8 +19,9 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
-function roleLabel(role: StaffApprovalEmailInput['role']): string {
-  return role === 'admin' ? '管理者' : 'スタッフ'
+function roleLabel(role: StaffApprovalEmailInput['role'], roleName?: string): string {
+  if (roleName?.trim()) return roleName.trim()
+  return role === 'admin' ? 'オーナー' : 'スタッフ'
 }
 
 /**
@@ -37,13 +39,13 @@ export async function sendStaffApprovalEmail(
   const safeName = escapeHtml(input.displayName)
   const safeEmail = escapeHtml(input.to)
   const safeLoginUrl = escapeHtml(input.loginUrl)
-  const safeRole = escapeHtml(roleLabel(input.role))
+  const safeRole = escapeHtml(roleLabel(input.role, input.roleName))
   const text = [
     `${input.displayName} 様`,
     '',
     '沖ダイブ・パートナーのスタッフアカウントが管理者に承認され、ログインできるようになりました。',
     `登録メールアドレス: ${input.to}`,
-    `権限: ${roleLabel(input.role)}`,
+    `役職: ${roleLabel(input.role, input.roleName)}`,
     '',
     `ログイン: ${input.loginUrl}`,
     '',

@@ -1,5 +1,5 @@
 import { nextUpdatedAt } from '@/lib/updateVersion'
-import { requireStaffSession, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { NextRequest } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { MSG } from '@/lib/messages'
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 
 /** GET /api/customers — 顧客一覧取得 */
 export async function GET(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'customers.read')
   if (!auth.ok) return auth.response
 
   try {
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/customers — 顧客登録 */
 export async function POST(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'customers.write')
   if (!auth.ok) return auth.response
 
   try {
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
  *  - expectedUpdatedAt が最新と食い違う場合は 409（MSG-20）。force: true で後勝ち上書き
  */
 export async function PATCH(req: NextRequest) {
-  const auth = await requireStaffSession(req)
+  const auth = await requirePermission(req, 'customers.write')
   if (!auth.ok) return auth.response
 
   try {

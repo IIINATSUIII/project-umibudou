@@ -19,6 +19,12 @@ import {
   verifyStaffPassword,
   type StaffUser,
 } from '@/lib/staffAccounts'
+import {
+  ALL_PERMISSIONS,
+  DEFAULT_STAFF_PERMISSIONS,
+  DEFAULT_STAFF_ROLE_ID,
+  OWNER_ROLE_ID,
+} from '@/lib/permissions'
 import { clearLoginFailures, isLoginRateLimited, recordLoginFailure } from '@/lib/loginRateLimit'
 
 export const dynamic = 'force-dynamic'
@@ -41,15 +47,26 @@ async function checkStoredAccount(record: { user: StaffUser; passwordHash: strin
 }
 
 async function authenticateStaff(email: string, password: string): Promise<AuthResult> {
-  const legacyUser = (): StaffUser | null => validateCredentials(email, password) ? {
-    id: '',
-    email,
-    displayName: email,
-    role: process.env.STAFF_ADMIN_EMAIL?.trim().toLowerCase() === email.trim().toLowerCase() ? 'admin' : 'staff',
-    status: 'active',
-    sessionVersion: 0,
-    lastLoginAt: null,
-  } : null
+  const legacyUser = (): StaffUser | null => {
+    if (!validateCredentials(email, password)) return null
+    const isAdmin = process.env.STAFF_ADMIN_EMAIL?.trim().toLowerCase() === email.trim().toLowerCase()
+    return {
+      id: '',
+      email,
+      displayName: email,
+      role: isAdmin ? 'admin' : 'staff',
+      roleId: isAdmin ? OWNER_ROLE_ID : DEFAULT_STAFF_ROLE_ID,
+      roleName: isAdmin ? 'オーナー' : 'スタッフ',
+      roleColor: isAdmin ? '#d97706' : '#64748b',
+      permissions: isAdmin ? [...ALL_PERMISSIONS] : [...DEFAULT_STAFF_PERMISSIONS],
+      requestedRoleId: null,
+      requestedRoleName: null,
+      requestedRoleColor: null,
+      status: 'active',
+      sessionVersion: 0,
+      lastLoginAt: null,
+    }
+  }
 
   if (!hasStaffDatabase()) {
     const local = await checkStoredAccount(await getLocalStaffUserByEmail(email), password)
