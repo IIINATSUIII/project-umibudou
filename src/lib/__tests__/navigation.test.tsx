@@ -8,14 +8,14 @@ import { BUILTIN_ROLE_PRESETS, type PermissionKey } from '@/lib/permissions'
 import { canCreateReservation, visibleNavItems } from '@/lib/navigation'
 import type { AuthUser } from '@/lib/authContext'
 
-const auth = vi.hoisted(() => ({ user: undefined as unknown }))
+const auth = vi.hoisted(() => ({ user: undefined as unknown, pathname: '/dashboard' }))
 
 vi.mock('@/lib/authContext', () => ({
   useAuthUser: () => auth.user,
   useAuthRefresh: () => async () => undefined,
 }))
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/dashboard',
+  usePathname: () => auth.pathname,
   useRouter: () => ({ push: () => undefined }),
 }))
 
@@ -30,7 +30,14 @@ const hrefs = (user: Parameters<typeof visibleNavItems>[0]) => visibleNavItems(u
 
 beforeEach(() => {
   auth.user = undefined
+  auth.pathname = '/dashboard'
 })
+
+/** 描画したHTMLから、今いる画面として強調されたリンク（aria-current="page"）の href を取り出す */
+const currentHrefs = (html: string) =>
+  (html.match(/<a [^>]*>/g) ?? [])
+    .filter((tag) => tag.includes('aria-current="page"'))
+    .map((tag) => tag.match(/href="([^"]+)"/)?.[1])
 
 describe('visibleNavItems / canCreateReservation', () => {
   it('問診の閲覧だけの役職には、ホーム・問診票・QR受付だけを出し、新規予約の近道も出さない', () => {
@@ -88,5 +95,34 @@ describe('メニューの表示（Navigation・AppShell）', () => {
 
     expect(html).toContain('href="/reservations/new"')
     expect(html).not.toContain('href="/staff"')
+  })
+
+  it('Navigation：オーナーには、スタッフ・役職のリンクを出す', () => {
+    auth.user = userWith([...preset('role_owner').permissions], { role: 'admin' })
+
+    expect(renderToStaticMarkup(<Navigation />)).toContain('href="/staff"')
+  })
+
+  it.each([
+    ['/questionnaires/abc', '/questionnaires'],
+    ['/questionnaires', '/questionnaires'],
+    ['/questionnaire/scan', '/questionnaire/scan'],
+  ])('今いる画面が %s のとき、%s だけを強調する（問診票とQR受付を取り違えない）', (pathname, expected) => {
+    auth.user = userWith([...preset('role_owner').permissions], { role: 'admin' })
+    auth.pathname = pathname
+
+    const html = renderToStaticMarkup(<Navigation />)
+
+    // 上部メニューと下部メニューの2か所で、同じ項目だけが強調される
+    expect(currentHrefs(html)).toEqual([expected, expected])
+  })
+
+  it('AppShell：閉じている左メニューは invisible にして、Tab キーで中のリンクに移動させない', () => {
+    auth.user = userWith([...preset('role_staff').permissions])
+
+    const html = renderToStaticMarkup(<AppShell>本文</AppShell>)
+    const drawer = html.match(/<aside[^>]*id="app-navigation-drawer"[^>]*>/)?.[0] ?? ''
+
+    expect(drawer).toMatch(/class="[^"]*\binvisible\b/)
   })
 })
