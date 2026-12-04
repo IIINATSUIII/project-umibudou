@@ -1,9 +1,37 @@
 'use client'
 
 import { useState } from 'react'
+import { usePermission } from '@/lib/authContext'
 import type { QuestionnaireData } from '@/types'
 
-export default function StaffQuestionnaireCheck({
+/** 書き込み権限がない役職向け。保存ボタンを出さず、今の確認内容だけを表示する */
+function StaffQuestionnaireCheckReadOnly({ questionnaire }: { questionnaire: QuestionnaireData }) {
+  return (
+    <section className="bg-white rounded-xl border p-4 space-y-2 text-sm">
+      <h3 className="font-semibold">スタッフ確認</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-gray-500">医師許可書の持参確認</dt>
+        <dd>{questionnaire.doctorClearance || '未確認'}</dd>
+        <dt className="text-gray-500">確認状態</dt>
+        <dd>{questionnaire.staffCheckStatus || '未確認'}</dd>
+        <dt className="text-gray-500">スタッフメモ</dt>
+        <dd className="whitespace-pre-wrap">{questionnaire.staffCheckNote || 'なし'}</dd>
+      </dl>
+      <p className="text-xs text-gray-500">閲覧のみです。確認内容の保存には、問診の更新権限が必要です。</p>
+    </section>
+  )
+}
+
+export default function StaffQuestionnaireCheck(props: {
+  questionnaire: QuestionnaireData
+  onSaved: (q: QuestionnaireData) => void
+}) {
+  const canWriteQuestionnaires = usePermission('questionnaires.write')
+  if (!canWriteQuestionnaires) return <StaffQuestionnaireCheckReadOnly questionnaire={props.questionnaire} />
+  return <StaffQuestionnaireCheckForm {...props} />
+}
+
+function StaffQuestionnaireCheckForm({
   questionnaire,
   onSaved,
 }: {

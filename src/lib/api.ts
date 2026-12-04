@@ -12,6 +12,7 @@ import type {
   QuestionnaireReservationLink,
   QuestionnaireFormData,
   QuestionnaireSummary,
+  QuestionnaireListItem,
   Customer,
 } from '@/types'
 
@@ -145,6 +146,22 @@ export async function fetchQuestionnaires(
   const fresh = typeof queryOrOptions === 'object' && queryOrOptions.fresh
   const res = await fetch(`/api/questionnaires?q=${encodeURIComponent(query)}${fresh ? '&fresh=1' : ''}`)
   if (res.status === 410) throw new Error('QR_EXPIRED')
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiRequestError(body?.error || 'Failed to fetch questionnaires', res.status)
+  }
+  return res.json()
+}
+
+/** 問診票管理画面の一覧（予約情報つき・健康情報は要注意の件数だけ）。id 指定で1件に絞る */
+export async function fetchQuestionnaireListItems(
+  options: FetchListOptions & { id?: string } = {}
+): Promise<QuestionnaireListItem[]> {
+  const params = new URLSearchParams()
+  if (options.id) params.set('id', options.id)
+  if (options.fresh) params.set('fresh', '1')
+  const qs = params.toString()
+  const res = await fetch(qs ? `/api/questionnaires/summary?${qs}` : '/api/questionnaires/summary', { cache: 'no-store' })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new ApiRequestError(body?.error || 'Failed to fetch questionnaires', res.status)

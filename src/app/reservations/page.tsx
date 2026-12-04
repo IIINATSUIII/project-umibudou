@@ -390,7 +390,7 @@ function ReservationsContent() {
                       </div>
                       <div className="flex flex-col gap-1.5 shrink-0">
                         {questionnaireId && canReadQuestionnaires && (
-                          <Link href={`/questionnaire/scan?id=${questionnaireId}`}
+                          <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}
                             className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-1 rounded text-center hover:bg-teal-100">
                             📋 問診確認
                           </Link>
