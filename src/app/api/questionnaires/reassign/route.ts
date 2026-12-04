@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
       const reservation = reservations.find(
         (item) => item.id === questionnaire.reservationId,
       )
-      if (reservation) {
+      if (reservation && !reservation.customerIdManual) {
         if (reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
           const nextRepId = isReservationRepresentative(reservation, questionnaire) ? newCustomerId : ''
           await store.updateReservation(reservation.id, {

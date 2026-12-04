@@ -1330,14 +1330,14 @@ export async function reassignQuestionnaireCustomer(
     )
     if (!updateResult.rows[0]) throw new Error('Failed to reassign questionnaire')
 
-    if (reservation && reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
+    if (reservation && !reservation.customerIdManual && reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
       const nextRepId = isReservationRepresentative(reservation, questionnaire) ? newCustomerId : null
       await client.query(
         'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
         [nextRepId, reservation.id],
       )
       await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
-    } else if (reservation && !reservation.customerId && isReservationRepresentative(reservation, questionnaire)) {
+    } else if (reservation && !reservation.customerIdManual && !reservation.customerId && isReservationRepresentative(reservation, questionnaire)) {
       await client.query(
         'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
         [newCustomerId, reservation.id],
