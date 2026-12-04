@@ -12,15 +12,17 @@ import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 
 export const dynamic = 'force-dynamic'
 
-/** GET /api/customers — 顧客一覧取得 */
+/** GET /api/customers — 顧客一覧取得（既定では統合済み顧客を除外。includeMerged=1 で全件取得） */
 export async function GET(req: NextRequest) {
   const auth = await requirePermission(req, 'customers.read')
   if (!auth.ok) return auth.response
 
   try {
     const query = req.nextUrl.searchParams.get('q') || ''
+    const includeMerged = req.nextUrl.searchParams.get('includeMerged') === '1'
+    const customers = query ? await store.searchCustomers(query) : await store.getCustomers()
     return staffJson(
-      query ? await store.searchCustomers(query) : await store.getCustomers()
+      includeMerged ? customers : customers.filter((customer) => !customer.mergedIntoCustomerId)
     )
   } catch (err) {
     console.error('[GET /api/customers]', err)
@@ -78,6 +80,15 @@ export async function PATCH(req: NextRequest) {
         return staffJson(
           { error: 'NOT_FOUND', message: '対象の顧客が見つかりません。' },
           { status: 404 }
+        )
+      }
+      if (current.mergedIntoCustomerId) {
+        return staffJson(
+          {
+            error: 'CUSTOMER_MERGED',
+            message: `この顧客は ${current.mergedIntoCustomerId} に統合済みのため編集できません。`,
+          },
+          { status: 409 }
         )
       }
 

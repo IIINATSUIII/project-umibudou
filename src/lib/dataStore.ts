@@ -37,6 +37,12 @@ export type QuestionnaireResolutionResult =
   | { status: 'customer_not_found' }
   | { status: 'customer_conflict' }
 
+export type CustomerMergeResult =
+  | { status: 'merged'; target: Customer; source: Customer; movedQuestionnaires: number; movedReservations: number }
+  | { status: 'same_customer' }
+  | { status: 'not_found' }
+  | { status: 'already_merged' }
+
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
   addReservation(data: ReservationInput): Promise<Reservation>
@@ -76,6 +82,8 @@ export interface DataStore {
   recordCheckinVisit?(questionnaireId: string): Promise<CheckinVisitResult>
   /** 本人確認の結果、別人と判断した問診を新規顧客として登録する（PostgreSQLのみ。旧ストアはAPI側で処理） */
   registerQuestionnaireAsNewCustomer?(questionnaireId: string): Promise<QuestionnaireResolutionResult>
+  /** 重複した顧客を1人に統合する（PostgreSQL用・Issue #106） */
+  mergeCustomers?(targetCustomerId: string, sourceCustomerId: string, mergedBy: string): Promise<CustomerMergeResult>
 }
 
 export const USE_SHEETS = !!(

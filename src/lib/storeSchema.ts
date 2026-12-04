@@ -143,6 +143,9 @@ export const HEADERS = {
     'dmConsent',
     'countedQuestionnaireIds',
     'lastDivePeriod',
+    'mergedIntoCustomerId',
+    'mergedAt',
+    'mergedBy',
   ],
   ROSTER: [
     'id',
@@ -428,6 +431,9 @@ export function normalizeCustomer(v: RecordValue): Customer {
     totalDives: number(v.totalDives),
     hasCCard: bool(v.hasCCard),
     countedQuestionnaireIds: text(v.countedQuestionnaireIds) || '[]',
+    mergedIntoCustomerId: optional(v.mergedIntoCustomerId),
+    mergedAt: optional(v.mergedAt),
+    mergedBy: optional(v.mergedBy),
   } as unknown as Customer
 }
 export function normalizeRecord(

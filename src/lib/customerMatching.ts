@@ -142,6 +142,7 @@ function candidateScore(reasons: MatchReason[]): number {
  */
 export function findCustomerCandidates(customers: Customer[], source: MatchSource): MatchCandidate[] {
   return customers
+    .filter((customer) => !customer.mergedIntoCustomerId)
     .map((customer) => ({ customer, reasons: matchReasons(customer, source) }))
     .filter(({ reasons }) => isContactMatch(reasons) || isSamePerson(reasons))
     .sort((a, b) => candidateScore(b.reasons) - candidateScore(a.reasons) || a.customer.id.localeCompare(b.customer.id))

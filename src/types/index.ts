@@ -252,6 +252,12 @@ export interface Customer {
   lastDiveDate?: string
   lastDivePeriod?: string
   dmConsent?: string | boolean
+  /** 重複顧客の統合先顧客ID（設定されている場合は統合済み＝無効） */
+  mergedIntoCustomerId?: string
+  /** 顧客統合を実行した日時（ISO 8601） */
+  mergedAt?: string
+  /** 顧客統合を実行したスタッフ（メールまたは表示名） */
+  mergedBy?: string
 }
 
 export interface WeatherDay {
