@@ -129,14 +129,14 @@ describe('PATCH /api/reservations(サーバー側の競合検知)', () => {
     expect(await res.json()).toEqual({ error: CONFLICT, conflict: true })
   })
 
-  it('更新を許可する項目だけを渡す(顧客IDや問診完了フラグなどは無視)', async () => {
+  it('更新を許可する項目だけを渡す(問診トークンや問診完了フラグなどは無視)', async () => {
     mock.patchReservation.mockResolvedValue('v1')
 
     await call({
       id: 'R-1',
       status: 'STS-03',
       staffNote: 'メモ',
-      customerId: 'C-999',
+      questionnaireToken: 'forged-token',
       questionnaireCompleted: true,
       expectedUpdatedAt: 'v0',
     })
@@ -156,7 +156,7 @@ describe('PATCH /api/reservations(サーバー側の競合検知)', () => {
   })
 
   it('更新項目が1つも無い場合は400で拒否する', async () => {
-    const res = await call({ id: 'R-1', customerId: 'C-999', expectedUpdatedAt: 'v0' })
+    const res = await call({ id: 'R-1', questionnaireToken: 'forged-token', expectedUpdatedAt: 'v0' })
 
     expect(res.status).toBe(400)
     expect(mock.patchReservation).not.toHaveBeenCalled()
