@@ -36,9 +36,11 @@ import {
   revertReservationVisit,
   staffConfirmedCustomerUpdate,
 } from './customerLedger'
+import { buildMergedCustomerUpdate, buildMergedSourcePatch } from './customerMerge'
 import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
 import { hasConfirmedCustomer, type CheckinVisitResult } from './visitCount'
 import type {
+  CustomerMergeResult,
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
   QuestionnaireReassignResult,
@@ -89,20 +91,21 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
   'visitCount', 'hasCCard', 'cCardType', 'totalDives', 'healthNotes', 'guideNotes', 'registeredAt',
   'updatedAt', 'birthDate', 'gender', 'postalCode', 'address', 'emergencyName', 'emergencyRelation',
   'emergencyPhone', 'cCardOrg', 'lastDiveDate', 'lastDivePeriod', 'dmConsent',
+  'mergedIntoCustomerId', 'mergedAt', 'mergedBy',
 ]
 
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt',
 ])
+
+const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
 
 /** 項目名（camelCase）を列名（snake_case）にする。数字の前も区切る（flightWithin48h → flight_within_48h）。 */
 export function columnName(field: string): string {
   return field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).replace(/([a-z])(\d)/g, '$1_$2')
 }
-
-const NULLABLE_FK_FIELDS = new Set(['customerId'])
 
 function timestampValue(field: string, value: unknown): unknown {
   if ((DATE_TIME_FIELDS.has(field) || NULLABLE_FK_FIELDS.has(field)) && value === '') return null
@@ -382,6 +385,9 @@ function mapCustomer(row: Row): Customer {
     lastDiveDate: optionalString(row, 'last_dive_date'),
     lastDivePeriod: optionalString(row, 'last_dive_period'),
     dmConsent: optionalString(row, 'dm_consent'),
+    mergedIntoCustomerId: optionalString(row, 'merged_into_customer_id'),
+    mergedAt: dateTimeString(row, 'merged_at'),
+    mergedBy: optionalString(row, 'merged_by'),
   }
 }
 
@@ -539,13 +545,16 @@ async function matchCustomerForQuestionnaire(client: PoolClient, form: Questionn
   const birthDate = looseBirthDate(form.birthDate)
   const result = await client.query(
     `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers
-     WHERE ($1 <> '' AND lower(btrim(email)) = $1)
-        OR ($2 <> '' AND right(regexp_replace(normalize(phone, NFKC), '[^0-9]', '', 'g'), 9) = right($2, 9))
-        OR ($3 <> '' AND regexp_replace(
-              normalize(btrim(birth_date), NFKC),
-              '^([0-9]{4})[^0-9]+0?([0-9]{1,2})[^0-9]+0?([0-9]{1,2}).*$',
-              '\\1-\\2-\\3'
-            ) = $3)
+     WHERE merged_into_customer_id IS NULL
+       AND (
+         ($1 <> '' AND lower(btrim(email)) = $1)
+         OR ($2 <> '' AND right(regexp_replace(normalize(phone, NFKC), '[^0-9]', '', 'g'), 9) = right($2, 9))
+         OR ($3 <> '' AND regexp_replace(
+               normalize(btrim(birth_date), NFKC),
+               '^([0-9]{4})[^0-9]+0?([0-9]{1,2})[^0-9]+0?([0-9]{1,2}).*$',
+               '\\1-\\2-\\3'
+             ) = $3)
+       )
      ORDER BY id FOR UPDATE`,
     [email, phone, birthDate],
   )
@@ -1353,6 +1362,121 @@ export async function reassignQuestionnaireCustomer(
       questionnaire: mapQuestionnaire(updateResult.rows[0]),
       previousCustomerId,
       newCustomerId,
+    }
+  })
+}
+
+/**
+ * 重複した顧客を1人に統合する（Issue #106）。
+ * 問診票・予約・受付名簿・処理済み予約ID（customer_reservation_counts）を残す顧客へ付け替え、
+ * 来店回数・最終来店日・ガイドメモを更新し、統合元は削除せず統合済みとして無効化する。
+ */
+export async function mergeCustomers(
+  targetCustomerId: string,
+  sourceCustomerId: string,
+  mergedBy: string,
+): Promise<CustomerMergeResult> {
+  if (targetCustomerId === sourceCustomerId) {
+    return { status: 'same_customer' }
+  }
+  return withTransaction(async (client) => {
+    const lockIds = [targetCustomerId, sourceCustomerId].sort()
+    const locked = new Map<string, Customer>()
+    for (const id of lockIds) {
+      const customer = await readCustomer(client, id, true)
+      if (customer) locked.set(id, customer)
+    }
+    const target = locked.get(targetCustomerId)
+    const source = locked.get(sourceCustomerId)
+    if (!target || !source) return { status: 'not_found' }
+    if (target.mergedIntoCustomerId || source.mergedIntoCustomerId) {
+      return { status: 'already_merged' }
+    }
+
+    const movedQResult = await client.query(
+      'UPDATE questionnaires SET customer_id = $1, updated_at = now() WHERE customer_id = $2 RETURNING id',
+      [targetCustomerId, sourceCustomerId],
+    )
+    const movedRResult = await client.query(
+      'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE customer_id = $2 RETURNING id',
+      [targetCustomerId, sourceCustomerId],
+    )
+    const movedRosterResult = await client.query(
+      'UPDATE roster_entries SET customer_id = $1 WHERE customer_id = $2 RETURNING id',
+      [targetCustomerId, sourceCustomerId],
+    )
+
+    await client.query(
+      `INSERT INTO customer_reservation_counts (customer_id, reservation_id, counted_at)
+       SELECT $1, reservation_id, counted_at
+       FROM customer_reservation_counts
+       WHERE customer_id = $2
+       ON CONFLICT (customer_id, reservation_id) DO NOTHING`,
+      [targetCustomerId, sourceCustomerId],
+    )
+    await client.query(
+      'DELETE FROM customer_reservation_counts WHERE customer_id = $1',
+      [sourceCustomerId],
+    )
+
+    const targetQResult = await client.query(
+      'SELECT id, reservation_id, submitted_at FROM questionnaires WHERE customer_id = $1',
+      [targetCustomerId],
+    )
+    const targetQuestionnaires = targetQResult.rows.map((row) => ({
+      id: stringValue(row, 'id'),
+      reservationId: stringValue(row, 'reservation_id'),
+      submittedAt: dateTimeString(row, 'submitted_at') ?? '',
+    }))
+
+    const { delta: targetDelta, mergedReservationIds } = buildMergedCustomerUpdate(
+      target,
+      source,
+      targetQuestionnaires,
+    )
+    const now = new Date().toISOString()
+    const updatedTarget: Customer = { ...target, ...targetDelta, updatedAt: now }
+    await updateEntity(
+      client,
+      'customers',
+      'customer',
+      targetCustomerId,
+      updatedTarget,
+      CUSTOMER_FIELDS as readonly string[],
+      { ...targetDelta, updatedAt: now },
+      now,
+    )
+    await syncCustomerMarkers(client, targetCustomerId, mergedReservationIds)
+
+    const sourcePatch = buildMergedSourcePatch(targetCustomerId, mergedBy, now)
+    const updatedSource: Customer = { ...source, ...sourcePatch }
+    await updateEntity(
+      client,
+      'customers',
+      'customer',
+      sourceCustomerId,
+      updatedSource,
+      CUSTOMER_FIELDS as readonly string[],
+      sourcePatch,
+      now,
+    )
+
+    for (const row of movedQResult.rows) {
+      await enqueueSheets(client, 'questionnaire', stringValue(row, 'id'), 'upsert')
+    }
+    for (const row of movedRResult.rows) {
+      await enqueueSheets(client, 'reservation', stringValue(row, 'id'), 'upsert')
+    }
+    for (const row of movedRosterResult.rows) {
+      await enqueueSheets(client, 'roster', stringValue(row, 'id'), 'upsert')
+    }
+
+    return {
+      status: 'merged',
+      target: updatedTarget,
+      source: updatedSource,
+      movedQuestionnaires: movedQResult.rowCount ?? movedQResult.rows.length,
+      movedReservations: movedRResult.rowCount ?? movedRResult.rows.length,
     }
   })
 }

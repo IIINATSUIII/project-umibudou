@@ -181,6 +181,9 @@ export async function PATCH(req: NextRequest) {
         if (!customer) {
           return staffJson({ error: '指定された顧客が見つかりません' }, { status: 404 })
         }
+        if (customer.mergedIntoCustomerId) {
+          return staffJson({ error: '統合済みの顧客は代表者に指定できません' }, { status: 409 })
+        }
       }
       // スタッフが予約編集で代表者顧客を指定・解除した場合は手動設定として保護し、後の自動判定で上書きしない（Issue #108）
       delta = { ...delta, customerId: targetCustomerId, customerIdManual: true }

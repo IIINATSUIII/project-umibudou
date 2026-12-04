@@ -380,6 +380,9 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (!customer) {
       return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
     }
+    if (customer.mergedIntoCustomerId) {
+      return staffJson({ error: `この顧客は ${customer.mergedIntoCustomerId} に統合済みです。統合先の顧客を選択してください。` }, { status: 409 })
+    }
 
     // 先に問診票へ顧客IDを記録する。後続の顧客更新が失敗して再試行されても、別顧客へ誤って紐付けない。
     // 来店回数はここでは加算せず、最後に受付（名簿追加）済みかを見て1回だけ加算する（docs/13）。

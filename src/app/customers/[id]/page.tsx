@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import Link from 'next/link'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
-import { fetchCustomers, fetchQuestionnaireReservationLinks, fetchReservations, patchCustomer } from '@/lib/api'
+import { fetchCustomers, fetchQuestionnaireReservationLinks, fetchReservations, mergeCustomers, patchCustomer } from '@/lib/api'
+import { matchesCustomer } from '@/lib/customerSearch'
 import { buildDiveHistory } from '@/lib/diveHistory'
 import { changedCustomerFields } from '@/lib/customerEdit'
 import { MSG } from '@/lib/messages'
@@ -125,6 +127,12 @@ function CustomerDetailContent() {
   const [fieldErrors, setFieldErrors] = useState<CustomerFieldErrors>({})
   const [formError, setFormError] = useState('')
   const [toast, setToast] = useState('')
+  /** 重複顧客の統合UI（Issue #106） */
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const [mergeSearch, setMergeSearch] = useState('')
+  const [mergeSourceId, setMergeSourceId] = useState('')
+  const [merging, setMerging] = useState(false)
+  const [mergeError, setMergeError] = useState('')
   /** 更新競合（MSG-20）。再送する差分を保持して「上書き保存」に備える */
   const [conflict, setConflict] = useState<{
     delta: Partial<Customer>
@@ -137,13 +145,8 @@ function CustomerDetailContent() {
     setGuideNote(c.guideNotes)
   }, [])
 
-  useEffect(() => {
-    if (user === undefined) return
-    if (!user) {
-      router.push('/login')
-      return
-    }
-    fetchCustomers().then((data) => {
+  const loadAll = useCallback(() => {
+    fetchCustomers({ includeMerged: true }).then((data) => {
       setAllCustomers(data)
       const c = data.find((x) => x.id === id)
       if (!c) {
@@ -152,7 +155,7 @@ function CustomerDetailContent() {
       }
       applyCustomer(c)
     })
-    fetchReservations()
+    fetchReservations({ fresh: true })
       .then(setReservations)
       .catch(() => setReservations('error'))
     if (id) {
@@ -160,7 +163,16 @@ function CustomerDetailContent() {
         .then(setQuestionnaireLinks)
         .catch(() => setQuestionnaireLinks('error'))
     }
-  }, [id, user, router, applyCustomer])
+  }, [id, router, applyCustomer])
+
+  useEffect(() => {
+    if (user === undefined) return
+    if (!user) {
+      router.push('/login')
+      return
+    }
+    loadAll()
+  }, [user, router, loadAll])
 
   const duplicateEmailCustomers = useMemo(
     () =>
@@ -254,6 +266,40 @@ function CustomerDetailContent() {
     setConflict(null)
   }
 
+  const mergeSource = useMemo(
+    () => allCustomers.find((c) => c.id === mergeSourceId && !c.mergedIntoCustomerId) ?? null,
+    [allCustomers, mergeSourceId]
+  )
+
+  const mergeCandidates = useMemo(
+    () =>
+      customer
+        ? allCustomers
+            .filter((c) => c.id !== customer.id && !c.mergedIntoCustomerId && matchesCustomer(c, mergeSearch))
+            .slice(0, 20)
+        : [],
+    [allCustomers, customer, mergeSearch]
+  )
+
+  async function handleMerge() {
+    if (!customer || !mergeSource) return
+    setMerging(true)
+    setMergeError('')
+    try {
+      const res = await mergeCustomers(customer.id, mergeSource.id)
+      applyCustomer(res.target)
+      setMergeOpen(false)
+      setMergeSourceId('')
+      setMergeSearch('')
+      setToast(`${mergeSource.id} を ${customer.id} に統合しました（問診 ${res.movedQuestionnaires}件・予約 ${res.movedReservations}件を移行）。`)
+      loadAll()
+    } catch (err) {
+      setMergeError(err instanceof Error ? err.message : '顧客の統合に失敗しました。')
+    } finally {
+      setMerging(false)
+    }
+  }
+
   /** 競合時に最新の内容を読み込み直す（編集中の内容は破棄） */
   function reloadLatest() {
     if (!conflict) return
@@ -323,6 +369,26 @@ function CustomerDetailContent() {
           </div>
         </div>
 
+        {customer.mergedIntoCustomerId && (
+          <div role="alert" className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-1.5 text-sm text-amber-900">
+            <p className="font-semibold">
+              この顧客は統合済み（無効）です
+            </p>
+            <p className="text-xs">
+              統合先：{' '}
+              <Link href={`/customers/${customer.mergedIntoCustomerId}`} className="underline font-semibold text-amber-950">
+                {customer.mergedIntoCustomerId} を開く →
+              </Link>
+            </p>
+            {(customer.mergedAt || customer.mergedBy) && (
+              <p className="text-xs text-amber-800">
+                統合記録：{customer.mergedAt ? formatUpdatedAt(customer.mergedAt) : '—'}
+                {customer.mergedBy ? ` / 実行者: ${customer.mergedBy}` : ''}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* 更新競合（MSG-20）：後勝ちで上書きするか、最新を読み込むか選ぶ */}
         {conflict && (
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
@@ -353,7 +419,7 @@ function CustomerDetailContent() {
         <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-700">📇 基本情報</p>
-            {canWriteCustomers && !editingProfile && (
+            {canWriteCustomers && !customer.mergedIntoCustomerId && !editingProfile && (
               <button
                 disabled={editingNote || saving}
                 onClick={() => {
@@ -651,7 +717,7 @@ function CustomerDetailContent() {
         <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-gray-700">📝 ガイドメモ</p>
-            {canWriteCustomers && !editingNote && (
+            {canWriteCustomers && !customer.mergedIntoCustomerId && !editingNote && (
               <button
                 disabled={editingProfile || saving}
                 onClick={() => {
@@ -712,6 +778,135 @@ function CustomerDetailContent() {
             </p>
           )}
         </div>
+
+        {canWriteCustomers && !customer.mergedIntoCustomerId && (
+          <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-gray-700">🔗 重複した顧客を統合</p>
+              <button
+                type="button"
+                disabled={merging}
+                onClick={() => {
+                  setMergeOpen((prev) => !prev)
+                  setMergeError('')
+                  if (!mergeOpen) setMergeSearch(customer.lastName)
+                }}
+                className="text-xs text-ocean-600 hover:text-ocean-700 font-medium"
+              >
+                {mergeOpen ? '閉じる' : '統合元を選ぶ'}
+              </button>
+            </div>
+            <p className="text-xs text-gray-500">
+              同一人物の重複レコードがある場合、もう一方の顧客（統合元）の問診・予約・来店履歴・ガイドメモをこの顧客（{customer.id}）へまとめ、統合元を無効化します。
+            </p>
+            {mergeOpen && (
+              <div className="space-y-3 pt-1">
+                <input
+                  type="text"
+                  value={mergeSearch}
+                  onChange={(e) => setMergeSearch(e.target.value)}
+                  placeholder="統合元の顧客を氏名・カナ・電話番号・メール・IDで検索"
+                  className={INPUT_CLASS}
+                />
+                {!mergeSource ? (
+                  <div className="max-h-48 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-lg">
+                    {mergeCandidates.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setMergeSourceId(c.id)
+                          setMergeError('')
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs hover:bg-ocean-50 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="font-mono text-gray-500 mr-1.5">{c.id}</span>
+                          <span className="font-semibold text-gray-800">{c.lastName} {c.firstName}</span>
+                          <span className="text-gray-400 ml-1.5">{c.birthDate || '生年月日なし'} · {c.phone}</span>
+                        </div>
+                        <span className="text-ocean-600 shrink-0">比較する →</span>
+                      </button>
+                    ))}
+                    {mergeCandidates.length === 0 && (
+                      <p className="text-xs text-gray-400 text-center py-4">該当する顧客が見つかりません</p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold text-amber-950">
+                        統合内容の確認（この操作は取り消せません）
+                      </p>
+                      <button
+                        type="button"
+                        disabled={merging}
+                        onClick={() => setMergeSourceId('')}
+                        className="text-xs text-amber-800 underline"
+                      >
+                        統合元を選び直す
+                      </button>
+                    </div>
+                    <div className="overflow-x-auto bg-white rounded-lg border border-amber-200">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-gray-50 text-gray-500 border-b">
+                          <tr>
+                            <th className="px-2 py-1.5">項目</th>
+                            <th className="px-2 py-1.5">残す顧客（{customer.id}）</th>
+                            <th className="px-2 py-1.5">統合元（{mergeSource.id}・無効化）</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {[
+                            ['氏名', `${customer.lastName} ${customer.firstName}`, `${mergeSource.lastName} ${mergeSource.firstName}`],
+                            ['カナ', `${customer.lastNameKana} ${customer.firstNameKana}`, `${mergeSource.lastNameKana} ${mergeSource.firstNameKana}`],
+                            ['生年月日', customer.birthDate || '—', mergeSource.birthDate || '—'],
+                            ['電話番号', customer.phone || '—', mergeSource.phone || '—'],
+                            ['メール', customer.email || '—', mergeSource.email || '—'],
+                            ['来店回数', `${customer.visitCount}回`, `${mergeSource.visitCount}回`],
+                            ['最終来店', customer.lastVisit || '—', mergeSource.lastVisit || '—'],
+                            ['Cカード', customer.hasCCard ? customer.cCardType : 'なし', mergeSource.hasCCard ? mergeSource.cCardType : 'なし'],
+                            ['ガイドメモ', customer.guideNotes || '（なし）', mergeSource.guideNotes || '（なし）'],
+                          ].map(([label, keepVal, srcVal]) => (
+                            <tr key={label} className={keepVal !== srcVal ? 'bg-amber-50/40' : ''}>
+                              <td className="px-2 py-1.5 text-gray-500 whitespace-nowrap">{label}</td>
+                              <td className="px-2 py-1.5 text-gray-800 break-all">{keepVal}</td>
+                              <td className="px-2 py-1.5 text-gray-700 break-all">{srcVal}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-xs text-amber-900">
+                      ・統合元（{mergeSource.id}）の問診票・予約・来店履歴は {customer.id} へ付け替え、来店回数・最終来店日を再計算します。<br />
+                      ・ガイドメモは両方の内容を結合して残します。<br />
+                      ・統合元は削除せず「統合済み」として無効化し、一覧や照合候補から除外されます。
+                    </p>
+                    {mergeError && <p role="alert" className="text-xs text-red-700">{mergeError}</p>}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={merging}
+                        onClick={() => setMergeSourceId('')}
+                        className="flex-1 border border-gray-300 bg-white text-gray-700 py-2 rounded-lg text-xs hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        キャンセル
+                      </button>
+                      <button
+                        type="button"
+                        disabled={merging}
+                        onClick={() => void handleMerge()}
+                        className="flex-1 bg-amber-700 text-white py-2 rounded-lg text-xs font-medium hover:bg-amber-800 disabled:opacity-50"
+                      >
+                        {merging ? '統合中…' : `${mergeSource.id} を統合して無効化する`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       {/* MSG-13 保存完了 */}

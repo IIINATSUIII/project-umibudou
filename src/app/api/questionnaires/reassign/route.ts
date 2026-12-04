@@ -95,6 +95,9 @@ export async function POST(req: NextRequest) {
         if (!target) {
           return staffJson({ error: '付け替え先の顧客が見つかりません' }, { status: 404 })
         }
+        if (target.mergedIntoCustomerId) {
+          return staffJson({ error: '統合済みの顧客には付け替えできません' }, { status: 409 })
+        }
       } else {
         newCustomerId = nextCustomerId(customers.map((c) => c.id))
       }

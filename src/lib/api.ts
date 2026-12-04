@@ -205,10 +205,34 @@ export async function reassignQuestionnaireCustomer(
 
 // ─── 顧客台帳 ─────────────────────────────────────────────────
 
-export async function fetchCustomers(): Promise<Customer[]> {
-  const res = await fetch('/api/customers')
+export async function fetchCustomers(options: { includeMerged?: boolean } = {}): Promise<Customer[]> {
+  const res = await fetch(options.includeMerged ? '/api/customers?includeMerged=1' : '/api/customers')
   if (!res.ok) throw new Error('Failed to fetch customers')
   return res.json()
+}
+
+export interface MergeCustomersResult {
+  ok: true
+  target: Customer
+  source: Customer
+  movedQuestionnaires: number
+  movedReservations: number
+}
+
+export async function mergeCustomers(
+  targetCustomerId: string,
+  sourceCustomerId: string
+): Promise<MergeCustomersResult> {
+  const res = await fetch('/api/customers/merge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetCustomerId, sourceCustomerId }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiRequestError(body?.error || '顧客の統合に失敗しました', res.status)
+  }
+  return body as MergeCustomersResult
 }
 
 export async function createCustomer(data: Customer): Promise<void> {

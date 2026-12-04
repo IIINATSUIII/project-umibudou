@@ -56,6 +56,7 @@ export function findDuplicateEmailCustomers(
   return others.filter(
     (c) =>
       c.id !== currentId &&
+      !c.mergedIntoCustomerId &&
       normalizeEmailForComparison(c.email || '') === normalized
   )
 }
