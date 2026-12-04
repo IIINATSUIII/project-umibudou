@@ -200,7 +200,7 @@ export default function FishGuidePage() {
             <div aria-live="polite" data-testid="fish-result" className="space-y-3">
               {!result.confident && (
                 <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                  ⚠ 自信がありません。対応している75種ではない魚か、写真が不鮮明かもしれません。以下は参考です。
+                  ⚠ 自信がありません。対応している{SPECIES.length}種ではない魚か、写真が不鮮明かもしれません。以下は参考です。
                 </p>
               )}
               {result.candidates.map((candidate, index) => (

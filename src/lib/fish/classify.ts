@@ -1,6 +1,6 @@
 /**
  * おさかな図鑑: 写真から魚の種類を判定する処理のうち、ブラウザに依存しない部分。
- * モデル（EfficientNet-B0, 75種）は学習のときと同じ前処理を前提にしている。
+ * モデル（EfficientNet-B0, 150種）は学習のときと同じ前処理を前提にしている。
  * 前処理を変えると精度が落ちるので、ここの数値（256 / 293 / 平均 / 標準偏差）は、モデルとセットで扱うこと。
  */
 import speciesData from './speciesData.json'
@@ -24,7 +24,7 @@ const STD = [0.229, 0.224, 0.225] as const
 
 /** 1位の確率がこれ未満なら「自信がありません」と表示する */
 export const CONFIDENT_THRESHOLD = 0.5
-export const MODEL_URL = '/models/fish/fish-s75-v1.onnx'
+export const MODEL_URL = '/models/fish/fish-s150-v1.onnx'
 
 /** 毒・とげ・かみつきの注意（名前による簡易の判定。正確な安全情報ではない） */
 const CAUTIONS: ReadonlyArray<readonly [string, string]> = [
@@ -34,6 +34,9 @@ const CAUTIONS: ReadonlyArray<readonly [string, string]> = [
   ['アイゴ', '毒のあるとげがあります。触らないでください。'],
   ['ハリセンボン', 'とげがあります。触らないでください。'],
   ['モンガラ', 'かみつくことがあります。繁殖期は攻撃的です。'],
+  ['ハオコゼ', '毒のあるとげがあります。触らないでください。'],
+  ['ネズミフグ', 'とげがあります。触らないでください。'],
+  ['ウツボ', 'かみつくことがあります。手を近づけないでください。'],
 ]
 
 export function cautionFor(japaneseName: string): string | undefined {
