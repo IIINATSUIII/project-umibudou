@@ -163,7 +163,7 @@ export async function PATCH(req: NextRequest) {
     const expectedUpdatedAt = typeof values.expectedUpdatedAt === 'string' ? values.expectedUpdatedAt : undefined
     if (!id) return staffJson({ error: '予約IDを指定してください' }, { status: 400 })
     if (!expectedUpdatedAt) return staffJson({ error: '読込時の更新日時が必要です' }, { status: 400 })
-    const allowed = ['status', 'staffId', 'staffNote', 'divePoint', 'diveDate', 'date', 'time', 'timeSlot', 'courseId', 'courseName', 'course', 'guestName', 'guestPhone', 'phone', 'guestEmail', 'guestCount', 'notes', 'cancellationReason', 'cancellationRequestStatus']
+    const allowed = ['status', 'staffId', 'staffNote', 'divePoint', 'diveDate', 'date', 'time', 'timeSlot', 'courseId', 'courseName', 'course', 'guestName', 'guestPhone', 'phone', 'guestEmail', 'guestCount', 'notes', 'cancellationReason', 'cancellationRequestStatus', 'customerId']
     const rawDelta = Object.fromEntries(Object.entries(values).filter(([key]) => allowed.includes(key)))
     if (Object.keys(rawDelta).length === 0) {
       return staffJson({ error: '更新項目がありません' }, { status: 400 })
@@ -174,6 +174,20 @@ export async function PATCH(req: NextRequest) {
       return staffJson({ error: '更新値が不正です' }, { status: 400 })
     }
     let delta = normalizeReservationPatch(rawDelta as ReservationInput)
+    if (delta.customerId !== undefined) {
+      const targetCustomerId = delta.customerId.trim()
+      if (targetCustomerId) {
+        const customer = (await store.getCustomers()).find((c) => c.id === targetCustomerId)
+        if (!customer) {
+          return staffJson({ error: '指定された顧客が見つかりません' }, { status: 404 })
+        }
+        if (customer.mergedIntoCustomerId) {
+          return staffJson({ error: '統合済みの顧客は代表者に指定できません' }, { status: 409 })
+        }
+      }
+      // スタッフが予約編集で代表者顧客を指定・解除した場合は手動設定として保護し、後の自動判定で上書きしない（Issue #108）
+      delta = { ...delta, customerId: targetCustomerId, customerIdManual: true }
+    }
     if (typeof delta.status === 'string') {
       const knownStatus = STATUSES.some((status) => status.id === delta.status)
         || ['pending', 'confirmed', 'cancelled', 'canceled'].includes(delta.status)

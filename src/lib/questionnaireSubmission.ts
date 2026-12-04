@@ -159,7 +159,7 @@ export async function saveSubmission(
       }
     }
     const representative =
-      !reservation.customerId && customerId && isReservationRepresentative(reservation, q)
+      !reservation.customerId && !reservation.customerIdManual && customerId && isReservationRepresentative(reservation, q)
         ? { customerId }
         : {}
     await store.updateReservation(reservation.id, {

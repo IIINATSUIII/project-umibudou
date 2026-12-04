@@ -38,6 +38,29 @@ export function isValidEmail(value: string): boolean {
   return EMAIL_RE.test(value)
 }
 
+function normalizeEmailForComparison(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase()
+}
+
+/**
+ * 同じメールアドレスを持つ他の顧客を返す（共有メールの注意表示用・Issue #109）。
+ * 家族の共有メールを許容するためエラーにはせず、注意表示に使う。
+ */
+export function findDuplicateEmailCustomers(
+  email: string,
+  currentId: string,
+  others: Customer[]
+): Customer[] {
+  const normalized = normalizeEmailForComparison(email)
+  if (!normalized || !isValidEmail(normalized)) return []
+  return others.filter(
+    (c) =>
+      c.id !== currentId &&
+      !c.mergedIntoCustomerId &&
+      normalizeEmailForComparison(c.email || '') === normalized
+  )
+}
+
 const LABEL: Record<EditableCustomerField, string> = {
   lastName: '姓（漢字）',
   firstName: '名（漢字）',
@@ -120,14 +143,12 @@ export function validateCustomerUpdate(
     }
   }
 
-  // メールアドレスは顧客照合のユニークキー（詳細設計書 4-4）。空欄は既存データ互換のため許容する。
+  // メールアドレスは共有メール（家族等）を許容するため重複エラーにはしない（docs/12・Issue #109）。
+  // 空欄は既存データ互換のため許容し、形式チェックのみ行う。
+  void others
   if (delta.email !== undefined && delta.email !== '') {
     if (!isValidEmail(delta.email)) {
       errors.email = 'メールアドレスの形式が正しくありません。'
-    } else if (
-      others.some((c) => c.id !== current.id && c.email.toLowerCase() === delta.email!.toLowerCase())
-    ) {
-      errors.email = 'このメールアドレスは他の顧客に登録済みです。'
     }
   }
 

@@ -8,7 +8,8 @@ import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { useReservationLists } from '@/lib/useReservationLists'
-import { patchReservation, ApiRequestError } from '@/lib/api'
+import { fetchCustomers, patchReservation, ApiRequestError } from '@/lib/api'
+import { matchesCustomer } from '@/lib/customerSearch'
 import { getStatusName } from '@/lib/masters'
 import {
   cancellationPhaseFor,
@@ -25,7 +26,7 @@ import {
 import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import OtaCsvImport from '@/components/OtaCsvImport'
-import type { Reservation, QuestionnaireData } from '@/types'
+import type { Customer, Reservation, QuestionnaireData } from '@/types'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
   hp: 'HP', email: 'メール', phone: '電話', ota: 'OTA', sns:'SNS',google_form:'Googleフォーム',
@@ -71,12 +72,17 @@ function ReservationsContent() {
   const user = useAuth()
   const canWriteReservations = usePermission('reservations.write')
   const canReadQuestionnaires = usePermission('questionnaires.read')
+  const canReadCustomers = usePermission('customers.read')
   const router = useRouter()
   const [actionError,setActionError]=useState('')
   const [successMessage, setSuccessMessage] = useState('')
   // 空文字 = 全件表示。日付を選ぶとその日のみ表示
   const [dateFilter, setDateFilter] = useState('')
   const [category, setCategory] = useState<ReservationCategory>('all')
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [editingRepReservationId, setEditingRepReservationId] = useState<string | null>(null)
+  const [repSearch, setRepSearch] = useState('')
+  const [repSaving, setRepSaving] = useState(false)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -90,6 +96,11 @@ function ReservationsContent() {
   useEffect(() => {
     if (user === null) router.push('/login')
   }, [user, router])
+
+  useEffect(() => {
+    if (!user || !canReadCustomers) return
+    fetchCustomers().then(setCustomers).catch(() => undefined)
+  }, [user, canReadCustomers])
 
   const { reservations, setReservations, questionnaires, loading, loadError, reloadReservationsFresh } =
     useReservationLists(Boolean(user))
@@ -149,6 +160,33 @@ function ReservationsContent() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '保存できませんでした')
       if (err instanceof ApiRequestError && err.status === 409) await reloadReservationsFresh()
+    }
+  }
+
+  async function handleSaveRepresentative(reservation: Reservation, customerId: string) {
+    setRepSaving(true)
+    setActionError('')
+    try {
+      const updatedAt = await patchReservation(
+        reservation.id,
+        { customerId },
+        reservation.updatedAt ?? ''
+      )
+      setReservations((prev) =>
+        prev.map((r) =>
+          r.id === reservation.id
+            ? { ...r, customerId: customerId || undefined, customerIdManual: true, updatedAt }
+            : r
+        )
+      )
+      setEditingRepReservationId(null)
+      setRepSearch('')
+      setSuccessMessage(customerId ? `代表者の顧客を ${customerId} に指定しました。` : '代表者の顧客指定を解除しました。')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '代表者顧客の保存に失敗しました')
+      if (err instanceof ApiRequestError && err.status === 409) await reloadReservationsFresh()
+    } finally {
+      setRepSaving(false)
     }
   }
 
@@ -240,6 +278,95 @@ function ReservationsContent() {
                         </div>
                         <div className="text-sm text-gray-600">{r.courseName}</div>
                         <div className="text-xs text-gray-400 mt-0.5">📞 {r.guestPhone}</div>
+                        {canReadCustomers && (() => {
+                          const rep = r.customerId ? customers.find((c) => c.id === r.customerId) : undefined
+                          return (
+                            <div className="text-xs text-gray-600 mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="text-gray-400">代表者顧客:</span>
+                              {r.customerId ? (
+                                <Link href={`/customers/${r.customerId}`} className="text-ocean-700 hover:underline font-medium">
+                                  {r.customerId}{rep ? `（${rep.lastName} ${rep.firstName}）` : ''}
+                                </Link>
+                              ) : (
+                                <span className="text-gray-400">未指定</span>
+                              )}
+                              {r.customerIdManual && (
+                                <span className="text-[11px] bg-ocean-50 text-ocean-700 border border-ocean-200 px-1.5 py-0.5 rounded">手動</span>
+                              )}
+                              {canWriteReservations && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (editingRepReservationId === r.id) {
+                                      setEditingRepReservationId(null)
+                                      setRepSearch('')
+                                    } else {
+                                      setEditingRepReservationId(r.id)
+                                      setRepSearch(r.guestName)
+                                    }
+                                  }}
+                                  className="text-ocean-600 hover:text-ocean-800 underline ml-1"
+                                >
+                                  {editingRepReservationId === r.id ? '閉じる' : r.customerId ? '変更・解除' : '指定する'}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })()}
+                        {editingRepReservationId === r.id && canWriteReservations && canReadCustomers && (
+                          <div className="mt-2 p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-2">
+                            <p className="text-xs font-medium text-gray-700">
+                              代表者の顧客を顧客台帳から選択（手動指定は自動判定で上書きされません）
+                            </p>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={repSearch}
+                                onChange={(e) => setRepSearch(e.target.value)}
+                                placeholder="氏名・カナ・電話番号・メール・顧客IDで検索"
+                                className="flex-1 border border-gray-300 rounded px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-ocean-500"
+                              />
+                              {r.customerId && (
+                                <button
+                                  type="button"
+                                  disabled={repSaving}
+                                  onClick={() => void handleSaveRepresentative(r, '')}
+                                  className="text-xs px-2.5 py-1.5 border border-red-200 text-red-600 rounded hover:bg-red-50 disabled:opacity-50 shrink-0"
+                                >
+                                  指定を解除
+                                </button>
+                              )}
+                            </div>
+                            <div className="max-h-40 overflow-y-auto divide-y divide-gray-100 bg-white border border-gray-200 rounded">
+                              {customers
+                                .filter((c) => matchesCustomer(c, repSearch))
+                                .slice(0, 20)
+                                .map((c) => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    disabled={repSaving || r.customerId === c.id}
+                                    onClick={() => void handleSaveRepresentative(r, c.id)}
+                                    className="w-full text-left px-2.5 py-2 text-xs hover:bg-ocean-50 disabled:opacity-50 flex items-center justify-between gap-2"
+                                  >
+                                    <span>
+                                      <span className="font-mono text-gray-500 mr-1.5">{c.id}</span>
+                                      <span className="font-medium text-gray-800">{c.lastName} {c.firstName}</span>
+                                      <span className="text-gray-400 ml-1.5">{c.phone}</span>
+                                    </span>
+                                    <span className="text-ocean-600 shrink-0">
+                                      {r.customerId === c.id ? '指定中' : '選択'}
+                                    </span>
+                                  </button>
+                                ))}
+                              {customers.filter((c) => matchesCustomer(c, repSearch)).length === 0 && (
+                                <p className="text-xs text-gray-400 px-2.5 py-3 text-center">
+                                  該当する顧客が見つかりません
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         {hasPendingCancellationRequest(r) && (
                           <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
                             ⚠ お客様からキャンセル申請あり（{formatCancellationDate(r.cancellationRequestedAt)}）

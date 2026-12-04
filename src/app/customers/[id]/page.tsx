@@ -13,6 +13,7 @@ import { changedCustomerFields } from '@/lib/customerEdit'
 import { MSG } from '@/lib/messages'
 import {
   C_CARD_TYPES,
+  findDuplicateEmailCustomers,
   validateCustomerUpdate,
   type CustomerFieldErrors,
 } from '@/lib/customerValidation'
@@ -172,6 +173,14 @@ function CustomerDetailContent() {
     }
     loadAll()
   }, [user, router, loadAll])
+
+  const duplicateEmailCustomers = useMemo(
+    () =>
+      customer && form
+        ? findDuplicateEmailCustomers(form.email, customer.id, allCustomers)
+        : [],
+    [customer, form, allCustomers]
+  )
 
   const diveHistory = useMemo(
     () =>
@@ -500,6 +509,11 @@ function CustomerDetailContent() {
                   className={INPUT_CLASS}
                   placeholder="guest@example.com"
                 />
+                {!fieldErrors.email && duplicateEmailCustomers.length > 0 && (
+                  <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5">
+                    ⚠️ {duplicateEmailCustomers.map((c) => `${c.id}（${c.lastName} ${c.firstName}）`).join('・')} と同じメールアドレスです。家族の共有メールなど別人の場合はこのまま保存できます。
+                  </p>
+                )}
               </Field>
 
               <label className="flex items-center gap-2 text-sm text-gray-700">

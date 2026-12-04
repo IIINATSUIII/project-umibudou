@@ -33,6 +33,7 @@ import {
   autoLinkedCustomerUpdate,
   newCustomerFromQuestionnaire,
   normalizeVisitDate,
+  revertReservationVisit,
   staffConfirmedCustomerUpdate,
 } from './customerLedger'
 import { buildMergedCustomerUpdate, buildMergedSourcePatch } from './customerMerge'
@@ -42,6 +43,8 @@ import type {
   CustomerMergeResult,
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
+  QuestionnaireReassignResult,
+  QuestionnaireReassignTarget,
   QuestionnaireResolutionResult,
   StaffQuestionnaireSubmission,
 } from './dataStore'
@@ -50,7 +53,7 @@ type Row = QueryResultRow
 type EntityType = 'customer' | 'reservation' | 'questionnaire' | 'roster'
 
 const RESERVATION_FIELDS: (keyof Reservation)[] = [
-  'id', 'createdAt', 'updatedAt', 'customerId', 'guestName', 'guestPhone', 'guestEmail',
+  'id', 'createdAt', 'updatedAt', 'customerId', 'customerIdManual', 'guestName', 'guestPhone', 'guestEmail',
   'diveDate', 'time', 'timeSlot', 'courseId', 'courseName', 'guestCount', 'status',
   'staffId', 'staffName', 'channel', 'questionnaireId', 'questionnaireIds',
   'questionnaireToken', 'questionnaireTokenExpiresAt', 'questionnaireCompleted', 'divePoint', 'staffNote',
@@ -97,7 +100,7 @@ const DATE_TIME_FIELDS = new Set([
   'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt',
 ])
 
-const NULLABLE_FK_FIELDS = new Set(['mergedIntoCustomerId'])
+const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
 
 /** 項目名（camelCase）を列名（snake_case）にする。数字の前も区切る（flightWithin48h → flight_within_48h）。 */
 export function columnName(field: string): string {
@@ -230,6 +233,7 @@ function mapReservation(row: Row): Reservation {
     createdAt: dateTimeString(row, 'created_at'),
     updatedAt: dateTimeString(row, 'updated_at'),
     customerId: optionalString(row, 'customer_id'),
+    customerIdManual: booleanValue(row, 'customer_id_manual'),
     guestName: stringValue(row, 'guest_name'),
     guestPhone: stringValue(row, 'guest_phone'),
     guestEmail: optionalString(row, 'guest_email'),
@@ -685,9 +689,9 @@ async function linkReservationRepresentative(
   const result = await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [questionnaire.reservationId])
   if (!result.rows[0]) return
   const reservation = mapReservation(result.rows[0])
-  if (reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  if (reservation.customerId || reservation.customerIdManual || !isReservationRepresentative(reservation, questionnaire)) return
   await client.query(
-    'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2 AND customer_id IS NULL',
+    'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2 AND customer_id IS NULL AND NOT customer_id_manual',
     [customerId, reservation.id],
   )
   await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
@@ -1214,6 +1218,151 @@ export async function registerQuestionnaireAsNewCustomer(
     // 新規登録では来店回数を加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
     await recordCheckinVisitInTransaction(client, questionnaireId)
     return { status: 'resolved', questionnaire: mapQuestionnaire(updateResult.rows[0]) }
+  })
+}
+
+/**
+ * 誤って紐付けた問診票の顧客を別顧客（または新規顧客）へ付け替える（Issue #107）。
+ * 元の顧客からは同じ予約の他問診が残っていない場合のみ来店加算を取り消し、
+ * 当該問診が受付（名簿追加）済みなら新顧客へ名簿と来店回数を反映する。
+ */
+export async function reassignQuestionnaireCustomer(
+  questionnaireId: string,
+  target: QuestionnaireReassignTarget,
+): Promise<QuestionnaireReassignResult> {
+  return withTransaction(async (client) => {
+    const questionnaireResult = await client.query(
+      'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE',
+      [questionnaireId],
+    )
+    if (!questionnaireResult.rows[0]) return { status: 'not_found' }
+    const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+    const previousCustomerId = questionnaire.customerId
+    if (!previousCustomerId) return { status: 'not_linked' }
+    if ('customerId' in target && target.customerId === previousCustomerId) {
+      return { status: 'same_customer' }
+    }
+
+    // デッドロック防止のため予約 → 顧客（ID昇順）の順でロックする。
+    const reservationResult = await client.query(
+      'SELECT * FROM reservations WHERE id = $1 FOR UPDATE',
+      [questionnaire.reservationId],
+    )
+    const reservation = reservationResult.rows[0] ? mapReservation(reservationResult.rows[0]) : undefined
+
+    let previousCustomer: Customer | undefined
+    let targetCustomer: Customer | undefined
+    if ('customerId' in target) {
+      const lockIds = [previousCustomerId, target.customerId].sort()
+      const locked = new Map<string, Customer>()
+      for (const id of lockIds) {
+        const c = await readCustomer(client, id, true)
+        if (c) locked.set(id, c)
+      }
+      previousCustomer = locked.get(previousCustomerId)
+      targetCustomer = locked.get(target.customerId)
+      if (!targetCustomer) return { status: 'customer_not_found' }
+    } else {
+      previousCustomer = await readCustomer(client, previousCustomerId, true)
+    }
+
+    const remainingResult = await client.query(
+      'SELECT id, reservation_id, submitted_at FROM questionnaires WHERE customer_id = $1 AND id <> $2',
+      [previousCustomerId, questionnaireId],
+    )
+    const remainingForPrevious = remainingResult.rows.map((row) => ({
+      id: stringValue(row, 'id'),
+      reservationId: stringValue(row, 'reservation_id'),
+      submittedAt: dateTimeString(row, 'submitted_at') ?? '',
+    }))
+    const hasOtherInSameReservation = remainingForPrevious.some(
+      (q) => q.reservationId === questionnaire.reservationId,
+    )
+
+    const now = new Date().toISOString()
+    let newCustomerId: string
+    if ('createCustomer' in target) {
+      const created = await createPublicCustomer(client, questionnaire)
+      newCustomerId = created.id
+    } else {
+      newCustomerId = target.customerId
+      const linked = await client.query('SELECT * FROM questionnaires WHERE customer_id = $1', [newCustomerId])
+      const targetDelta = staffConfirmedCustomerUpdate(
+        targetCustomer!,
+        questionnaire,
+        linked.rows.map(mapQuestionnaire),
+      )
+      await updateEntity(
+        client,
+        'customers',
+        'customer',
+        newCustomerId,
+        { ...targetCustomer!, ...targetDelta, updatedAt: now },
+        CUSTOMER_FIELDS as readonly string[],
+        { ...targetDelta, updatedAt: now },
+        now,
+      )
+    }
+
+    if (previousCustomer) {
+      const { removedCount, delta } = revertReservationVisit(
+        previousCustomer,
+        questionnaire.reservationId,
+        remainingForPrevious,
+      )
+      if (removedCount) {
+        await client.query(
+          'DELETE FROM customer_reservation_counts WHERE customer_id = $1 AND reservation_id = $2',
+          [previousCustomerId, questionnaire.reservationId],
+        )
+        await updateEntity(
+          client,
+          'customers',
+          'customer',
+          previousCustomerId,
+          { ...previousCustomer, ...delta, updatedAt: now },
+          CUSTOMER_FIELDS as readonly string[],
+          { ...delta, updatedAt: now },
+          now,
+        )
+      }
+    }
+
+    const notes = `顧客の紐付けを ${previousCustomerId} から ${newCustomerId} へ付け替えました。元顧客（${previousCustomerId}）のプロフィール・申告内容は必要に応じて顧客詳細で手修正してください。`
+    const updateResult = await client.query(
+      `UPDATE questionnaires
+         SET customer_id = $1, staff_review_status = '確認済',
+             staff_review_notes = $2, updated_at = now()
+       WHERE id = $3
+       RETURNING *`,
+      [newCustomerId, notes, questionnaireId],
+    )
+    if (!updateResult.rows[0]) throw new Error('Failed to reassign questionnaire')
+
+    if (reservation && !reservation.customerIdManual && reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
+      const nextRepId = isReservationRepresentative(reservation, questionnaire) ? newCustomerId : null
+      await client.query(
+        'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
+        [nextRepId, reservation.id],
+      )
+      await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
+    } else if (reservation && !reservation.customerIdManual && !reservation.customerId && isReservationRepresentative(reservation, questionnaire)) {
+      await client.query(
+        'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
+        [newCustomerId, reservation.id],
+      )
+      await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
+    }
+
+    await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
+    // すでに名簿へ追加（受付）済みの問診なら、名簿の顧客IDを新顧客へ直し来店回数を1回加算する。
+    await recordCheckinVisitInTransaction(client, questionnaireId)
+    return {
+      status: 'reassigned',
+      questionnaire: mapQuestionnaire(updateResult.rows[0]),
+      previousCustomerId,
+      newCustomerId,
+    }
   })
 }
 

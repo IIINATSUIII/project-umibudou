@@ -193,3 +193,48 @@ export function staffConfirmedCustomerUpdate(
   if (isLatestDeclaration(customer, questionnaire, linked)) Object.assign(delta, declarationDelta(questionnaire))
   return delta
 }
+
+/**
+ * 問診票の顧客付け替え時に、元の顧客から当該予約の来店加算を取り消す差分を作る（Issue #107）。
+ * 同じ予約の他の問診票が元の顧客に残っている場合は来店加算を維持する。
+ * プロフィールや申告内容は自動では戻せないため、呼び出し元の画面で手修正を促す。
+ */
+export function revertReservationVisit(
+  customer: Customer,
+  reservationId: string,
+  remainingCustomerQuestionnaires: Pick<QuestionnaireData, 'id' | 'reservationId' | 'submittedAt'>[],
+  allQuestionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[] = [],
+): { removedCount: boolean; delta: Partial<Customer> } {
+  const hasOtherInReservation = remainingCustomerQuestionnaires.some(
+    (q) => q.reservationId === reservationId,
+  )
+  if (hasOtherInReservation) {
+    return { removedCount: false, delta: {} }
+  }
+
+  const counted = countedReservationIds(customer, allQuestionnaires)
+  const wasCounted = counted.includes(reservationId)
+  if (!wasCounted) {
+    return { removedCount: false, delta: {} }
+  }
+
+  const nextCounted = counted.filter((id) => id !== reservationId)
+  const nextVisitCount = Math.max(0, (Number(customer.visitCount) || 0) - 1)
+  const latestRemainingDate = remainingCustomerQuestionnaires
+    .map((q) => normalizeVisitDate(q.submittedAt))
+    .filter(Boolean)
+    .sort()
+    .pop()
+
+  const nextLastVisit = latestRemainingDate ?? (nextVisitCount === 0 ? '' : normalizeVisitDate(customer.lastVisit))
+
+  return {
+    removedCount: true,
+    delta: {
+      visitCount: nextVisitCount,
+      countedReservationIds: JSON.stringify(nextCounted),
+      countedQuestionnaireIds: '[]',
+      lastVisit: nextLastVisit,
+    },
+  }
+}
