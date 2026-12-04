@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-UA = {"User-Agent": "okidive-fish-research/0.1 (school project; contact: hkin0330@gmail.com)"}
+# 通信の名乗りに、個人の連絡先（メールアドレスなど）は入れない。
+UA = {"User-Agent": "okidive-fish-research/0.2 (school project)"}
 API = "https://api.inaturalist.org/v1"
 PLACE_OKINAWA = 13082
 PER_SPECIES = 250
