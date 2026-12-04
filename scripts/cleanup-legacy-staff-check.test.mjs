@@ -122,6 +122,38 @@ describe('classifyLegacyStaffCheck', () => {
       }),
     ).toEqual({ action: 'unaffected', reason: 'not_both_pending' })
   })
+
+  it('健康確認の項目がない旧データは、アプリの表示と同じく本人確認の状態・メモで判定する', () => {
+    // JSON のキーがない／Sheets の列がない行：アプリは本人確認の要対応・定型文を健康確認として表示している
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0006',
+        staffReviewStatus: '要対応',
+        staffReviewNotes: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+      }),
+    ).toEqual({ action: 'reset', reason: 'identity_review_template_note' })
+
+    // 状態の項目だけあり、メモの項目がない行も、メモは本人確認のメモで判定する
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0007',
+        staffReviewStatus: '要対応',
+        staffReviewNotes: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+        staffCheckStatus: '要対応',
+      }),
+    ).toEqual({ action: 'reset', reason: 'identity_review_template_note' })
+
+    // PostgreSQL の行：列はあり、空は null。アプリは「未確認」と表示するので対象外
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0008',
+        staff_review_status: '要対応',
+        staff_review_notes: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+        staff_check_status: null,
+        staff_check_note: null,
+      }),
+    ).toEqual({ action: 'unaffected', reason: 'not_both_pending' })
+  })
 })
 
 describe('parseArgs', () => {
@@ -192,6 +224,23 @@ describe('cleanupJsonFile', () => {
     expect(after[1].staffCheckNote).toBe('医師許可書を当日確認する')
     // ロックは解放されている
     expect(existsSync(path.join(dir, '.write-lock'))).toBe(false)
+  })
+
+  it('健康確認のキーがない旧データも --apply で対象になり、未確認・メモ空欄を明示して保存する', async () => {
+    const filePath = path.join(dir, 'questionnaires.json')
+    const note = '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。'
+    writeFileSync(filePath, JSON.stringify([
+      { id: 'M-0001', staffReviewStatus: '要対応', staffReviewNotes: note },
+    ], null, 2), 'utf8')
+
+    const applied = await cleanupJsonFile(filePath, { apply: true })
+    expect(applied.resetIds).toEqual(['M-0001'])
+
+    const [after] = JSON.parse(readFileSync(filePath, 'utf8'))
+    expect(after.staffCheckStatus).toBe('未確認')
+    expect(after.staffCheckNote).toBe('')
+    expect(after.staffReviewStatus).toBe('要対応')
+    expect(after.staffReviewNotes).toBe(note)
   })
 
   it('アプリが書込ロックを持っている間は --apply しない。ロック解放後は、その時点の内容で判定する', async () => {

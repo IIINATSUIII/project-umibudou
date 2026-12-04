@@ -140,7 +140,14 @@ export function isIdentityReviewTemplateNote(note) {
  */
 export function classifyLegacyStaffCheck(record) {
   const reviewStatus = text(record.staffReviewStatus ?? record.staff_review_status)
-  const checkStatus = text(record.staffCheckStatus ?? record.staff_check_status)
+  // アプリの読み込み（storeSchema の normalizeQuestionnaire）と同じく、健康確認の項目そのものがない
+  // 旧データ（JSON のキーがない／Sheets の列がない）は、本人確認の状態・メモを健康確認として表示している。
+  // その行も対象に含める。PostgreSQL は列が必ずあり、空は null になるので、この読み替えはしない。
+  const hasCheckStatusField = record.staffCheckStatus !== undefined || record.staff_check_status !== undefined
+  const hasCheckNoteField = record.staffCheckNote !== undefined || record.staff_check_note !== undefined
+  const checkStatus = text(hasCheckStatusField
+    ? record.staffCheckStatus ?? record.staff_check_status
+    : record.staffReviewStatus)
   if (reviewStatus !== '要対応' || checkStatus !== '要対応') {
     return { action: 'unaffected', reason: 'not_both_pending' }
   }
@@ -157,7 +164,9 @@ export function classifyLegacyStaffCheck(record) {
     return { action: 'skip_manual', reason: 'has_doctor_clearance' }
   }
 
-  const checkNote = text(record.staffCheckNote ?? record.staff_check_note)
+  const checkNote = text(hasCheckNoteField
+    ? record.staffCheckNote ?? record.staff_check_note
+    : record.staffReviewNotes)
   if (!checkNote) {
     return { action: 'skip_manual', reason: 'empty_check_note' }
   }
