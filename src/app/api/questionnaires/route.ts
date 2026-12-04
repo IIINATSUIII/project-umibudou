@@ -457,7 +457,7 @@ async function linkRepresentative(questionnaire: QuestionnaireData, customerId: 
   const reservation: Reservation | undefined = (await store.getReservations()).find(
     (item) => item.id === questionnaire.reservationId,
   )
-  if (!reservation || reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  if (!reservation || reservation.customerId || reservation.customerIdManual || !isReservationRepresentative(reservation, questionnaire)) return
   await store.updateReservation(reservation.id, {
     customerId,
     updatedAt: nextUpdatedAt(reservation.updatedAt),

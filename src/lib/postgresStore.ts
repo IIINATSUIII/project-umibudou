@@ -51,7 +51,7 @@ type Row = QueryResultRow
 type EntityType = 'customer' | 'reservation' | 'questionnaire' | 'roster'
 
 const RESERVATION_FIELDS: (keyof Reservation)[] = [
-  'id', 'createdAt', 'updatedAt', 'customerId', 'guestName', 'guestPhone', 'guestEmail',
+  'id', 'createdAt', 'updatedAt', 'customerId', 'customerIdManual', 'guestName', 'guestPhone', 'guestEmail',
   'diveDate', 'time', 'timeSlot', 'courseId', 'courseName', 'guestCount', 'status',
   'staffId', 'staffName', 'channel', 'questionnaireId', 'questionnaireIds',
   'questionnaireToken', 'questionnaireTokenExpiresAt', 'questionnaireCompleted', 'divePoint', 'staffNote',
@@ -102,8 +102,10 @@ export function columnName(field: string): string {
   return field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).replace(/([a-z])(\d)/g, '$1_$2')
 }
 
+const NULLABLE_FK_FIELDS = new Set(['customerId'])
+
 function timestampValue(field: string, value: unknown): unknown {
-  if (DATE_TIME_FIELDS.has(field) && value === '') return null
+  if ((DATE_TIME_FIELDS.has(field) || NULLABLE_FK_FIELDS.has(field)) && value === '') return null
   return value
 }
 
@@ -228,6 +230,7 @@ function mapReservation(row: Row): Reservation {
     createdAt: dateTimeString(row, 'created_at'),
     updatedAt: dateTimeString(row, 'updated_at'),
     customerId: optionalString(row, 'customer_id'),
+    customerIdManual: booleanValue(row, 'customer_id_manual'),
     guestName: stringValue(row, 'guest_name'),
     guestPhone: stringValue(row, 'guest_phone'),
     guestEmail: optionalString(row, 'guest_email'),
@@ -677,9 +680,9 @@ async function linkReservationRepresentative(
   const result = await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [questionnaire.reservationId])
   if (!result.rows[0]) return
   const reservation = mapReservation(result.rows[0])
-  if (reservation.customerId || !isReservationRepresentative(reservation, questionnaire)) return
+  if (reservation.customerId || reservation.customerIdManual || !isReservationRepresentative(reservation, questionnaire)) return
   await client.query(
-    'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2 AND customer_id IS NULL',
+    'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2 AND customer_id IS NULL AND NOT customer_id_manual',
     [customerId, reservation.id],
   )
   await enqueueSheets(client, 'reservation', reservation.id, 'upsert')

@@ -407,7 +407,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
         .filter((value): value is string => Boolean(value))
     )
     await store.updateReservation(resolvedReservationId, {
-      ...(!reservation.customerId && qData.customerId && isReservationRepresentative(reservation, qData)
+      ...(!reservation.customerId && !reservation.customerIdManual && qData.customerId && isReservationRepresentative(reservation, qData)
         ? { customerId: qData.customerId }
         : {}),
       questionnaireId: qData.id,
