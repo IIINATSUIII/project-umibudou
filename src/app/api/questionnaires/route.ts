@@ -1,5 +1,6 @@
 import { NextRequest, type NextResponse } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { hasPermission } from '@/lib/permissions'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, QuestionnaireFormData, Reservation } from '@/types'
@@ -254,6 +255,13 @@ export async function PATCH(req: NextRequest) {
   const isIdentityResolution =
     typeof body.questionnaireId === 'string' &&
     (typeof body.customerId === 'string' || body.createCustomer === true)
+  // 本人確認は顧客台帳の上書き・新規登録を伴うため、顧客の編集権限も必要。
+  if (isIdentityResolution && !hasPermission(auth.session, 'customers.write')) {
+    return staffJson(
+      { error: 'この操作を行う権限がありません', requiredPermission: 'customers.write' },
+      { status: 403 },
+    )
+  }
   if (!isIdentityResolution) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })
