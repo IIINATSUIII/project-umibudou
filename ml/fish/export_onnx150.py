@@ -1,4 +1,4 @@
-"""75種のモデルを ONNX に変換し、変換の前後で答えが同じか確かめる。"""
+"""150種のモデルを ONNX に変換し、変換の前後で答えが同じか確かめる。"""
 import json, pathlib
 import numpy as np, onnxruntime as ort, torch, torch.nn as nn
 from PIL import Image

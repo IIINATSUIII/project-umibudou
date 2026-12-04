@@ -10,6 +10,9 @@ import {
   resizedSize,
   toModelInput,
 } from '../fish/classify'
+// モデルの出力の並び（学習に使った種のリスト）。図鑑の番号はこれと一致させる
+import species75 from '../../../ml/fish/species75.json'
+import species150 from '../../../ml/fish/species150.json'
 
 describe('対応している魚のデータ', () => {
   it('150種で、番号が 0〜149 の連番、日本語名・学名が全部ある', () => {
@@ -19,6 +22,15 @@ describe('対応している魚のデータ', () => {
       expect(s.ja.trim()).not.toBe('')
       expect(s.scientific).toMatch(/^[A-Z][a-z]+ [a-z-]+$/)
     }
+  })
+
+  it('0〜74番は75種版と同じ魚のまま（端末に保存したコレクションの番号と対応する）', () => {
+    expect(SPECIES.slice(0, 75).map((s) => s.scientific))
+      .toEqual(species75.map((s) => s.scientific_name))
+  })
+
+  it('並び（番号）が、モデルの学習に使った species150.json と一致する', () => {
+    expect(SPECIES.map((s) => s.scientific)).toEqual(species150.map((s) => s.scientific_name))
   })
 
   it('同じ魚（学名）が重複していない', () => {
@@ -51,6 +63,8 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
   it('それ以外の魚には、注意を付けない', () => {
     expect(cautionFor('ハマクマノミ')).toBeUndefined()
     expect(cautionFor('ツノダシ')).toBeUndefined()
+    // 「ハギ」でまとめて判定していないこと（カワハギには注意を付けない）
+    expect(cautionFor('カワハギ')).toBeUndefined()
   })
 
   it('対応の150種のうち、注意が付くのは、決めた仲間だけ', () => {

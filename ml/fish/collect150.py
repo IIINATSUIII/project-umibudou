@@ -6,7 +6,9 @@
 - 許諾（license_code）がある写真だけ。APIは1秒に1回程度。続きから再開できる。通信の名乗りに個人の連絡先は入れない。
 """
 import json
+import os
 import pathlib
+import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -17,13 +19,11 @@ UA = {"User-Agent": "okidive-fish-research/0.2 (school project)"}
 API = "https://api.inaturalist.org/v1"
 PLACE_OKINAWA = 13082
 TRAIN_N, TEST_N, MAX_PER_USER = 250, 8, 6
-import sys
 
 ROOT = pathlib.Path(__file__).parent
-# 使い方: python collect125.py <分担の番号> <分担の数>  （例: 0 3 / 1 3 / 2 3 を同時に動かす）。
+# 使い方: python collect150.py <分担の番号> <分担の数>  （例: 0 3 / 1 3 / 2 3 を同時に動かす）。
 # 応答待ちの時間が長いので、複数に分けても、サイトへの問い合わせは1秒に1回を大きく下回る。
 SHARD, SHARDS = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 else (0, 1)
-import os
 species = json.loads((ROOT / os.environ.get("SPECIES_FILE", "species150.json")).read_text(encoding="utf-8"))
 meta_file = ROOT / f"train_meta2.part{SHARD}.json"
 meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
@@ -55,7 +55,9 @@ def download(job):
         r.raise_for_status()
         dest.write_bytes(r.content)
         return True
-    except Exception:
+    except (requests.exceptions.RequestException, OSError) as e:
+        # 失敗した写真は飛ばす（集め直すと続きから取り直す）。理由が分かるよう、URLと例外の種類だけを出す
+        print(f"  ダウンロード失敗: {url} ({type(e).__name__})", flush=True)
         return False
 
 

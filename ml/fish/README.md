@@ -34,7 +34,7 @@ python final_test.py s75_efficientnet_b0_256_a0.7 256
 ```
 
 できた `.onnx` を、`public/models/fish/` に、**新しいバージョン名**（例: `fish-s75-v2.onnx`）で置き、`src/lib/fish/classify.ts` の `MODEL_URL` を変える（ブラウザが1年間キャッシュするため）。
-種のリストを変えたときは、`species75.json` と `src/lib/fish/speciesData.json` の並び（番号）を、モデルの出力の並びと必ず一致させること。
+種のリストを変えたときは、種のリスト（150種版は `species150.json`）と `src/lib/fish/speciesData.json` の並び（番号）を、モデルの出力の並びと必ず一致させること。
 
 ## 150種版（`fish-s150-v1.onnx`）の手順
 
