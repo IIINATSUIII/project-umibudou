@@ -193,6 +193,20 @@ export type QuestionnaireSummary = Pick<
   'lastNameKana' | 'firstNameKana' | 'phone'
 >
 
+/**
+ * 問診票管理画面の一覧1行分（Issue #126）。
+ * 健康情報は要注意の件数だけを持ち、申告の中身・住所・緊急連絡先は含めない。
+ */
+export type QuestionnaireListItem = QuestionnaireSummary &
+  Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus' | 'staffCheckStatus' | 'doctorClearance' | 'qrUsed'> & {
+    healthAlertCount: number
+    /** 予約が見つからない場合は空文字 */
+    diveDate: string
+    courseName: string
+    reservationStatus: string
+    cancellationRequestPending: boolean
+  }
+
 /** 顧客別ダイブ履歴の構築に必要な問診票の関連情報。 */
 export type QuestionnaireReservationLink = Pick<
   QuestionnaireData,

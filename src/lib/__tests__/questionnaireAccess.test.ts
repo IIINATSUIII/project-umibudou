@@ -218,10 +218,11 @@ it('reissue and revocation invalidate the old input credential without mutating 
   expect(memory.qs).toEqual(original)
 })
 it('protects staff scan and issuance endpoints while leaving token pages public', async () => {
-  for (const path of ['/questionnaire/scan', '/questionnaire/scan/']) {
+  // 問診票管理画面（Issue #126）は複数形のパスで、公開の /questionnaire/[id] とは別にスタッフ保護する
+  for (const path of ['/questionnaire/scan', '/questionnaire/scan/', '/questionnaires', '/questionnaires/M-0001', '/questionnaires/' + token]) {
     expect((await middleware(new NextRequest('http://localhost' + path))).status).toBe(307)
   }
-  for (const path of ['/api/reservations/questionnaire-url', '/api/questionnaires', '/api/questionnaires/checkin']) {
+  for (const path of ['/api/reservations/questionnaire-url', '/api/questionnaires', '/api/questionnaires/checkin', '/api/questionnaires/summary']) {
     expect((await middleware(new NextRequest('http://localhost' + path))).status).toBe(401)
   }
   expect((await middleware(new NextRequest('http://localhost/questionnaire/' + token))).status).toBe(200)

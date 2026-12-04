@@ -7,7 +7,7 @@ import { proxy } from '@/proxy'
 
 afterEach(() => vi.unstubAllEnvs())
 
-it.each(['/checkin/mobile', '/questionnaire/scan'])('returns to staff reception %s after login', async path => {
+it.each(['/checkin/mobile', '/questionnaire/scan', '/questionnaires', '/questionnaires/M-0001'])('returns to staff page %s after login', async path => {
   vi.stubEnv('SESSION_SECRET', 'test-only')
   expect(staffLoginDestination(path)).toBe(path)
   for (const cookie of ['', 'odp_session=expired']) {
@@ -16,7 +16,8 @@ it.each(['/checkin/mobile', '/questionnaire/scan'])('returns to staff reception 
   }
 })
 
-it.each([null, 'https://other.example', '//other.example', '/\\other.example', 'javascript:alert(1)', '/api/setup', '/checkin/mobile?token=private', '/questionnaire/scan?token=private'])('rejects unapproved login destinations: %s', value => {
+it.each([null, 'https://other.example', '//other.example', '/\\other.example', 'javascript:alert(1)', '/api/setup', '/checkin/mobile?token=private', '/questionnaire/scan?token=private',
+  '/questionnaires?q=private', '/questionnaires/M-0001?from=scan', '/questionnaires/../api/setup', '/questionnaires/M-0001/edit', '/questionnaires/'])('rejects unapproved login destinations: %s', value => {
   expect(staffLoginDestination(value)).toBe('/dashboard')
 })
 

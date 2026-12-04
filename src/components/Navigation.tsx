@@ -18,9 +18,10 @@ const allLinks: NavItem[] = [
   { href: '/dashboard', label: '🏠 ダッシュボード' },
   { href: '/reservations', label: '📅 予約管理', requiredAny: ['reservations.read'] },
   { href: '/customers', label: '👥 顧客台帳', requiredAny: ['customers.read'] },
+  { href: '/questionnaires', label: '🩺 問診票', requiredAny: ['questionnaires.read'] },
   {
     href: '/questionnaire/scan',
-    label: '📷 QR読取',
+    label: '📷 QR受付',
     requiredAny: ['questionnaires.read', 'questionnaires.write', 'roster.write'],
   },
   {
