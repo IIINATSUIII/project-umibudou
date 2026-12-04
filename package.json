@@ -17,7 +17,8 @@
     "test:security": "node scripts/security-smoke.mjs",
     "setup": "bash scripts/setup.sh",
     "db:migrate": "node scripts/db-migrate.mjs",
-    "db:import-legacy": "node scripts/migrate-legacy-to-postgres.mjs"
+    "db:import-legacy": "node scripts/migrate-legacy-to-postgres.mjs",
+    "db:cleanup-staff-check": "node scripts/cleanup-legacy-staff-check.mjs"
   },
   "dependencies": {
     "@vercel/functions": "^2.2.13",

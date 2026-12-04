@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import {
+  analyzeQuestionnaires,
+  classifyLegacyStaffCheck,
+  cleanupJsonFile,
+  cleanupPostgresWithClient,
+  isIdentityReviewTemplateNote,
+  parseArgs,
+} from './cleanup-legacy-staff-check.mjs'
+
+describe('isIdentityReviewTemplateNote', () => {
+  it('本人確認の定型文（#95以前・以降）を正しく判定する', () => {
+    expect(isIdentityReviewTemplateNote('既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。')).toBe(true)
+    expect(isIdentityReviewTemplateNote('顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。')).toBe(true)
+    expect(
+      isIdentityReviewTemplateNote(
+        '同一人物と思われる顧客が台帳に複数あります。本人確認のうえ反映先を選び、重複している顧客は統合してください。 候補：C-0001（メール・生年月日・氏名が一致）',
+      ),
+    ).toBe(true)
+    expect(
+      isIdentityReviewTemplateNote(
+        '連絡先だけが一致する顧客がいます（家族の共有連絡先の可能性）。別人であれば新規顧客として登録してください。 候補：C-0001（メールが一致）',
+      ),
+    ).toBe(true)
+    expect(
+      isIdentityReviewTemplateNote(
+        '顧客 C-0001 に自動で紐付けました。電話番号・住所が台帳と異なります。本人確認のうえ「顧客台帳へ反映」してください。',
+      ),
+    ).toBe(true)
+    expect(
+      isIdentityReviewTemplateNote(
+        '新規顧客として登録中（C-0005）。完了していない場合はもう一度「新規顧客として登録」を押してください。',
+      ),
+    ).toBe(true)
+  })
+
+  it('スタッフが書いた健康確認メモや空欄は定型文とみなさない', () => {
+    expect(isIdentityReviewTemplateNote('')).toBe(false)
+    expect(isIdentityReviewTemplateNote('喘息の既往歴あり、医師許可書を当日確認')).toBe(false)
+    expect(isIdentityReviewTemplateNote('高血圧のため服薬内容を確認中')).toBe(false)
+  })
+})
+
+describe('classifyLegacyStaffCheck', () => {
+  it('両方が要対応で健康確認メモが本人確認の定型文なら reset 対象になる', () => {
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0001',
+        staffReviewStatus: '要対応',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        doctorClearance: '',
+      }),
+    ).toEqual({ action: 'reset', reason: 'identity_review_template_note' })
+  })
+
+  it('スタッフが健康確認メモを書いたもの・医師許可書確認済みのものは変更しない（skip_manual）', () => {
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0002',
+        staffReviewStatus: '要対応',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '服薬中のためガイドに共有済み',
+      }),
+    ).toEqual({ action: 'skip_manual', reason: 'custom_check_note' })
+
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0003',
+        staffReviewStatus: '要対応',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        doctorClearance: '持参あり',
+      }),
+    ).toEqual({ action: 'skip_manual', reason: 'has_doctor_clearance' })
+
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0004',
+        staffReviewStatus: '要対応',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '',
+      }),
+    ).toEqual({ action: 'skip_manual', reason: 'empty_check_note' })
+  })
+
+  it('どちらか一方が要対応でない問診は unaffected', () => {
+    expect(
+      classifyLegacyStaffCheck({
+        id: 'M-0005',
+        staffReviewStatus: '確認済',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+      }),
+    ).toEqual({ action: 'unaffected', reason: 'not_both_pending' })
+  })
+})
+
+describe('parseArgs', () => {
+  it('json / sheets / postgres と --apply を解釈する', () => {
+    expect(parseArgs(['--source=json'])).toEqual({ source: 'json', apply: false })
+    expect(parseArgs(['--source=sheets', '--apply'])).toEqual({ source: 'sheets', apply: true })
+    expect(parseArgs(['--source=postgres', '--apply'])).toEqual({ source: 'postgres', apply: true })
+    expect(() => parseArgs([])).toThrow()
+    expect(() => parseArgs(['--source=unknown'])).toThrow()
+  })
+})
+
+describe('cleanupJsonFile', () => {
+  let dir
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'umibudou-110-'))
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('dry-run では書き換えず、--apply 時のみ対象を未確認・メモ空欄へ戻しバックアップを残す', async () => {
+    const filePath = path.join(dir, 'questionnaires.json')
+    const initial = [
+      {
+        id: 'M-0001',
+        staffReviewStatus: '要対応',
+        staffReviewNotes: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+      },
+      {
+        id: 'M-0002',
+        staffReviewStatus: '要対応',
+        staffReviewNotes: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+        staffCheckStatus: '要対応',
+        staffCheckNote: '医師許可書を当日確認する',
+      },
+      {
+        id: 'M-0003',
+        staffReviewStatus: '未確認',
+        staffCheckStatus: '確認済',
+        staffCheckNote: '問題なし',
+      },
+    ]
+    writeFileSync(filePath, JSON.stringify(initial, null, 2), 'utf8')
+
+    const dry = await cleanupJsonFile(filePath, { apply: false })
+    expect(dry.resetIds).toEqual(['M-0001'])
+    expect(dry.skippedManual).toEqual([{ id: 'M-0002', reason: 'custom_check_note' }])
+    expect(dry.applied).toBe(false)
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))[0].staffCheckStatus).toBe('要対応')
+
+    const applied = await cleanupJsonFile(filePath, { apply: true })
+    expect(applied.applied).toBe(true)
+    expect(existsSync(`${filePath}.before-staff-check-cleanup`)).toBe(true)
+
+    const after = JSON.parse(readFileSync(filePath, 'utf8'))
+    expect(after[0].staffCheckStatus).toBe('未確認')
+    expect(after[0].staffCheckNote).toBe('')
+    // 本人確認側の状態・メモは維持される
+    expect(after[0].staffReviewStatus).toBe('要対応')
+    expect(after[0].staffReviewNotes).toBe('既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。')
+    // スタッフが書いた健康確認メモは変更されない
+    expect(after[1].staffCheckStatus).toBe('要対応')
+    expect(after[1].staffCheckNote).toBe('医師許可書を当日確認する')
+  })
+})
+
+describe('cleanupPostgresWithClient', () => {
+  it('PostgreSQL の対象行だけをトランザクションで更新し、必要時は sheets_outbox へ積む', async () => {
+    const calls = []
+    const client = {
+      query: async (sql, values) => {
+        calls.push({ sql: sql.replace(/\s+/g, ' ').trim(), values })
+        if (sql.includes('SELECT id,')) {
+          return {
+            rows: [
+              {
+                id: 'M-0010',
+                staff_review_status: '要対応',
+                staff_review_notes: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+                staff_check_status: '要対応',
+                staff_check_note: '顧客IDが未設定の問診です。本人確認後に顧客台帳へ反映してください。',
+                doctor_clearance: '',
+                doctor_diving_permit: '',
+              },
+              {
+                id: 'M-0011',
+                staff_review_status: '要対応',
+                staff_review_notes: '既存顧客情報と一致しました。本人確認後に顧客台帳へ反映してください。',
+                staff_check_status: '要対応',
+                staff_check_note: '耳抜きに不安あり',
+                doctor_clearance: '',
+                doctor_diving_permit: '',
+              },
+            ],
+          }
+        }
+        return { rows: [], rowCount: 1 }
+      },
+    }
+
+    const dry = await cleanupPostgresWithClient(client, { apply: false })
+    expect(dry.resetIds).toEqual(['M-0010'])
+    expect(dry.skippedManual).toEqual([{ id: 'M-0011', reason: 'custom_check_note' }])
+    expect(calls).toHaveLength(1)
+
+    const applied = await cleanupPostgresWithClient(client, { apply: true, syncSheets: true })
+    expect(applied.applied).toBe(true)
+    expect(calls.some((c) => c.sql.startsWith('UPDATE questionnaires SET staff_check_status'))).toBe(true)
+    expect(calls.some((c) => c.sql.includes('INSERT INTO sheets_outbox'))).toBe(true)
+    const summary = analyzeQuestionnaires([
+      { id: 'M-0010', staff_review_status: '要対応', staff_check_status: '未確認', staff_check_note: '' },
+    ])
+    expect(summary.resetIds).toEqual([])
+  })
+})
