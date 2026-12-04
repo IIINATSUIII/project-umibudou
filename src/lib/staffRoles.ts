@@ -80,19 +80,26 @@ function generateRoleId(): string {
   return `role_${randomBytes(8).toString('hex')}`
 }
 
-/** 登録画面で選択できる役職一覧（公開可能なメタデータのみ）。 */
+/** DB未設定時の登録画面用の役職一覧（オーナーを除く組み込み役職）。 */
+export function publicRolePresets(): PublicRoleOption[] {
+  return BUILTIN_ROLE_PRESETS
+    .filter((role) => !role.isAdmin)
+    .map(({ id, name, description, color }) => ({ id, name, description, color }))
+}
+
+/**
+ * 登録画面で選択できる役職一覧（公開可能なメタデータのみ）。
+ * オーナー（is_admin）の役職は出さない。オーナーは既存のオーナーが承認時に付与するか、
+ * 管理者0人のときに初期設定コードで最初の1人を作る（registerInitialAdmin）。
+ */
 export async function listPublicRoleOptions(): Promise<PublicRoleOption[]> {
   if (!hasStaffDatabase()) {
-    return BUILTIN_ROLE_PRESETS.map(({ id, name, description, color }) => ({
-      id,
-      name,
-      description,
-      color,
-    }))
+    return publicRolePresets()
   }
   const result = await query<StaffRoleRow>(
     `SELECT id, name, description, color, permissions, is_system, is_admin, sort_order
        FROM staff_roles
+      WHERE is_admin = false
       ORDER BY sort_order ASC, name ASC`,
   )
   return result.rows.map((row) => ({

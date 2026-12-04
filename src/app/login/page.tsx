@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { login } from '@/lib/auth'
-import { DEFAULT_STAFF_ROLE_ID, OWNER_ROLE_ID, type PublicRoleOption } from '@/lib/permissions'
+import { DEFAULT_STAFF_ROLE_ID, type PublicRoleOption } from '@/lib/permissions'
 import { staffLoginDestination } from '@/lib/staffLoginDestination'
 
 export default function LoginPage() {
@@ -13,16 +13,19 @@ export default function LoginPage() {
   const [displayName, setDisplayName] = useState('')
   const [roles, setRoles] = useState<PublicRoleOption[]>([])
   const [requestedRoleId, setRequestedRoleId] = useState(DEFAULT_STAFF_ROLE_ID)
+  const [setupCode, setSetupCode] = useState('')
+  const [adminSetupAvailable, setAdminSetupAvailable] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
 
-  // 登録画面で選択できる希望役職一覧を取得する。
+  // 登録画面で選択できる希望役職一覧と、最初のオーナー用の初期設定コード欄を出すかを取得する。
   useEffect(() => {
     fetch('/api/auth/register', { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : null)
       .then((data) => {
+        setAdminSetupAvailable(data?.adminSetupAvailable === true)
         if (Array.isArray(data?.roles) && data.roles.length > 0) {
           const loadedRoles = data.roles as PublicRoleOption[]
           setRoles(loadedRoles)
@@ -53,6 +56,7 @@ export default function LoginPage() {
             password,
             passwordConfirmation,
             ...(requestedRoleId ? { requestedRoleId } : {}),
+            ...(adminSetupAvailable && setupCode.trim() ? { setupCode } : {}),
           }),
         })
         const data = await response.json().catch(() => ({}))
@@ -112,8 +116,10 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
-            <p className="rounded-lg text-sm px-3 py-2 bg-blue-50 text-blue-800">
-              登録後、管理者が承認するとログインできるようになります。
+            <p className={`rounded-lg text-sm px-3 py-2 ${adminSetupAvailable ? 'bg-amber-50 text-amber-900' : 'bg-blue-50 text-blue-800'}`}>
+              {adminSetupAvailable
+                ? 'まだオーナーが登録されていません。最初のオーナーとして登録する場合は、初期設定コードを入力してください。'
+                : '登録後、オーナーまたは店長が承認するとログインできるようになります。'}
             </p>
           )}
           {mode === 'register' && (
@@ -152,9 +158,7 @@ export default function LoginPage() {
                 </div>
               )}
               <p className="mt-1 text-[11px] text-gray-400">
-                {requestedRoleId === OWNER_ROLE_ID
-                  ? 'オーナーを選択した場合、承認なしですぐにログインできます。'
-                  : '※ 選択した役職は希望として送信されます。管理者が承認するまで権限は付与されません。'}
+                ※ 選択した役職は希望として送信されます。承認されるまで権限は付与されません。
               </p>
             </div>
           )}
@@ -200,6 +204,13 @@ export default function LoginPage() {
                 <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} /> パスワードを表示
               </label>
               <p className="text-xs text-gray-400">5文字以上で設定してください。</p>
+              {adminSetupAvailable && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <label htmlFor="setup-code" className="block text-sm font-medium text-amber-900 mb-1">初期設定コード（最初のオーナーのみ）</label>
+                  <input id="setup-code" type="password" value={setupCode} onChange={(e) => setSetupCode(e.target.value)} autoComplete="off" className="w-full border border-amber-300 bg-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500" />
+                  <p className="text-xs text-amber-800 mt-1">サーバーに設定した初期設定コード（ADMIN_SETUP_CODE）を入力すると、オーナーとして登録してすぐにログインできます。空欄なら通常の登録申請になります。</p>
+                </div>
+              )}
             </>
           )}
 

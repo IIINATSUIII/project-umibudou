@@ -54,6 +54,13 @@ export class DuplicateStaffAccountError extends Error {
   }
 }
 
+export class AdminAlreadyExistsError extends Error {
+  constructor() {
+    super('An active administrator already exists')
+    this.name = 'AdminAlreadyExistsError'
+  }
+}
+
 export class LastAdminError extends Error {
   constructor() {
     super('The last active administrator cannot be suspended or demoted')
@@ -339,10 +346,51 @@ export async function touchStaffLogin(userId: string): Promise<void> {
   await query('UPDATE staff_users SET last_login_at = now() WHERE id = $1', [userId])
 }
 
+export async function hasActiveAdmin(): Promise<boolean> {
+  ensureDatabase()
+  const result = await query("SELECT 1 FROM staff_users WHERE role = 'admin' AND status = 'active' LIMIT 1")
+  return (result.rowCount ?? 0) > 0
+}
+
 /**
- * 招待なしのスタッフ登録。
- * オーナー役職（is_admin）が選ばれた場合は承認なし（active）で作成する。
- * それ以外の役職は希望役職（requestedRoleId）のみ記録し、承認前は staff・suspended で作成する。
+ * 有効な管理者（オーナー）が1人もいないときだけ、最初のオーナーを承認済みで作成する。
+ * 呼び出し側で初期設定コード（ADMIN_SETUP_CODE）を確認してから使う。
+ */
+export async function registerInitialAdmin(input: {
+  email: string
+  displayName: string
+  password: string
+}): Promise<StaffUser> {
+  ensureDatabase()
+  const normalizedEmail = normalizeStaffEmail(input.email)
+  const passwordHash = await hashStaffPassword(input.password)
+  const newId = id('STU')
+  try {
+    await withTransaction(async (client) => {
+      // 権限変更（updateStaffUser）と同じロックで直列化し、同時に2人が最初のオーナーになるのを防ぐ。
+      await client.query('SELECT pg_advisory_xact_lock(1902592027, 0)')
+      const admins = await client.query("SELECT 1 FROM staff_users WHERE role = 'admin' AND status = 'active' LIMIT 1")
+      if (admins.rowCount) throw new AdminAlreadyExistsError()
+      await client.query(
+        `INSERT INTO staff_users
+           (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
+         VALUES ($1, $2, $3, $4, $5, 'admin', $6, NULL, 'active')`,
+        [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, OWNER_ROLE_ID],
+      )
+    })
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new DuplicateStaffAccountError()
+    throw error
+  }
+  const created = await getStaffUserById(newId)
+  if (!created) throw new StaffAuthDatabaseError('Created staff user could not be loaded')
+  return created
+}
+
+/**
+ * 招待なしのスタッフ登録。どの役職を希望しても、承認前は staff・suspended で作成し、希望役職（requestedRoleId）だけを記録する。
+ * オーナー（is_admin の役職）を希望しても権限は付かない。付与できるのは承認するオーナーだけ（/api/auth/staff）。
+ * 最初のオーナーは registerInitialAdmin（管理者0人＋初期設定コード）でだけ作る。
  */
 export async function registerStaffAccount(input: {
   email: string
@@ -354,33 +402,22 @@ export async function registerStaffAccount(input: {
   const normalizedEmail = normalizeStaffEmail(input.email)
   const passwordHash = await hashStaffPassword(input.password)
   let requestedRoleId: string | null = null
-  let isOwnerRequest = false
   if (input.requestedRoleId?.trim()) {
-    const roleCheck = await query<{ id: string; is_admin: boolean }>(
-      'SELECT id, is_admin FROM staff_roles WHERE id = $1 LIMIT 1',
+    const roleCheck = await query<{ id: string }>(
+      'SELECT id FROM staff_roles WHERE id = $1 LIMIT 1',
       [input.requestedRoleId.trim()],
     )
     if (!roleCheck.rows[0]) throw new Error('ROLE_NOT_FOUND')
     requestedRoleId = roleCheck.rows[0].id
-    isOwnerRequest = Boolean(roleCheck.rows[0].is_admin) || requestedRoleId === OWNER_ROLE_ID
   }
   try {
     const newId = id('STU')
-    if (isOwnerRequest) {
-      await query(
-        `INSERT INTO staff_users
-           (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
-         VALUES ($1, $2, $3, $4, $5, 'admin', $6, NULL, 'active')`,
-        [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, requestedRoleId ?? OWNER_ROLE_ID],
-      )
-    } else {
-      await query(
-        `INSERT INTO staff_users
-           (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
-         VALUES ($1, $2, $3, $4, $5, 'staff', $6, $7, 'suspended')`,
-        [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, DEFAULT_STAFF_ROLE_ID, requestedRoleId],
-      )
-    }
+    await query(
+      `INSERT INTO staff_users
+         (id, email, normalized_email, display_name, password_hash, role, role_id, requested_role_id, status)
+       VALUES ($1, $2, $3, $4, $5, 'staff', $6, $7, 'suspended')`,
+      [newId, normalizedEmail, normalizedEmail, input.displayName.trim(), passwordHash, DEFAULT_STAFF_ROLE_ID, requestedRoleId],
+    )
     const created = await getStaffUserById(newId)
     if (!created) throw new StaffAuthDatabaseError('Created staff user could not be loaded')
     return created
