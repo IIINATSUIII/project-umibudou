@@ -52,7 +52,10 @@ type DetectorWindow = Window & {
 
 function ScanContent() {
   const user = useAuth()
-  const canReassignCustomer = usePermission('questionnaires.write') && usePermission('customers.write')
+  // フックは毎回同じ順番で呼ぶ必要があるため、&& で短絡させずに両方を先に呼ぶ。
+  const canWriteQuestionnaires = usePermission('questionnaires.write')
+  const canWriteCustomers = usePermission('customers.write')
+  const canReassignCustomer = canWriteQuestionnaires && canWriteCustomers
   const router = useRouter()
   const searchParams = useSearchParams()
   const videoRef = useRef<HTMLVideoElement>(null)
