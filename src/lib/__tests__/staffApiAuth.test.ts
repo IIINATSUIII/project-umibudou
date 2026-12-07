@@ -27,6 +27,8 @@ vi.mock('@/lib/googleFormImport', () => ({ importGoogleFormBookings: dependencie
 vi.mock('@/lib/listReads', () => ({
   getReservationsForList: () => dependencies.store.getReservations(),
   getQuestionnairesForList: () => dependencies.store.getQuestionnaires(),
+  getRosterForList: () => dependencies.store.getRoster(),
+  getCustomersForList: () => dependencies.store.getCustomers(),
 }))
 vi.mock('@/lib/checkinHandoffStore', () => ({
   listCheckinHandoffs: dependencies.listHandoffs,

@@ -1,6 +1,12 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
-import { store } from '@/lib/dataStore'
+import { hasPermission } from '@/lib/permissions'
+import {
+  getCustomersForList,
+  getQuestionnairesForList,
+  getReservationsForList,
+  getRosterForList,
+} from '@/lib/listReads'
 import { buildVisitHistory } from '@/lib/visitHistory'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
@@ -10,10 +16,18 @@ export const dynamic = 'force-dynamic'
 /**
  * GET /api/questionnaires/visit-history?id=<問診ID> — 受付画面に出す初回／再来店（Issue #96）。
  * 顧客台帳の中身は返さず、来店回数（今回を除く）と前回のダイブ日だけを返す。
+ * 台帳由来の情報なので、問診の閲覧権限に加えて顧客台帳の閲覧権限も必要。
+ * 受付が混む時間帯に何度も呼ばれるため、Sheetsでは一覧用の短期キャッシュを通して読む。
  */
 export async function GET(req: NextRequest) {
   const auth = await requirePermission(req, 'questionnaires.read')
   if (!auth.ok) return auth.response
+  if (!hasPermission(auth.session, 'customers.read')) {
+    return staffJson(
+      { error: 'この操作を行う権限がありません', requiredPermission: 'customers.read' },
+      { status: 403 },
+    )
+  }
 
   const id = req.nextUrl.searchParams.get('id')?.trim() ?? ''
   if (!id || id.length > 128) {
@@ -22,10 +36,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const [questionnaires, reservations, customers, roster] = await Promise.all([
-      store.getQuestionnaires(),
-      store.getReservations(),
-      store.getCustomers(),
-      store.getRoster(),
+      getQuestionnairesForList(),
+      getReservationsForList(),
+      getCustomersForList(),
+      getRosterForList(),
     ])
     const questionnaire = questionnaires.find((q) => q.id === id)
     if (!questionnaire) {

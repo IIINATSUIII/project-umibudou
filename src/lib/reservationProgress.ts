@@ -56,6 +56,11 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   map.set(key, set)
 }
 
+/** 人数より多いか（二重送信や人数の入力違いの可能性があり、スタッフの確認が必要） */
+export function isProgressOver(count: number, guestCount: number): boolean {
+  return guestCount > 0 && count > guestCount
+}
+
 /** 人数に対して揃っているか（人数未入力なら1件以上で揃ったとみなす） */
 export function isProgressComplete(count: number, guestCount: number): boolean {
   return guestCount > 0 ? count >= guestCount : count > 0

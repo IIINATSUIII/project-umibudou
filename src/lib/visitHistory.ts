@@ -10,8 +10,11 @@ import { hasConfirmedCustomer } from './visitCount'
 export type VisitHistory =
   | { status: 'first' }
   | { status: 'returning'; pastVisits: number; previousDiveDate: string }
-  /** 本人確認前など、どの顧客か決まっていないため判断できない */
-  | { status: 'unconfirmed' }
+  /**
+   * どの顧客か決まっていないため判断できない。
+   * needs_review：本人確認（要対応）の途中。not_linked：台帳に紐付いていない・顧客が見つからない（旧データなど）
+   */
+  | { status: 'unconfirmed'; reason: 'needs_review' | 'not_linked' }
 
 export function buildVisitHistory(
   questionnaire: Pick<QuestionnaireData, 'customerId' | 'reservationId' | 'staffReviewStatus' | 'staffReviewNotes'>,
@@ -20,9 +23,13 @@ export function buildVisitHistory(
   questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[],
   roster: Pick<RosterEntry, 'customerId' | 'reservationId' | 'diveDate'>[],
 ): VisitHistory {
-  if (!hasConfirmedCustomer(questionnaire)) return { status: 'unconfirmed' }
+  const unconfirmed = {
+    status: 'unconfirmed',
+    reason: questionnaire.staffReviewStatus === '要対応' ? 'needs_review' : 'not_linked',
+  } as const
+  if (!hasConfirmedCustomer(questionnaire)) return unconfirmed
   const customer = customers.find((c) => c.id === questionnaire.customerId)
-  if (!customer) return { status: 'unconfirmed' }
+  if (!customer) return unconfirmed
 
   const reservationId = reservation?.id ?? questionnaire.reservationId
   const counted = countedReservationIds(customer, questionnaires)
@@ -32,15 +39,18 @@ export function buildVisitHistory(
   )
   if (pastVisits === 0) return { status: 'first' }
 
-  // 前回のダイブ日：今回の予約より前の受付（名簿）と、台帳の最終来店日のうち新しいほう
+  // 前回のダイブ日：ほかの予約の受付（名簿）と、台帳の最終来店日のうち新しいほう。
+  // 名簿は予約IDで今回を除けるので当日（同じ日の別の予約）も含める。最終来店日は今回の分かもしれないので当日より前だけ
   const today = reservation?.diveDate ?? ''
-  const before = (date: string) => Boolean(date) && (!today || date < today)
+  const onOrBefore = (date: string) => Boolean(date) && (!today || date <= today)
+  const lastVisit = normalizeVisitDate(customer.lastVisit)
   const dates = [
     ...roster
       .filter((entry) => entry.customerId === customer.id && entry.reservationId !== reservationId)
-      .map((entry) => normalizeVisitDate(entry.diveDate)),
-    normalizeVisitDate(customer.lastVisit),
-  ].filter(before)
+      .map((entry) => normalizeVisitDate(entry.diveDate))
+      .filter(onOrBefore),
+    ...(lastVisit && (!today || lastVisit < today) ? [lastVisit] : []),
+  ]
   const previousDiveDate = dates.sort().pop() ?? ''
   return { status: 'returning', pastVisits, previousDiveDate }
 }

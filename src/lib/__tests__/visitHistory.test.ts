@@ -61,13 +61,22 @@ describe('buildVisitHistory', () => {
     expect(buildVisitHistory(questionnaire, reservation, [c], questionnaires, [])).toEqual({ status: 'first' })
   })
 
-  it('本人確認が必要な問診や、顧客が見つからない問診は判断しない', () => {
+  it('本人確認が必要な問診や、顧客が見つからない問診は判断せず、理由を分ける', () => {
     expect(buildVisitHistory(
       { ...questionnaire, staffReviewStatus: '要対応', staffReviewNotes: '候補が複数あります' },
       reservation, [customer({ visitCount: 5 })], [], [],
-    )).toEqual({ status: 'unconfirmed' })
+    )).toEqual({ status: 'unconfirmed', reason: 'needs_review' })
     expect(buildVisitHistory({ ...questionnaire, customerId: '' }, reservation, [customer()], [], []))
-      .toEqual({ status: 'unconfirmed' })
-    expect(buildVisitHistory(questionnaire, reservation, [], [], [])).toEqual({ status: 'unconfirmed' })
+      .toEqual({ status: 'unconfirmed', reason: 'not_linked' })
+    expect(buildVisitHistory(questionnaire, reservation, [], [], []))
+      .toEqual({ status: 'unconfirmed', reason: 'not_linked' })
+  })
+
+  it('同じ日の別の予約で先に受付していれば、その日を前回のダイブ日にする', () => {
+    const c = customer({ visitCount: 1, countedReservationIds: '["R-am"]', lastVisit: '2026-12-07' })
+    const roster = [{ customerId: 'C-1', reservationId: 'R-am', diveDate: '2026-12-07' }]
+    expect(buildVisitHistory(questionnaire, reservation, [c], [], roster)).toEqual({
+      status: 'returning', pastVisits: 1, previousDiveDate: '2026-12-07',
+    })
   })
 })

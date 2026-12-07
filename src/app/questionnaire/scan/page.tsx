@@ -13,6 +13,8 @@ import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth } from '@/lib/authContext'
 import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
 import type { VisitHistory } from '@/lib/visitHistory'
+
+type VisitHistoryView = VisitHistory | { status: 'forbidden' }
 import type { QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
@@ -49,7 +51,7 @@ function ScanContent() {
   const [adding, setAdding] = useState(false)
   const [inboxRevision, setInboxRevision] = useState(0)
   /** 表示中の問診の初回／再来店（Issue #96）。読込中・取得できないときは null */
-  const [visitHistory, setVisitHistory] = useState<VisitHistory | null>(null)
+  const [visitHistory, setVisitHistory] = useState<VisitHistoryView | null>(null)
   const [checkInMethod, setCheckInMethod] = useState<'QR読取' | '手動照合'>(
     '手動照合'
   )
@@ -454,14 +456,15 @@ function ScanContent() {
   )
 }
 /** 初回／再来店の表示（Issue #96）。来店回数は今回の受付を含まない */
-function VisitHistoryLine({ history }: { history: VisitHistory | null }) {
+function VisitHistoryLine({ history }: { history: VisitHistoryView | null }) {
   if (!history) return null
-  if (history.status === 'unconfirmed') {
-    return (
-      <p className="px-4 py-2 text-sm bg-gray-50 border-b text-gray-600">
-        来店履歴：顧客台帳への紐付け（本人確認）後に表示します
-      </p>
-    )
+  if (history.status === 'forbidden' || history.status === 'unconfirmed') {
+    const message = history.status === 'forbidden'
+      ? '来店履歴：顧客台帳の閲覧権限がないため表示できません'
+      : history.reason === 'needs_review'
+        ? '来店履歴：詳細画面で本人確認し、顧客台帳へ反映すると表示します'
+        : '来店履歴：この問診は顧客台帳に紐付いていないため表示できません'
+    return <p className="px-4 py-2 text-sm bg-gray-50 border-b text-gray-600">{message}</p>
   }
   if (history.status === 'first') {
     return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildReservationProgress, isProgressComplete } from '../reservationProgress'
+import { buildReservationProgress, isProgressComplete, isProgressOver } from '../reservationProgress'
 
 const reservations = [
   { id: 'R-1', guestCount: 3 },
@@ -53,5 +53,15 @@ describe('isProgressComplete', () => {
     [1, 0, true],
   ])('%i / %i 人 → %s', (count, guestCount, expected) => {
     expect(isProgressComplete(count, guestCount)).toBe(expected)
+  })
+})
+
+describe('isProgressOver', () => {
+  it.each([
+    [3, 2, true],
+    [2, 2, false],
+    [1, 0, false],
+  ])('%i / %i 人 → %s', (count, guestCount, expected) => {
+    expect(isProgressOver(count, guestCount)).toBe(expected)
   })
 })

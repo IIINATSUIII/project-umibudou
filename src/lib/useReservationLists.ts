@@ -8,7 +8,7 @@ import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 /**
  * ダッシュボード・予約管理で共通の予約／問診一覧（Issue #68）。
  * 客側フォームからの申し込みを自動反映する（30秒ごと＋タブ表示・ウィンドウ復帰時。失敗時は間隔を伸ばす）。
- * withRoster のときは名簿も読み、予約ごとの受付人数に使う（Issue #96）。名簿を読まない（権限がない）ときは null。
+ * withRoster のときは名簿も読み、予約ごとの受付人数に使う（Issue #96）。名簿を読まない・まだ読めていないときは null。
  */
 export function useReservationLists(enabled: boolean, { withRoster = false }: { withRoster?: boolean } = {}) {
   const [reservations, setReservations] = useState<Reservation[]>([])
