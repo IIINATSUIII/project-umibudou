@@ -10,6 +10,11 @@ const mock = vi.hoisted(() => ({
   getStaffUserById: vi.fn(),
 }))
 
+vi.mock('qrcode.react', () => ({
+  QRCodeSVG: ({ value, size }: { value: string; size?: number }) => (
+    <svg data-testid="questionnaire-qr" data-value={value} width={size} />
+  ),
+}))
 vi.mock('@/lib/dataStore', () => ({
   store: {
     getReservations: vi.fn(),
@@ -104,36 +109,43 @@ describe('POST /api/reservations — 問診票トークン返却（#142）', () 
     })
   })
 
-  it('新規予約フォーム経由でも問診不可ステータス（STS-04 キャンセル）ではトークンを返さない', async () => {
-    mock.createReservation.mockResolvedValue({
-      id: 'R-20990101-cancel-uuid',
-      diveDate: '2099-01-01',
-      status: 'STS-04',
-      questionnaireToken: 'tok_should_not_expose',
-      questionnaireTokenExpiresAt: '2099-01-01T15:00:00.000Z',
-    })
-
-    const res = await POST(
-      postJson({
-        guestName: '山田 太郎',
-        guestPhone: '090-1234-5678',
-        guestEmail: 'taro@example.com',
-        diveDate: '2099-01-01',
-        timeSlot: 'morning',
-        courseId: 'CRS-001',
-        guestCount: 2,
-        channel: 'phone',
-        status: 'STS-04',
+  it.each([
+    ['STS-04 キャンセル', '2099-01-01', 'STS-04', '2099-01-01T15:00:00.000Z'],
+    ['STS-06 返金済', '2099-01-01', 'STS-06', '2099-01-01T15:00:00.000Z'],
+    ['過去日の予約', '2020-01-01', 'STS-03', '2020-01-01T15:00:00.000Z'],
+  ])(
+    '新規予約フォーム経由でも %s ではトークンを返さない',
+    async (_label, diveDate, status, expiresAt) => {
+      mock.createReservation.mockResolvedValue({
+        id: 'R-excluded-uuid',
+        diveDate,
+        status,
+        questionnaireToken: 'tok_should_not_expose',
+        questionnaireTokenExpiresAt: expiresAt,
       })
-    )
 
-    expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('no-store')
-    expect(await res.json()).toEqual({
-      ok: true,
-      id: 'R-20990101-cancel-uuid',
-    })
-  })
+      const res = await POST(
+        postJson({
+          guestName: '山田 太郎',
+          guestPhone: '090-1234-5678',
+          guestEmail: 'taro@example.com',
+          diveDate,
+          timeSlot: 'morning',
+          courseId: 'CRS-001',
+          guestCount: 2,
+          channel: 'phone',
+          status,
+        })
+      )
+
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      expect(await res.json()).toEqual({
+        ok: true,
+        id: 'R-excluded-uuid',
+      })
+    }
+  )
 
   it('レガシー形式（時刻指定）の作成でも no-store で保存値と一致するトークンを返す', async () => {
     mock.generateReservationId.mockResolvedValue('R-20990102-legacy-uuid')
@@ -248,7 +260,8 @@ describe('StaffReservationComplete（#142）', () => {
     expect(html).toContain('href="/questionnaire/tok%2Ba%2Fb%3Fc%23d"')
     expect(html).toContain('問診票を回答する')
     expect(html).toContain('問診URLをコピー')
-    expect(html).toContain('<svg')
+    expect(html).toContain('data-testid="questionnaire-qr"')
+    expect(html).toContain('data-value="https://example.com/questionnaire/tok%2Ba%2Fb%3Fc%23d"')
     expect(html).toContain('href="/reservations"')
     expect(html).toContain('予約一覧へ戻る')
     expect(html).toContain('続けて予約を登録する')
@@ -272,7 +285,7 @@ describe('StaffReservationComplete（#142）', () => {
     )
 
     expect(html).toContain('href="/questionnaire/tok_ssr_123"')
-    expect(html).not.toContain('width="168"')
+    expect(html).not.toContain('data-testid="questionnaire-qr"')
     expect(html).toContain('disabled=""')
   })
 
@@ -297,6 +310,7 @@ describe('StaffReservationComplete（#142）', () => {
     expect(html).not.toContain('href="/questionnaire/tok_expired_123"')
     expect(html).not.toContain('問診票を回答する')
     expect(html).not.toContain('問診URLをコピー')
+    expect(html).not.toContain('data-testid="questionnaire-qr"')
     expect(html).toContain('ダイブ日を過ぎているため、問診票URLは有効期限切れです。')
     expect(html).not.toContain('再発行')
     expect(html).toContain('href="/reservations"')
@@ -330,7 +344,7 @@ describe('StaffReservationComplete（#142）', () => {
 
     expect(html).not.toContain('問診票を回答する')
     expect(html).not.toContain('問診URLをコピー')
-    expect(html).not.toContain('width="168"')
+    expect(html).not.toContain('data-testid="questionnaire-qr"')
     expect(html).toContain('未発行または利用できない状態')
   })
 })

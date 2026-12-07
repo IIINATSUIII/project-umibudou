@@ -46,14 +46,16 @@ export default function StaffReservationComplete({
 }) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
-  const [origin, setOrigin] = useState(initialOrigin ?? '')
+  const [clientOrigin, setClientOrigin] = useState('')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (!initialOrigin && typeof window !== 'undefined') {
-      setOrigin(window.location.origin)
+      setClientOrigin(window.location.origin)
     }
   }, [initialOrigin])
+
+  const origin = initialOrigin || clientOrigin
 
   useEffect(() => {
     return () => {
