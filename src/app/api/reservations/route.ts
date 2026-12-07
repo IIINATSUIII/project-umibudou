@@ -24,7 +24,11 @@ import {
   isCancellableReservationStatus,
 } from '@/lib/reservationStatus'
 import { cancellationReasonFromRequest, hasPendingCancellationRequest } from '@/lib/cancellationRequest'
-import { generateQuestionnaireToken, getQuestionnaireExpiry } from '@/lib/questionnaireToken'
+import {
+  generateQuestionnaireToken,
+  getQuestionnaireExpiry,
+  isQuestionnaireUrlValid,
+} from '@/lib/questionnaireToken'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
@@ -82,11 +86,16 @@ export async function POST(req: NextRequest) {
         ...validation.data,
         status: validation.data.status ?? CONFIRMED_STATUS_ID,
       })
+      const questionnaireFields = isQuestionnaireUrlValid(reservation)
+        ? {
+            questionnaireToken: reservation.questionnaireToken,
+            questionnaireTokenExpiresAt: reservation.questionnaireTokenExpiresAt,
+          }
+        : {}
       return staffJson({
         ok: true,
         id: reservation.id,
-        questionnaireToken: reservation.questionnaireToken,
-        questionnaireTokenExpiresAt: reservation.questionnaireTokenExpiresAt,
+        ...questionnaireFields,
       })
     }
 
@@ -137,11 +146,16 @@ export async function POST(req: NextRequest) {
     }
     const reservation = normalizeReservationInput(input)
     const saved = await withStoreWriteLock(() => store.addReservation(reservation))
+    const questionnaireFields = isQuestionnaireUrlValid(saved)
+      ? {
+          questionnaireToken: saved.questionnaireToken,
+          questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
+        }
+      : {}
     return staffJson({
       ok: true,
       id: saved.id,
-      questionnaireToken: saved.questionnaireToken,
-      questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
+      ...questionnaireFields,
     })
   } catch (err) {
     if (err instanceof ReservationValidationError) {

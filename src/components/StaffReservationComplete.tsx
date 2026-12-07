@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { QRCodeSVG } from 'qrcode.react'
 import { CheckCircle2, ClipboardList, Copy, Check, Plus, ArrowLeft } from 'lucide-react'
@@ -16,31 +16,63 @@ export type StaffCreatedReservation = {
   questionnaireTokenExpiresAt?: string
 }
 
-function isTokenActive(token?: string, expiresAt?: string, now = Date.now()): boolean {
+function isDiveDateExpired(diveDate: string, now = Date.now()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(diveDate)) return false
+  const expiry = Date.parse(`${diveDate}T00:00:00+09:00`) + 86400000
+  return Number.isFinite(expiry) && expiry <= now
+}
+
+function isTokenActive(
+  token?: string,
+  expiresAt?: string,
+  diveDate?: string,
+  now = Date.now()
+): boolean {
   if (!token || !expiresAt) return false
   const expiry = Date.parse(expiresAt)
-  return Number.isFinite(expiry) && expiry > now
+  if (!Number.isFinite(expiry) || expiry <= now) return false
+  if (diveDate && isDiveDateExpired(diveDate, now)) return false
+  return true
 }
 
 export default function StaffReservationComplete({
   reservation,
   onCreateAnother,
+  origin: initialOrigin,
 }: {
   reservation: StaffCreatedReservation
   onCreateAnother: () => void
+  origin?: string
 }) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const [origin, setOrigin] = useState(initialOrigin ?? '')
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  useEffect(() => {
+    if (!initialOrigin && typeof window !== 'undefined') {
+      setOrigin(window.location.origin)
+    }
+  }, [initialOrigin])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
+  const diveDateExpired = isDiveDateExpired(reservation.diveDate)
   const hasValidToken = isTokenActive(
     reservation.questionnaireToken,
-    reservation.questionnaireTokenExpiresAt
+    reservation.questionnaireTokenExpiresAt,
+    reservation.diveDate
   )
   const questionnairePath = hasValidToken
     ? `/questionnaire/${encodeURIComponent(reservation.questionnaireToken!)}`
     : ''
-  const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  const questionnaireUrl = questionnairePath ? `${origin}${questionnairePath}` : ''
+  const questionnaireUrl = origin && questionnairePath ? `${origin}${questionnairePath}` : ''
 
   async function handleCopy() {
     if (!questionnaireUrl) return
@@ -48,7 +80,13 @@ export default function StaffReservationComplete({
     try {
       await navigator.clipboard.writeText(questionnaireUrl)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2500)
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false)
+        copyTimerRef.current = null
+      }, 2500)
     } catch {
       setCopyError('URLをコピーできませんでした。問診票リンクから直接開いてください。')
     }
@@ -89,11 +127,13 @@ export default function StaffReservationComplete({
 
         {hasValidToken ? (
           <div className="border-t border-gray-200 pt-4 space-y-3 text-center">
-            <div className="inline-block rounded-lg bg-white p-3 border border-gray-200">
-              <QRCodeSVG value={questionnaireUrl} size={168} includeMargin />
-            </div>
+            {questionnaireUrl && (
+              <div className="inline-block rounded-lg bg-white p-3 border border-gray-200">
+                <QRCodeSVG value={questionnaireUrl} size={168} includeMargin />
+              </div>
+            )}
             <p className="text-xs text-gray-500 leading-relaxed">
-              このQRコード・URLから問診票を回答できます。問診票の提出により顧客台帳へ自動反映されます。
+              このQRコード・URLから問診票を回答できます。問診票の提出後、顧客台帳へ反映（要確認の場合は本人確認待ちとして登録）されます。
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
               <Link
@@ -106,7 +146,8 @@ export default function StaffReservationComplete({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 border border-gray-300 bg-white text-gray-700 py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+                disabled={!questionnaireUrl}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 border border-gray-300 bg-white text-gray-700 py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors disabled:opacity-50"
               >
                 {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
                 <span>{copied ? 'URLをコピーしました' : '問診URLをコピー'}</span>
@@ -121,7 +162,9 @@ export default function StaffReservationComplete({
         ) : (
           <div className="border-t border-gray-200 pt-3">
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              問診票URLは有効期限切れまたは未発行のため、この画面からは開けません。必要に応じて予約一覧から再発行してください。
+              {diveDateExpired
+                ? 'ダイブ日を過ぎているため、問診票URLは有効期限切れです。'
+                : '問診票URLが未発行または利用できない状態です。必要に応じて予約一覧から発行してください。'}
             </p>
           </div>
         )}

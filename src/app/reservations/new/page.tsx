@@ -63,6 +63,7 @@ function NewReservationContent() {
     setForm(createInitialForm())
     setError('')
     setFieldErrors({})
+    window.scrollTo(0, 0)
   }
 
   async function handleSubmit(e: React.FormEvent) {
