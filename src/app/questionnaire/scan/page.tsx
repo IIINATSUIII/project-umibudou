@@ -11,7 +11,8 @@ import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth } from '@/lib/authContext'
-import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations } from '@/lib/api'
+import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
+import type { VisitHistory } from '@/lib/visitHistory'
 import type { QuestionnaireData, Reservation } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
@@ -47,6 +48,8 @@ function ScanContent() {
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
   const [inboxRevision, setInboxRevision] = useState(0)
+  /** 表示中の問診の初回／再来店（Issue #96）。読込中・取得できないときは null */
+  const [visitHistory, setVisitHistory] = useState<VisitHistory | null>(null)
   const [checkInMethod, setCheckInMethod] = useState<'QR読取' | '手動照合'>(
     '手動照合'
   )
@@ -219,6 +222,20 @@ function ScanContent() {
   }, [cameraOn, lookup])
   useEffect(() => () => stopCamera(), [])
 
+  // 照合できた問診の顧客の来店履歴を読む。別の問診に切り替わったら古い結果は捨てる
+  const resultId = result?.id
+  const resultCustomerId = result?.customerId
+  const resultReviewStatus = result?.staffReviewStatus
+  useEffect(() => {
+    setVisitHistory(null)
+    if (!resultId) return
+    let active = true
+    fetchVisitHistory(resultId)
+      .then((history) => { if (active) setVisitHistory(history) })
+      .catch(() => undefined)
+    return () => { active = false }
+  }, [resultId, resultCustomerId, resultReviewStatus])
+
   function manualSearch(e: React.FormEvent) {
     e.preventDefault()
     lookupSequenceRef.current++
@@ -389,6 +406,7 @@ function ScanContent() {
                   {result.lastNameKana} {result.firstNameKana}
                 </p>
               </div>
+              <VisitHistoryLine history={visitHistory} />
               <div className="p-4 space-y-2 text-sm">
                 <p>予約コース：{reservation?.courseName ?? '-'}</p>
                 <p>
@@ -435,6 +453,33 @@ function ScanContent() {
     </div>
   )
 }
+/** 初回／再来店の表示（Issue #96）。来店回数は今回の受付を含まない */
+function VisitHistoryLine({ history }: { history: VisitHistory | null }) {
+  if (!history) return null
+  if (history.status === 'unconfirmed') {
+    return (
+      <p className="px-4 py-2 text-sm bg-gray-50 border-b text-gray-600">
+        来店履歴：顧客台帳への紐付け（本人確認）後に表示します
+      </p>
+    )
+  }
+  if (history.status === 'first') {
+    return (
+      <p className="px-4 py-2 text-sm bg-sky-50 border-b text-sky-900">
+        <span className="font-bold">🔰 初回のご来店</span>
+      </p>
+    )
+  }
+  return (
+    <p className="px-4 py-2 text-sm bg-emerald-50 border-b text-emerald-900">
+      <span className="font-bold">🔁 再来店（{history.pastVisits + 1}回目）</span>
+      <span className="ml-2">
+        前回のダイブ：{history.previousDiveDate ? history.previousDiveDate.replaceAll('-', '/') : '記録なし'}
+      </span>
+    </p>
+  )
+}
+
 /** 名簿追加（受付）で来店回数がどうなるかの案内（Issue #96、docs/13） */
 function visitCountGuide(questionnaire: QuestionnaireData): string {
   if (isAutoLinkedProfileReview(questionnaire)) {
