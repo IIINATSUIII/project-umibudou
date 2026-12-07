@@ -13,9 +13,14 @@ import { changedCustomerFields } from '@/lib/customerEdit'
 import { MSG } from '@/lib/messages'
 import {
   C_CARD_TYPES,
+  GENDER_OPTIONS,
   findDuplicateEmailCustomers,
+  genderLabel,
+  normalizeBirthDateInput,
+  normalizePostalCode,
   validateCustomerUpdate,
   type CustomerFieldErrors,
+  type CustomerGender,
 } from '@/lib/customerValidation'
 import type { Customer, QuestionnaireReservationLink, Reservation } from '@/types'
 
@@ -31,6 +36,13 @@ interface ProfileForm {
   cCardType: string
   totalDives: string
   healthNotes: string
+  birthDate: string
+  gender: CustomerGender
+  postalCode: string
+  address: string
+  emergencyName: string
+  emergencyRelation: string
+  emergencyPhone: string
 }
 
 function toForm(c: Customer): ProfileForm {
@@ -45,6 +57,14 @@ function toForm(c: Customer): ProfileForm {
     cCardType: c.cCardType,
     totalDives: c.totalDives == null ? '' : String(c.totalDives),
     healthNotes: c.healthNotes,
+    // 旧データの「1990/1/1」なども日付入力欄に出せる形にそろえる
+    birthDate: normalizeBirthDateInput(c.birthDate ?? ''),
+    gender: GENDER_OPTIONS.some((o) => o.value === c.gender) ? (c.gender as CustomerGender) : 'undisclosed',
+    postalCode: c.postalCode ?? '',
+    address: c.address ?? '',
+    emergencyName: c.emergencyName ?? '',
+    emergencyRelation: c.emergencyRelation ?? '',
+    emergencyPhone: c.emergencyPhone ?? '',
   }
 }
 
@@ -61,6 +81,13 @@ function toValues(f: ProfileForm): Partial<Customer> {
     cCardType: f.hasCCard ? f.cCardType : '',
     totalDives: f.totalDives.trim() === '' ? null : Number(f.totalDives),
     healthNotes: f.healthNotes.trim(),
+    birthDate: normalizeBirthDateInput(f.birthDate),
+    gender: f.gender,
+    postalCode: normalizePostalCode(f.postalCode),
+    address: f.address.trim(),
+    emergencyName: f.emergencyName.trim(),
+    emergencyRelation: f.emergencyRelation.trim(),
+    emergencyPhone: f.emergencyPhone.trim(),
   }
 }
 
@@ -485,6 +512,29 @@ function CustomerDetailContent() {
                     placeholder="イチロウ"
                   />
                 </Field>
+                <Field label="生年月日" error={fieldErrors.birthDate}>
+                  <input
+                    disabled={saving}
+                    type="date"
+                    value={form.birthDate}
+                    onChange={(e) => setForm({ ...form, birthDate: e.target.value })}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+                <Field label="性別" error={fieldErrors.gender}>
+                  <select
+                    disabled={saving}
+                    value={form.gender}
+                    onChange={(e) => setForm({ ...form, gender: e.target.value as CustomerGender })}
+                    className={INPUT_CLASS}
+                  >
+                    {GENDER_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
 
               <Field label="電話番号" error={fieldErrors.phone}>
@@ -514,6 +564,61 @@ function CustomerDetailContent() {
                     ⚠️ {duplicateEmailCustomers.map((c) => `${c.id}（${c.lastName} ${c.firstName}）`).join('・')} と同じメールアドレスです。家族の共有メールなど別人の場合はこのまま保存できます。
                   </p>
                 )}
+              </Field>
+
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="郵便番号" error={fieldErrors.postalCode}>
+                  <input
+                    disabled={saving}
+                    value={form.postalCode}
+                    onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
+                    inputMode="numeric"
+                    className={INPUT_CLASS}
+                    placeholder="900-0000"
+                  />
+                </Field>
+                <div className="col-span-2">
+                  <Field label="住所" error={fieldErrors.address}>
+                    <input
+                      disabled={saving}
+                      value={form.address}
+                      onChange={(e) => setForm({ ...form, address: e.target.value })}
+                      className={INPUT_CLASS}
+                    />
+                  </Field>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <Field label="緊急連絡先氏名" error={fieldErrors.emergencyName}>
+                    <input
+                      disabled={saving}
+                      value={form.emergencyName}
+                      onChange={(e) => setForm({ ...form, emergencyName: e.target.value })}
+                      className={INPUT_CLASS}
+                    />
+                  </Field>
+                </div>
+                <Field label="続柄" error={fieldErrors.emergencyRelation}>
+                  <input
+                    disabled={saving}
+                    value={form.emergencyRelation}
+                    onChange={(e) => setForm({ ...form, emergencyRelation: e.target.value })}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+              </div>
+              <Field label="緊急連絡先電話番号" error={fieldErrors.emergencyPhone}>
+                <input
+                  disabled={saving}
+                  value={form.emergencyPhone}
+                  onChange={(e) => setForm({ ...form, emergencyPhone: e.target.value })}
+                  type="tel"
+                  inputMode="tel"
+                  className={INPUT_CLASS}
+                  placeholder="090-1234-5678"
+                />
               </Field>
 
               <label className="flex items-center gap-2 text-sm text-gray-700">
@@ -632,6 +737,26 @@ function CustomerDetailContent() {
                   )}
                 </span>
               </div>
+              {[
+                ['生年月日', customer.birthDate],
+                ['性別', customer.gender && customer.gender !== 'undisclosed' ? genderLabel(customer.gender) : ''],
+                ['住所', [customer.postalCode && `〒${customer.postalCode}`, customer.address].filter(Boolean).join(' ')],
+                [
+                  '緊急連絡先',
+                  [
+                    customer.emergencyName,
+                    customer.emergencyRelation && `（${customer.emergencyRelation}）`,
+                    customer.emergencyPhone && ` ${customer.emergencyPhone}`,
+                  ].filter(Boolean).join(''),
+                ],
+              ].map(([label, value]) => (
+                <div key={label} className="flex items-start gap-2">
+                  <span className="text-xs text-gray-500 w-24 shrink-0 pt-0.5">{label}</span>
+                  <span className="text-sm text-gray-800 break-all">
+                    {value || <span className="text-gray-400">未登録</span>}
+                  </span>
+                </div>
+              ))}
               <div className="flex items-center gap-2">
                 <span className="text-xs text-gray-500 w-24 shrink-0">
                   最終更新

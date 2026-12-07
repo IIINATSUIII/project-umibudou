@@ -5,6 +5,7 @@
  */
 
 import type { Customer } from '@/types'
+import { normalizeVisitDate } from './customerLedger'
 
 /** 画面から編集できる列。ここに無いキーは PATCH で無視する（ID・来店回数などは自動更新項目） */
 export const EDITABLE_CUSTOMER_FIELDS = [
@@ -19,6 +20,13 @@ export const EDITABLE_CUSTOMER_FIELDS = [
   'totalDives',
   'healthNotes',
   'guideNotes',
+  'birthDate',
+  'gender',
+  'postalCode',
+  'address',
+  'emergencyName',
+  'emergencyRelation',
+  'emergencyPhone',
 ] as const
 
 export type EditableCustomerField = (typeof EDITABLE_CUSTOMER_FIELDS)[number]
@@ -29,9 +37,42 @@ export const C_CARD_TYPES = ['OW', 'AOW', 'Rescue', 'DM', 'Inst'] as const
 /** フィールド名 → エラーメッセージ */
 export type CustomerFieldErrors = Partial<Record<EditableCustomerField, string>>
 
+/** 性別の選択肢。undisclosed は「未入力」（問診の unanswered は本人が「回答しない」を選んだもの） */
+export const GENDER_OPTIONS = [
+  { value: 'undisclosed', label: '未入力' },
+  { value: 'male', label: '男性' },
+  { value: 'female', label: '女性' },
+  { value: 'other', label: 'その他' },
+  { value: 'unanswered', label: '回答しない' },
+] as const
+
+export type CustomerGender = (typeof GENDER_OPTIONS)[number]['value']
+
+const GENDER_VALUES: readonly string[] = GENDER_OPTIONS.map((option) => option.value)
+
+/** 画面表示用の性別ラベル。未設定・不明な値は「未入力」 */
+export function genderLabel(value: unknown): string {
+  return GENDER_OPTIONS.find((option) => option.value === value)?.label ?? '未入力'
+}
+
 const KANA_RE = /^[ァ-ヶー・　\s]+$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PHONE_RE = /^[0-9-]+$/
+const POSTAL_RE = /^\d{3}-\d{4}$/
+
+/**
+ * 郵便番号を「000-0000」にそろえる（全角・ハイフンなしの入力も受け付ける）。
+ * 7桁にならない値はそのまま返し、検証でエラーにする。
+ */
+export function normalizePostalCode(value: string): string {
+  const digits = value.normalize('NFKC').replace(/[\s\-‐‑‒–—ー−]/g, '')
+  return /^\d{7}$/.test(digits) ? `${digits.slice(0, 3)}-${digits.slice(3)}` : value.trim()
+}
+
+/** 生年月日を YYYY-MM-DD にそろえる。読めない値はそのまま返し、検証でエラーにする */
+export function normalizeBirthDateInput(value: string): string {
+  return normalizeVisitDate(value) || value.trim()
+}
 
 /** メールアドレスの形式判定（顧客情報編集・顧客自動登録で共用） */
 export function isValidEmail(value: string): boolean {
@@ -73,6 +114,13 @@ const LABEL: Record<EditableCustomerField, string> = {
   totalDives: '総ダイビング本数',
   healthNotes: '備考・アレルギー',
   guideNotes: 'ガイドメモ',
+  birthDate: '生年月日',
+  gender: '性別',
+  postalCode: '郵便番号',
+  address: '住所',
+  emergencyName: '緊急連絡先氏名',
+  emergencyRelation: '続柄',
+  emergencyPhone: '緊急連絡先電話番号',
 }
 
 /** body から編集可能な列だけを取り出す（型・前後空白も整える） */
@@ -83,6 +131,8 @@ export function pickEditableFields(body: Record<string, unknown>): Partial<Custo
     const value = body[key]
     if (key === 'hasCCard') delta[key] = value === true || value === 'true'
     else if (key === 'totalDives') delta[key] = typeof value === 'number' ? value : Number(value)
+    else if (key === 'postalCode' && typeof value === 'string') delta[key] = normalizePostalCode(value)
+    else if (key === 'birthDate' && typeof value === 'string') delta[key] = normalizeBirthDateInput(value)
     else delta[key] = typeof value === 'string' ? value.trim() : value
   }
   return delta as Partial<Customer>
@@ -116,7 +166,8 @@ function maxLength(
 export function validateCustomerUpdate(
   delta: Partial<Customer>,
   current: Customer,
-  others: Customer[] = []
+  others: Customer[] = [],
+  now: Date = new Date()
 ): CustomerFieldErrors {
   const errors: CustomerFieldErrors = {}
   const merged = { ...current, ...delta }
@@ -172,5 +223,34 @@ export function validateCustomerUpdate(
   if (delta.healthNotes !== undefined) maxLength(errors, 'healthNotes', delta.healthNotes, 1000)
   if (delta.guideNotes !== undefined) maxLength(errors, 'guideNotes', delta.guideNotes, 1000)
 
+  // 以下は任意項目。空欄は「未登録」として許容し、入力がある場合だけ形式を確かめる
+  if (delta.birthDate) {
+    const normalized = normalizeVisitDate(delta.birthDate)
+    if (!normalized) errors.birthDate = '生年月日は正しい日付で入力してください。'
+    else if (normalized > todayInTokyo(now) || normalized < '1900-01-01') {
+      errors.birthDate = '生年月日は1900年以降、今日までの日付で入力してください。'
+    }
+  }
+  if (delta.gender !== undefined && !GENDER_VALUES.includes(delta.gender)) {
+    errors.gender = '性別は選択肢から選んでください。'
+  }
+  if (delta.postalCode && !POSTAL_RE.test(delta.postalCode)) {
+    errors.postalCode = '郵便番号は7桁（000-0000）で入力してください。'
+  }
+  if (delta.address !== undefined) maxLength(errors, 'address', delta.address, 200)
+  if (delta.emergencyName !== undefined) maxLength(errors, 'emergencyName', delta.emergencyName, 50)
+  if (delta.emergencyRelation !== undefined) maxLength(errors, 'emergencyRelation', delta.emergencyRelation, 20)
+  if (delta.emergencyPhone) {
+    const digits = delta.emergencyPhone.replace(/-/g, '')
+    if (!PHONE_RE.test(delta.emergencyPhone) || digits.length < 10 || digits.length > 11) {
+      errors.emergencyPhone = '緊急連絡先電話番号は数字とハイフンで10〜11桁で入力してください。'
+    }
+  }
+
   return errors
+}
+
+/** 今日の日付（YYYY-MM-DD、日本時間） */
+function todayInTokyo(now: Date): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(now)
 }

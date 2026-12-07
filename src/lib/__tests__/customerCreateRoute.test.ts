@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { Customer } from '@/types'
 
@@ -100,6 +100,47 @@ it('別人と確認して confirmDuplicate で再送すると登録する', asyn
 
   expect(response.status).toBe(201)
   expect(mock.addCustomer).toHaveBeenCalledWith(expect.objectContaining({ firstName: '花子', phone: '090-1111-2222' }))
+})
+
+it('生年月日がなくても、氏名が一致する顧客がいれば 409 で確認を求める', async () => {
+  const response = await POST(post({ lastName: '山田', firstName: '太郎', phone: '080-9999-0000' }))
+  expect(response.status).toBe(409)
+  expect((await response.json()).candidates).toEqual([expect.objectContaining({ id: 'C-1', reasons: '氏名が一致' })])
+  expect(mock.addCustomer).not.toHaveBeenCalled()
+})
+
+it('壊れた JSON の本文は 500 ではなく 400 で返す', async () => {
+  const req = new NextRequest('http://localhost/api/customers', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{',
+  })
+  const response = await POST(req)
+  expect(response.status).toBe(400)
+  expect((await response.json()).error).toBe('INVALID_REQUEST')
+})
+
+describe('照合と追加を1回で行えるストア（PostgreSQL）', () => {
+  it('ストアのトランザクション内で照合して追加し、共有ロックは使わない', async () => {
+    const addCustomerUnlessDuplicate = vi.fn(async (customer: Customer, find: (all: Customer[]) => unknown[]) => {
+      const candidates = find([existing])
+      return candidates.length ? { status: 'duplicate' as const, candidates } : { status: 'created' as const }
+    })
+    const { store } = await import('@/lib/dataStore')
+    Object.assign(store, { addCustomerUnlessDuplicate })
+    try {
+      const duplicate = await POST(post({ lastName: '山田', firstName: '花子', phone: '090-1111-2222' }))
+      expect(duplicate.status).toBe(409)
+      const created = await POST(post({ lastName: '佐藤', firstName: '一郎', phone: '080-3333-4444' }))
+      expect(created.status).toBe(201)
+      expect(addCustomerUnlessDuplicate).toHaveBeenCalledTimes(2)
+      expect(addCustomerUnlessDuplicate.mock.calls[1][0]).toMatchObject({ lastName: '佐藤', visitCount: 0 })
+      expect(mock.lock).not.toHaveBeenCalled()
+      expect(mock.addCustomer).not.toHaveBeenCalled()
+    } finally {
+      delete (store as { addCustomerUnlessDuplicate?: unknown }).addCustomerUnlessDuplicate
+    }
+  })
 })
 
 it('統合済みの顧客は重複候補にしない', async () => {

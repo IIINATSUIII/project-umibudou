@@ -11,11 +11,12 @@ import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
 import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 import {
   buildNewCustomer,
-  newCustomerMatchSource,
+  findRegistrationCandidates,
   pickNewCustomerFields,
   validateNewCustomer,
 } from '@/lib/customerCreation'
-import { describeReasons, findCustomerCandidates } from '@/lib/customerMatching'
+import { describeReasons } from '@/lib/customerMatching'
+import type { Customer } from '@/types'
 import { nextCustomerId } from '@/lib/customerRegistration'
 
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,12 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response
 
   try {
-    const body = (await req.json()) as unknown
+    let body: unknown
+    try {
+      body = await req.json()
+    } catch {
+      body = undefined
+    }
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return staffJson(
         { error: 'INVALID_REQUEST', message: '登録内容が指定されていません。' },
@@ -72,39 +78,46 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    return await withStoreWriteLock(async () => {
-      const all = await store.getCustomers()
-      if (values.confirmDuplicate !== true) {
-        const candidates = findCustomerCandidates(all, newCustomerMatchSource(input))
-        if (candidates.length > 0) {
-          return staffJson(
-            {
-              error: 'DUPLICATE_CANDIDATES',
-              message: '同一人物の可能性がある顧客が登録されています。',
-              candidates: candidates.slice(0, 10).map(({ customer, reasons }) => ({
-                id: customer.id,
-                lastName: customer.lastName,
-                firstName: customer.firstName,
-                lastNameKana: customer.lastNameKana,
-                firstNameKana: customer.firstNameKana,
-                birthDate: customer.birthDate ?? '',
-                phone: customer.phone,
-                email: customer.email,
-                reasons: describeReasons(reasons),
-              })),
-            },
-            { status: 409 }
-          )
-        }
-      }
+    // スタッフが別人と確認して再送した場合は照合しない
+    const findDuplicates = (customers: Customer[]) =>
+      values.confirmDuplicate === true ? [] : findRegistrationCandidates(customers, input)
+    const customer = buildNewCustomer(input, nextCustomerId([]), new Date().toISOString())
 
-      const customer = buildNewCustomer(input, nextCustomerId(all), new Date().toISOString())
-      await store.addCustomer(customer)
+    // 照合と保存の間に他の登録が割り込まないようにする。
+    // PostgreSQL はトランザクション内のロックで、JSON・Sheets は共有の書き込みロックで直列化する
+    const result = store.addCustomerUnlessDuplicate
+      ? await store.addCustomerUnlessDuplicate(customer, findDuplicates)
+      : await withStoreWriteLock(async () => {
+          const candidates = findDuplicates(await store.getCustomers())
+          if (candidates.length > 0) return { status: 'duplicate' as const, candidates }
+          await store.addCustomer(customer)
+          return { status: 'created' as const }
+        })
+
+    if (result.status === 'duplicate') {
       return staffJson(
-        { ok: true, message: '顧客を登録しました。', customer },
-        { status: 201 }
+        {
+          error: 'DUPLICATE_CANDIDATES',
+          message: '同一人物の可能性がある顧客が登録されています。',
+          candidates: result.candidates.slice(0, 10).map(({ customer: c, reasons }) => ({
+            id: c.id,
+            lastName: c.lastName,
+            firstName: c.firstName,
+            lastNameKana: c.lastNameKana,
+            firstNameKana: c.firstNameKana,
+            birthDate: c.birthDate ?? '',
+            phone: c.phone,
+            email: c.email,
+            reasons: describeReasons(reasons),
+          })),
+        },
+        { status: 409 }
       )
-    })
+    }
+    return staffJson(
+      { ok: true, message: '顧客を登録しました。', customer },
+      { status: 201 }
+    )
   } catch (err) {
     console.error('[POST /api/customers]', err)
     if (err instanceof StoreBusyError)

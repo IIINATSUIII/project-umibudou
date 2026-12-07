@@ -8,14 +8,13 @@ import PermissionGuard from '@/components/PermissionGuard'
 import { createCustomer, type DuplicateCustomerCandidate } from '@/lib/api'
 import {
   EMPTY_NEW_CUSTOMER,
-  GENDER_OPTIONS,
   NEW_CUSTOMER_FIELDS,
   pickNewCustomerFields,
   validateNewCustomer,
   type NewCustomerFieldErrors,
   type NewCustomerInput,
 } from '@/lib/customerCreation'
-import { C_CARD_TYPES } from '@/lib/customerValidation'
+import { C_CARD_TYPES, GENDER_OPTIONS } from '@/lib/customerValidation'
 
 /** 入力中の値。総本数はいったん文字列で保持する */
 type FormState = Omit<NewCustomerInput, 'totalDives'> & { totalDives: string }
@@ -203,7 +202,6 @@ function NewCustomerForm() {
               </Field>
               <Field id="customer-gender" label="性別" error={fieldErrors.gender}>
                 <select {...inputProps('gender')} onChange={(e) => update('gender', e.target.value as FormState['gender'])}>
-                  <option value="">未入力</option>
                   {GENDER_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}

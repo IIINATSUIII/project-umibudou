@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { Customer } from '@/types'
 import {
   EMPTY_NEW_CUSTOMER,
   buildNewCustomer,
+  findRegistrationCandidates,
   pickNewCustomerFields,
   validateNewCustomer,
   type NewCustomerInput,
@@ -31,6 +33,18 @@ describe('pickNewCustomerFields', () => {
   it('Cカードなしの場合は種別と本数を残さない', () => {
     const picked = pickNewCustomerFields({ hasCCard: false, cCardType: 'OW', totalDives: '30' })
     expect(picked).toMatchObject({ hasCCard: false, cCardType: '', totalDives: null })
+  })
+
+  it('郵便番号を 000-0000 に、生年月日を YYYY-MM-DD にそろえる', () => {
+    expect(pickNewCustomerFields({ postalCode: '９０００００１', birthDate: '1990/1/2' })).toMatchObject({
+      postalCode: '900-0001',
+      birthDate: '1990-01-02',
+    })
+  })
+
+  it('性別が未選択なら「未入力」（undisclosed）にする', () => {
+    expect(pickNewCustomerFields({}).gender).toBe('undisclosed')
+    expect(pickNewCustomerFields({ gender: '' }).gender).toBe('undisclosed')
   })
 
   it('総本数の文字列を数値に、空欄を null にする', () => {
@@ -69,6 +83,8 @@ describe('validateNewCustomer', () => {
     [{ birthDate: '1899-12-31' }, 'birthDate'],
     [{ gender: 'unknown' as NewCustomerInput['gender'] }, 'gender'],
     [{ postalCode: '9000' }, 'postalCode'],
+    [{ address: 'あ'.repeat(201) }, 'address'],
+    [{ emergencyRelation: 'あ'.repeat(21) }, 'emergencyRelation'],
     [{ emergencyPhone: 'abc' }, 'emergencyPhone'],
     [{ hasCCard: true, cCardType: '' }, 'cCardType'],
     [{ hasCCard: true, cCardType: 'OW', totalDives: 1.5 }, 'totalDives'],
@@ -86,7 +102,10 @@ describe('validateNewCustomer', () => {
 describe('buildNewCustomer', () => {
   it('来店回数0・最終来店なし・登録日時つきの台帳行を作る', () => {
     const customer = buildNewCustomer(
-      input({ birthDate: '1990/1/2', gender: 'male', hasCCard: true, cCardType: 'AOW', totalDives: 40 }),
+      pickNewCustomerFields({
+        lastName: '佐藤', firstName: '一郎', phone: '090-1234-5678',
+        birthDate: '1990/1/2', gender: 'male', hasCCard: true, cCardType: 'AOW', totalDives: 40,
+      }),
       'C-new',
       NOW.toISOString(),
     )
@@ -107,8 +126,8 @@ describe('buildNewCustomer', () => {
     expect(customer.mergedIntoCustomerId).toBeUndefined()
   })
 
-  it('性別が未入力なら gender を持たない', () => {
-    expect(buildNewCustomer(input(), 'C-new', NOW.toISOString())).not.toHaveProperty('gender')
+  it('性別が未入力なら、どのストアでも同じ undisclosed で保存する', () => {
+    expect(buildNewCustomer(input(), 'C-new', NOW.toISOString()).gender).toBe('undisclosed')
   })
 
   it('メール・生年月日・氏名を登録した顧客には、あとの問診が自動で紐付く', () => {
@@ -122,5 +141,38 @@ describe('buildNewCustomer', () => {
       birthDate: '1990-01-02', phone: '090-1234-5678', email: 'ichiro@example.com',
     })
     expect(match).toMatchObject({ kind: 'auto', customer: { id: 'C-new' } })
+  })
+})
+
+describe('findRegistrationCandidates', () => {
+  const existing = {
+    id: 'C-1', lastName: '山田', firstName: '太郎', lastNameKana: 'ヤマダ', firstNameKana: 'タロウ',
+    phone: '090-1111-2222', email: 'taro@example.com', lastVisit: '', visitCount: 2,
+    hasCCard: false, cCardType: '', totalDives: null, healthNotes: '', guideNotes: '',
+  } as Customer
+
+  it('生年月日がなくても、氏名だけ一致する既存顧客を候補にする（電話番号が変わった常連さん）', () => {
+    const candidates = findRegistrationCandidates([existing], input({ lastName: '山田', firstName: '太郎', phone: '080-9999-0000' }))
+    expect(candidates).toEqual([expect.objectContaining({ customer: existing, reasons: ['name'] })])
+  })
+
+  it('カナだけ一致する顧客も候補にする', () => {
+    const candidates = findRegistrationCandidates(
+      [existing],
+      input({ lastName: '山田', firstName: '太朗', lastNameKana: 'ヤマダ', firstNameKana: 'タロウ', phone: '080-9999-0000' }),
+    )
+    expect(candidates.map((c) => c.customer.id)).toEqual(['C-1'])
+  })
+
+  it('生年月日だけの一致や、まったく一致しない顧客は候補にしない', () => {
+    const withBirth = { ...existing, birthDate: '1990-01-02' }
+    expect(findRegistrationCandidates([withBirth], input({ birthDate: '1990-01-02' }))).toEqual([])
+  })
+
+  it('統合済みの顧客は候補にしない', () => {
+    expect(findRegistrationCandidates(
+      [{ ...existing, mergedIntoCustomerId: 'C-9' }],
+      input({ lastName: '山田', firstName: '太郎' }),
+    )).toEqual([])
   })
 })

@@ -79,6 +79,14 @@ export interface DataStore {
   getCustomers(): Promise<Customer[]>
   searchCustomers(query: string): Promise<Customer[]>
   addCustomer(data: Customer): Promise<void>
+  /**
+   * 既存顧客との照合と追加を1つのトランザクションで行う（PostgreSQL用・Issue #141）。
+   * findDuplicates が候補を返したら追加しない。未実装のストアは API 側が共有の書き込みロック内で処理する。
+   */
+  addCustomerUnlessDuplicate?<T>(
+    data: Customer,
+    findDuplicates: (customers: Customer[]) => T[]
+  ): Promise<{ status: 'created' } | { status: 'duplicate'; candidates: T[] }>
   updateCustomer(id: string, data: Partial<Customer>, expectedUpdatedAt?: string): Promise<void>
   getRoster(): Promise<RosterEntry[]>
   addRoster(data: RosterEntry): Promise<void | RosterEntry>
