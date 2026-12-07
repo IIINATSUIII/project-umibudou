@@ -24,7 +24,11 @@ import {
   isCancellableReservationStatus,
 } from '@/lib/reservationStatus'
 import { cancellationReasonFromRequest, hasPendingCancellationRequest } from '@/lib/cancellationRequest'
-import { generateQuestionnaireToken, getQuestionnaireExpiry } from '@/lib/questionnaireToken'
+import {
+  generateQuestionnaireToken,
+  getQuestionnaireExpiry,
+  isQuestionnaireUrlValid,
+} from '@/lib/questionnaireToken'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
@@ -82,7 +86,17 @@ export async function POST(req: NextRequest) {
         ...validation.data,
         status: validation.data.status ?? CONFIRMED_STATUS_ID,
       })
-      return staffJson({ ok: true, id: reservation.id })
+      const questionnaireFields = isQuestionnaireUrlValid(reservation)
+        ? {
+            questionnaireToken: reservation.questionnaireToken,
+            questionnaireTokenExpiresAt: reservation.questionnaireTokenExpiresAt,
+          }
+        : {}
+      return staffJson({
+        ok: true,
+        id: reservation.id,
+        ...questionnaireFields,
+      })
     }
 
     // Issue #5 and older clients may send date/course/phone/notes and an exact HH:MM.
@@ -132,7 +146,17 @@ export async function POST(req: NextRequest) {
     }
     const reservation = normalizeReservationInput(input)
     const saved = await withStoreWriteLock(() => store.addReservation(reservation))
-    return staffJson({ ok: true, id: saved.id })
+    const questionnaireFields = isQuestionnaireUrlValid(saved)
+      ? {
+          questionnaireToken: saved.questionnaireToken,
+          questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
+        }
+      : {}
+    return staffJson({
+      ok: true,
+      id: saved.id,
+      ...questionnaireFields,
+    })
   } catch (err) {
     if (err instanceof ReservationValidationError) {
       return staffJson({ error: 'VALIDATION_ERROR', message: err.message, fields: err.fields }, { status: 400 })

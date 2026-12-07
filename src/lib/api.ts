@@ -64,9 +64,16 @@ export async function fetchReservations({ fresh = false }: FetchListOptions = {}
   return res.json()
 }
 
+export type CreatedReservationResponse = {
+  ok?: boolean
+  id?: string
+  questionnaireToken?: string
+  questionnaireTokenExpiresAt?: string
+}
+
 export async function createReservation(
   data: ReservationInput | NewReservationForm
-): Promise<{ id?: string }> {
+): Promise<CreatedReservationResponse> {
   const res = await fetch('/api/reservations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
+import StaffReservationComplete, {
+  type StaffCreatedReservation,
+} from '@/components/StaffReservationComplete'
 import { useAuth } from '@/lib/authContext'
 import { ApiRequestError, createReservation } from '@/lib/api'
 import { COURSES, CONFIRMED_STATUS_ID, STAFF, STATUSES } from '@/lib/masters'
@@ -12,6 +15,22 @@ import type { Reservation } from '@/types'
 const TIME_SLOTS: [Reservation['timeSlot'], string][] = [
   ['morning', '午前'], ['afternoon', '午後'], ['full', '1日'], ['unspecified', '指定なし'],
 ]
+
+function createInitialForm() {
+  return {
+    diveDate: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }),
+    timeSlot: 'morning' as Reservation['timeSlot'],
+    courseId: COURSES[0].id,
+    guestName: '',
+    guestCount: 1,
+    guestPhone: '',
+    guestEmail: '',
+    channel: 'phone' as Reservation['channel'],
+    status: CONFIRMED_STATUS_ID,
+    staffId: '',
+    staffNote: '',
+  }
+}
 
 export default function NewReservationPage() {
   return (
@@ -24,22 +43,11 @@ export default function NewReservationPage() {
 function NewReservationContent() {
   const user = useAuth()
   const router = useRouter()
-  const [form, setForm] = useState({
-    diveDate: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }),
-    timeSlot: 'morning' as Reservation['timeSlot'],
-    courseId: COURSES[0].id,
-    guestName: '',
-    guestCount: 1,
-    guestPhone: '',
-    guestEmail: '',
-    channel: 'phone' as Reservation['channel'],
-    status: CONFIRMED_STATUS_ID,
-    staffId: '',
-    staffNote: '',
-  })
+  const [form, setForm] = useState(createInitialForm)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [created, setCreated] = useState<StaffCreatedReservation | null>(null)
 
   useEffect(() => {
     if (user === undefined) return
@@ -50,14 +58,38 @@ function NewReservationContent() {
     setForm((f) => ({ ...f, [key]: value }))
   }
 
+  function handleCreateAnother() {
+    setCreated(null)
+    setForm(createInitialForm())
+    setError('')
+    setFieldErrors({})
+    window.scrollTo(0, 0)
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setSaving(true)
     setError('')
     setFieldErrors({})
     try {
-      await createReservation(form)
-      router.push('/reservations?saved=1')
+      const result = await createReservation(form)
+      if (!result.id) {
+        router.push('/reservations?saved=1')
+        return
+      }
+      const courseName = COURSES.find((c) => c.id === form.courseId)?.name ?? ''
+      const timeSlotLabel = TIME_SLOTS.find(([v]) => v === form.timeSlot)?.[1] ?? form.timeSlot
+      setCreated({
+        id: result.id,
+        diveDate: form.diveDate,
+        timeSlotLabel,
+        courseName,
+        guestName: form.guestName.trim(),
+        guestCount: form.guestCount,
+        questionnaireToken: result.questionnaireToken,
+        questionnaireTokenExpiresAt: result.questionnaireTokenExpiresAt,
+      })
+      window.scrollTo(0, 0)
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setError(err.message)
@@ -75,10 +107,24 @@ function NewReservationContent() {
       <Navigation />
       <main className="max-w-lg mx-auto px-4 py-6 pb-20 md:pb-6">
         <div className="flex items-center gap-3 mb-6">
-          <button onClick={() => router.back()} className="text-gray-400 hover:text-gray-600">←</button>
-          <h1 className="text-xl font-bold text-gray-800">新規予約登録</h1>
+          <button
+            type="button"
+            onClick={() => (created ? router.push('/reservations') : router.back())}
+            className="text-gray-400 hover:text-gray-600"
+          >
+            ←
+          </button>
+          <h1 className="text-xl font-bold text-gray-800">
+            {created ? '予約登録完了' : '新規予約登録'}
+          </h1>
         </div>
 
+        {created ? (
+          <StaffReservationComplete
+            reservation={created}
+            onCreateAnother={handleCreateAnother}
+          />
+        ) : (
         <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
           {error && (
             <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
@@ -197,6 +243,7 @@ function NewReservationContent() {
             </button>
           </div>
         </form>
+        )}
       </main>
     </div>
   )
