@@ -1015,6 +1015,26 @@ export async function addCustomer(data: Customer): Promise<void> {
   })
 }
 
+/**
+ * スタッフの手動登録（Issue #141）。照合と追加の間に他の登録が割り込まないよう、
+ * 手動登録どうしは共通のロックで、問診からの登録とは照合キーごとのロック（lockCustomerIdentity）で直列化する。
+ */
+export async function addCustomerUnlessDuplicate<T>(
+  data: Customer,
+  findDuplicates: (customers: Customer[]) => T[],
+): Promise<{ status: 'created' } | { status: 'duplicate'; candidates: T[] }> {
+  return withTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('umibudou:customer-registration'), hashtext('manual'))")
+    await lockCustomerIdentity(client, data as unknown as QuestionnaireFormData)
+    const result = await client.query(`SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers ORDER BY id`)
+    const candidates = findDuplicates(result.rows.map(mapCustomer))
+    if (candidates.length > 0) return { status: 'duplicate' as const, candidates }
+    await insertEntity(client, 'customers', 'customer', data, CUSTOMER_FIELDS as readonly string[])
+    await syncCustomerMarkers(client, data.id, parseIdList(data.countedReservationIds))
+    return { status: 'created' as const }
+  })
+}
+
 export async function updateCustomer(
   id: string,
   data: Partial<Customer>,

@@ -9,6 +9,15 @@ import {
 } from '@/lib/customerValidation'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
 import { DataStoreConflictError } from '@/lib/dataStoreErrors'
+import {
+  buildNewCustomer,
+  findRegistrationCandidates,
+  pickNewCustomerFields,
+  validateNewCustomer,
+} from '@/lib/customerCreation'
+import { describeReasons } from '@/lib/customerMatching'
+import type { Customer } from '@/types'
+import { nextCustomerId } from '@/lib/customerRegistration'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,17 +42,86 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST /api/customers — 顧客登録 */
+/**
+ * POST /api/customers — スタッフによる顧客の手動新規登録（Issue #141）
+ *
+ * body: { ...NewCustomerInput, confirmDuplicate? }
+ *  - 受け付けるのは NEW_CUSTOMER_FIELDS の列のみ。顧客ID・登録日時・来店回数などはサーバーで決める
+ *  - サーバーサイドで検証し、エラーは項目ごとに返す（400 VALIDATION_ERROR）
+ *  - 同一人物の可能性がある既存顧客がいれば 409 DUPLICATE_CANDIDATES で候補を返す。
+ *    スタッフが別人と確認した場合は confirmDuplicate: true で再送すると登録する
+ */
 export async function POST(req: NextRequest) {
   const auth = await requirePermission(req, 'customers.write')
   if (!auth.ok) return auth.response
 
   try {
-    const body = await req.json()
-    await store.addCustomer({ ...body, updatedAt: new Date().toISOString() })
-    return staffJson({ ok: true })
+    let body: unknown
+    try {
+      body = await req.json()
+    } catch {
+      body = undefined
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return staffJson(
+        { error: 'INVALID_REQUEST', message: '登録内容が指定されていません。' },
+        { status: 400 }
+      )
+    }
+    const values = body as Record<string, unknown>
+    const input = pickNewCustomerFields(values)
+    const fields = validateNewCustomer(input)
+    if (Object.keys(fields).length > 0) {
+      return staffJson(
+        { error: 'VALIDATION_ERROR', message: '入力内容を確認してください。', fields },
+        { status: 400 }
+      )
+    }
+
+    // スタッフが別人と確認して再送した場合は照合しない
+    const findDuplicates = (customers: Customer[]) =>
+      values.confirmDuplicate === true ? [] : findRegistrationCandidates(customers, input)
+    const customer = buildNewCustomer(input, nextCustomerId([]), new Date().toISOString())
+
+    // 照合と保存の間に他の登録が割り込まないようにする。
+    // PostgreSQL はトランザクション内のロックで、JSON・Sheets は共有の書き込みロックで直列化する
+    const result = store.addCustomerUnlessDuplicate
+      ? await store.addCustomerUnlessDuplicate(customer, findDuplicates)
+      : await withStoreWriteLock(async () => {
+          const candidates = findDuplicates(await store.getCustomers())
+          if (candidates.length > 0) return { status: 'duplicate' as const, candidates }
+          await store.addCustomer(customer)
+          return { status: 'created' as const }
+        })
+
+    if (result.status === 'duplicate') {
+      return staffJson(
+        {
+          error: 'DUPLICATE_CANDIDATES',
+          message: '同一人物の可能性がある顧客が登録されています。',
+          candidates: result.candidates.slice(0, 10).map(({ customer: c, reasons }) => ({
+            id: c.id,
+            lastName: c.lastName,
+            firstName: c.firstName,
+            lastNameKana: c.lastNameKana,
+            firstNameKana: c.firstNameKana,
+            birthDate: c.birthDate ?? '',
+            phone: c.phone,
+            email: c.email,
+            reasons: describeReasons(reasons),
+          })),
+        },
+        { status: 409 }
+      )
+    }
+    return staffJson(
+      { ok: true, message: '顧客を登録しました。', customer },
+      { status: 201 }
+    )
   } catch (err) {
     console.error('[POST /api/customers]', err)
+    if (err instanceof StoreBusyError)
+      return staffJson({ error: err.message }, { status: 503 })
     return staffJson(
       { error: 'Failed to add customer' },
       { status: 500 }

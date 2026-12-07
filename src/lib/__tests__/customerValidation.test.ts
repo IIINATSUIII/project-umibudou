@@ -109,3 +109,35 @@ describe('findDuplicateEmailCustomers', () => {
     expect(findDuplicateEmailCustomers('not-an-email', 'C-0001', customers)).toEqual([])
   })
 })
+
+describe('生年月日・性別・住所・緊急連絡先（Issue #141）', () => {
+  const current = fakeCustomer()
+  const now = new Date('2026-12-07T03:00:00.000Z')
+
+  it('編集できる列として取り出し、郵便番号と生年月日の表記をそろえる', () => {
+    expect(pickEditableFields({ postalCode: '9000001', birthDate: '1990年1月2日', address: ' 那覇市 ' }))
+      .toEqual({ postalCode: '900-0001', birthDate: '1990-01-02', address: '那覇市' })
+  })
+
+  it('空欄は「未登録」として許容する', () => {
+    expect(validateCustomerUpdate({ birthDate: '', postalCode: '', emergencyPhone: '' }, current, [], now)).toEqual({})
+  })
+
+  it.each([
+    [{ birthDate: '1990-02-30' }, 'birthDate'],
+    [{ birthDate: '2026-12-08' }, 'birthDate'],
+    [{ gender: 'unknown' as Customer['gender'] }, 'gender'],
+    [{ postalCode: '900-001' }, 'postalCode'],
+    [{ emergencyPhone: '0120' }, 'emergencyPhone'],
+    [{ emergencyName: 'あ'.repeat(51) }, 'emergencyName'],
+  ] as const)('%o は %s のエラー', (delta, field) => {
+    expect(validateCustomerUpdate(delta as Partial<Customer>, current, [], now)[field]).toBeDefined()
+  })
+
+  it('正しい値は通す', () => {
+    expect(validateCustomerUpdate({
+      birthDate: '1990-01-02', gender: 'female', postalCode: '900-0001', address: '那覇市',
+      emergencyName: '田中 一郎', emergencyRelation: '夫', emergencyPhone: '090-1111-2222',
+    }, current, [], now)).toEqual({})
+  })
+})
