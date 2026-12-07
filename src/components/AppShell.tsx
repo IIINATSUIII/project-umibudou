@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { ChevronDown, LogOut, Plus, Waves, X } from 'lucide-react'
@@ -31,14 +31,30 @@ export default function AppShell({
   const user = useAuthUser()
 
   const [menuOpen, setMenuOpen] = useState(false)
+  const toggleButtonRef = useRef<HTMLButtonElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
 
   const navItems = visibleNavItems(user)
   const showNewReservation = canCreateReservation(user)
 
+  /**
+   * 左メニューを閉じて、開閉ボタンにフォーカスを戻す。
+   * 閉じたメニューは invisible になるので、戻さないとフォーカスがページの先頭に飛んでしまう。
+   */
+  function closeMenu() {
+    setMenuOpen(false)
+    toggleButtonRef.current?.focus()
+  }
+
+  // 開いたら、メニューの中（閉じるボタン）にフォーカスを移す
+  useEffect(() => {
+    if (menuOpen) closeButtonRef.current?.focus()
+  }, [menuOpen])
+
   useEffect(() => {
     if (!menuOpen) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') closeMenu()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -58,6 +74,7 @@ export default function AppShell({
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 md:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              ref={toggleButtonRef}
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-expanded={menuOpen}
@@ -107,7 +124,7 @@ export default function AppShell({
       {menuOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-[1px] transition-opacity"
-          onClick={() => setMenuOpen(false)}
+          onClick={closeMenu}
           aria-hidden="true"
         />
       )}
@@ -116,8 +133,12 @@ export default function AppShell({
       <aside
         id="app-navigation-drawer"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ease-out print:hidden',
-          menuOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white shadow-xl duration-200 ease-out print:hidden',
+          // 閉じている間は invisible で、Tab キーの移動先と読み上げの対象から外す。
+          // 開くときは visibility をすぐ切り替えて（中にフォーカスを移せるように）、閉じるときは動きが終わってから隠す
+          menuOpen
+            ? 'visible translate-x-0 transition-transform'
+            : 'invisible -translate-x-full transition-[transform,visibility]'
         )}
       >
         <div className="flex h-14 items-center justify-between border-b border-slate-100 px-4">
@@ -139,8 +160,9 @@ export default function AppShell({
             </div>
           </Link>
           <button
+            ref={closeButtonRef}
             type="button"
-            onClick={() => setMenuOpen(false)}
+            onClick={closeMenu}
             aria-label="メニューを閉じる"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
