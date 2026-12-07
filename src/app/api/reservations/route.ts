@@ -82,7 +82,12 @@ export async function POST(req: NextRequest) {
         ...validation.data,
         status: validation.data.status ?? CONFIRMED_STATUS_ID,
       })
-      return staffJson({ ok: true, id: reservation.id })
+      return staffJson({
+        ok: true,
+        id: reservation.id,
+        questionnaireToken: reservation.questionnaireToken,
+        questionnaireTokenExpiresAt: reservation.questionnaireTokenExpiresAt,
+      })
     }
 
     // Issue #5 and older clients may send date/course/phone/notes and an exact HH:MM.
@@ -132,7 +137,12 @@ export async function POST(req: NextRequest) {
     }
     const reservation = normalizeReservationInput(input)
     const saved = await withStoreWriteLock(() => store.addReservation(reservation))
-    return staffJson({ ok: true, id: saved.id })
+    return staffJson({
+      ok: true,
+      id: saved.id,
+      questionnaireToken: saved.questionnaireToken,
+      questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
+    })
   } catch (err) {
     if (err instanceof ReservationValidationError) {
       return staffJson({ error: 'VALIDATION_ERROR', message: err.message, fields: err.fields }, { status: 400 })
