@@ -9,6 +9,8 @@ import {
   type NewCustomerInput,
 } from '../customerCreation'
 import { matchCustomer } from '../customerMatching'
+import { autoLinkedCustomerUpdate } from '../customerLedger'
+import type { QuestionnaireData } from '@/types'
 
 const NOW = new Date('2026-12-07T03:00:00.000Z')
 
@@ -128,6 +130,12 @@ describe('buildNewCustomer', () => {
 
   it('性別が未入力なら、どのストアでも同じ undisclosed で保存する', () => {
     expect(buildNewCustomer(input(), 'C-new', NOW.toISOString()).gender).toBe('undisclosed')
+  })
+
+  it('性別「未入力」で登録した顧客は、あとの問診の回答で性別が補完される', () => {
+    const customer = buildNewCustomer(input(), 'C-new', NOW.toISOString())
+    const questionnaire = { id: 'M-1', gender: 'female', submittedAt: NOW.toISOString() } as QuestionnaireData
+    expect(autoLinkedCustomerUpdate(customer, questionnaire)).toMatchObject({ gender: 'female' })
   })
 
   it('メール・生年月日・氏名を登録した顧客には、あとの問診が自動で紐付く', () => {

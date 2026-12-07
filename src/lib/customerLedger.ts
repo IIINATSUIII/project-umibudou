@@ -86,8 +86,12 @@ function profileValue(questionnaire: QuestionnaireData, field: ProfileField): Cu
   return text(questionnaire[field])
 }
 
+/**
+ * 台帳・問診の値が「入力あり」か。性別の unanswered（回答しない）と undisclosed（未入力。
+ * 手動登録の既定値・PostgreSQL の列の既定値）は空欄として扱い、問診の回答で補完できるようにする。
+ */
 function hasValue(value: unknown): boolean {
-  return value !== undefined && value !== null && value !== '' && value !== 'unanswered'
+  return value !== undefined && value !== null && value !== '' && value !== 'unanswered' && value !== 'undisclosed'
 }
 
 /** 問診の申告内容（健康・Cカード・経験） */
