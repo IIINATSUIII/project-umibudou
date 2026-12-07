@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
-import { useAuth } from '@/lib/authContext'
+import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers } from '@/lib/api'
 import { matchesCustomer } from '@/lib/customerSearch'
 import {
@@ -52,6 +52,7 @@ export default function CustomersPage() {
 
 function CustomersView() {
   const user = useAuth()
+  const canWriteCustomers = usePermission('customers.write')
   const router = useRouter()
   const searchParams = useSearchParams()
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -148,6 +149,14 @@ function CustomersView() {
           <span className="text-sm text-gray-500">
             {isFiltered ? `${filtered.length}名 / 全${customers.length}名` : `${customers.length}名登録`}
           </span>
+          {canWriteCustomers && (
+            <Link
+              href="/customers/new"
+              className="shrink-0 bg-ocean-600 text-white text-sm font-medium px-3 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors"
+            >
+              ＋ 新規登録
+            </Link>
+          )}
         </div>
 
         <div className="space-y-2">

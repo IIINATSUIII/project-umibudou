@@ -53,7 +53,7 @@ import * as handoff from '@/app/api/checkin-handoff/route'
 const secret = 'staff-api-test-secret-never-use-in-production'
 const actions = [
   { path: '/api/customers', method: 'GET', handler: customers.GET, status: 200 },
-  { path: '/api/customers', method: 'POST', handler: customers.POST, body: {}, status: 200 },
+  { path: '/api/customers', method: 'POST', handler: customers.POST, body: {}, status: 400 },
   { path: '/api/customers', method: 'PATCH', handler: customers.PATCH, body: { id: 'missing' }, status: 404 },
   { path: '/api/customers/merge', method: 'POST', handler: customerMerge.POST, body: {}, status: 400 },
   { path: '/api/roster', method: 'GET', handler: roster.GET, status: 200 },

@@ -4,6 +4,7 @@
  */
 
 import type { CustomerFieldErrors } from './customerValidation'
+import type { NewCustomerFieldErrors, NewCustomerInput } from './customerCreation'
 import type {
   RosterEntry,
   Reservation,
@@ -252,13 +253,50 @@ export async function mergeCustomers(
   return body as MergeCustomersResult
 }
 
-export async function createCustomer(data: Customer): Promise<void> {
+/** 手動登録で同一人物の可能性があるとして返された既存顧客 */
+export interface DuplicateCustomerCandidate {
+  id: string
+  lastName: string
+  firstName: string
+  lastNameKana: string
+  firstNameKana: string
+  birthDate: string
+  phone: string
+  email: string
+  /** 一致した項目（例：「電話番号・氏名が一致」） */
+  reasons: string
+}
+
+/** 顧客の手動新規登録の結果。 */
+export type CreateCustomerResult =
+  | { status: 'created'; message: string; customer: Customer }
+  /** サーバーサイドバリデーションで弾かれた（フィールド名 → メッセージ） */
+  | { status: 'invalid'; message: string; fields: NewCustomerFieldErrors }
+  /** 同一人物の可能性がある顧客がいる。別人なら confirmDuplicate で再送する */
+  | { status: 'duplicate'; message: string; candidates: DuplicateCustomerCandidate[] }
+  | { status: 'error'; message: string }
+
+export async function createCustomer(
+  data: NewCustomerInput,
+  options: { confirmDuplicate?: boolean } = {}
+): Promise<CreateCustomerResult> {
   const res = await fetch('/api/customers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    body: JSON.stringify({ ...data, confirmDuplicate: options.confirmDuplicate === true }),
   })
-  if (!res.ok) throw new Error('Failed to create customer')
+  const body = await res.json().catch(() => ({}))
+
+  if (res.status === 201 && typeof body.customer?.id === 'string') {
+    return { status: 'created', message: body.message ?? '', customer: body.customer }
+  }
+  if (body?.error === 'VALIDATION_ERROR') {
+    return { status: 'invalid', message: body.message ?? '', fields: body.fields ?? {} }
+  }
+  if (res.status === 409 && body?.error === 'DUPLICATE_CANDIDATES') {
+    return { status: 'duplicate', message: body.message ?? '', candidates: body.candidates ?? [] }
+  }
+  return { status: 'error', message: body?.message ?? '登録に失敗しました。' }
 }
 
 /** 顧客情報更新の結果。 */
