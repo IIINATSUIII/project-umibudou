@@ -26,6 +26,7 @@ import {
 import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import OtaCsvImport from '@/components/OtaCsvImport'
+import { buildReservationProgress, isProgressComplete, isProgressOver } from '@/lib/reservationProgress'
 import type { Customer, Reservation, QuestionnaireData } from '@/types'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
@@ -39,6 +40,28 @@ const TIME_SLOT_ORDER: Record<Reservation['timeSlot'], number> = {
 }
 function displayTime(reservation: Reservation): string {
   return reservation.time || TIME_SLOT_LABELS[reservation.timeSlot] || reservation.timeSlot
+}
+
+function todayInJapan(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+}
+
+/** 「問診 N/人数」「受付 N/人数」のバッジ（Issue #96）。揃ったら緑、途中は黄色、人数より多いと赤（要確認） */
+function ProgressBadge({ label, count, guestCount }: { label: string; count: number; guestCount: number }) {
+  const over = isProgressOver(count, guestCount)
+  const style = over
+    ? 'bg-red-50 text-red-700 border-red-200'
+    : isProgressComplete(count, guestCount)
+      ? 'bg-green-50 text-green-700 border-green-200'
+      : 'bg-amber-50 text-amber-800 border-amber-200'
+  return (
+    <span
+      className={`text-xs px-2 py-0.5 rounded border ${style}`}
+      title={over ? '人数より多くなっています。二重送信や人数の入力を確認してください' : undefined}
+    >
+      {label} {count}/{guestCount || '-'}{over && ' 要確認'}
+    </span>
+  )
 }
 
 function statusLabel(status: string): string {
@@ -73,6 +96,7 @@ function ReservationsContent() {
   const canWriteReservations = usePermission('reservations.write')
   const canReadQuestionnaires = usePermission('questionnaires.read')
   const canReadCustomers = usePermission('customers.read')
+  const canReadRoster = usePermission('roster.read')
   const router = useRouter()
   const [actionError,setActionError]=useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -102,8 +126,12 @@ function ReservationsContent() {
     fetchCustomers().then(setCustomers).catch(() => undefined)
   }, [user, canReadCustomers])
 
-  const { reservations, setReservations, questionnaires, loading, loadError, reloadReservationsFresh } =
-    useReservationLists(Boolean(user))
+  const { reservations, setReservations, questionnaires, roster, loading, loadError, reloadReservationsFresh } =
+    useReservationLists(Boolean(user), { withRoster: canReadRoster })
+  const progress = buildReservationProgress(reservations, questionnaires, roster)
+  // 名簿を読める人は名簿で数える。まだ読めていない（読込失敗）ときは、QRを読んだだけの人を数えないよう受付を出さない
+  const showCheckedIn = !canReadRoster || roster !== null
+  const today = todayInJapan()
 
   function questionnaireIdFor(reservationId: string): string | undefined {
     return questionnaires.find((q) => q.reservationId === reservationId)?.id
@@ -275,6 +303,19 @@ function ReservationsContent() {
                           <span className="text-sm text-gray-500">{r.guestCount}名</span>
                           <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">{CHANNEL_LABELS[r.channel]}</span>
                           <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>{statusLabel(r.status)}</span>
+                          {canReadQuestionnaires && !isCancelledReservationStatus(r.status) && (() => {
+                            const p = progress.get(r.id)
+                            if (!p) return null
+                            return (
+                              <>
+                                <ProgressBadge label="問診" count={p.questionnaires} guestCount={p.guestCount} />
+                                {/* 受付は当日に行うので、当日と過去の予約にだけ出す */}
+                                {r.diveDate <= today && showCheckedIn && (
+                                  <ProgressBadge label="受付" count={p.checkedIn} guestCount={p.guestCount} />
+                                )}
+                              </>
+                            )
+                          })()}
                         </div>
                         <div className="text-sm text-gray-600">{r.courseName}</div>
                         <div className="text-xs text-gray-400 mt-0.5">📞 {r.guestPhone}</div>

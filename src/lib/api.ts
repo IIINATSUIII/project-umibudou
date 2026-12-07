@@ -3,6 +3,7 @@
  * サーバーの API ルートを fetch し、Google Sheets のデータを操作する。
  */
 
+import type { VisitHistory } from './visitHistory'
 import type { CustomerFieldErrors } from './customerValidation'
 import type { NewCustomerFieldErrors, NewCustomerInput } from './customerCreation'
 import type {
@@ -353,6 +354,17 @@ export async function patchCustomer(
 export async function fetchRoster(): Promise<RosterEntry[]> {
   const r = await fetch('/api/roster')
   if (!r.ok) throw new Error('名簿を取得できません')
+  return r.json()
+}
+/** 受付画面の初回／再来店（Issue #96）。権限がなければ forbidden、取得できないときは null */
+export async function fetchVisitHistory(
+  questionnaireId: string,
+): Promise<VisitHistory | { status: 'forbidden' } | null> {
+  const r = await fetch(`/api/questionnaires/visit-history?id=${encodeURIComponent(questionnaireId)}`, {
+    cache: 'no-store',
+  })
+  if (r.status === 403) return { status: 'forbidden' }
+  if (!r.ok) return null
   return r.json()
 }
 export async function addRoster(data: {

@@ -3,6 +3,7 @@ import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { withStoreWriteLock } from '@/lib/storeLock'
+import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
@@ -24,7 +25,8 @@ export async function GET(req: NextRequest) {
   const auth = await requirePermission(req, 'roster.read')
   if (!auth.ok) return auth.response
 
-  return staffJson(await store.getRoster())
+  // 予約一覧が30秒ごとに読むため、Sheetsでは短期キャッシュを通す（書込で無効化される）
+  return staffJson(await getRosterForList())
 }
 
 /** POST /api/roster — 問診・予約・顧客を名簿へ追加（スタッフ専用） */

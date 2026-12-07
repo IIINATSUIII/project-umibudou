@@ -27,6 +27,8 @@ vi.mock('@/lib/googleFormImport', () => ({ importGoogleFormBookings: dependencie
 vi.mock('@/lib/listReads', () => ({
   getReservationsForList: () => dependencies.store.getReservations(),
   getQuestionnairesForList: () => dependencies.store.getQuestionnaires(),
+  getRosterForList: () => dependencies.store.getRoster(),
+  getCustomersForList: () => dependencies.store.getCustomers(),
 }))
 vi.mock('@/lib/checkinHandoffStore', () => ({
   listCheckinHandoffs: dependencies.listHandoffs,
@@ -48,6 +50,7 @@ import * as questionnaires from '@/app/api/questionnaires/route'
 import * as questionnaireReassign from '@/app/api/questionnaires/reassign/route'
 import * as questionnaireSummary from '@/app/api/questionnaires/summary/route'
 import * as checkin from '@/app/api/questionnaires/checkin/route'
+import * as visitHistory from '@/app/api/questionnaires/visit-history/route'
 import * as handoff from '@/app/api/checkin-handoff/route'
 
 const secret = 'staff-api-test-secret-never-use-in-production'
@@ -72,6 +75,7 @@ const actions = [
   { path: '/api/questionnaires/reassign', method: 'POST', handler: questionnaireReassign.POST, body: {}, status: 400 },
   { path: '/api/questionnaires/summary', method: 'GET', handler: questionnaireSummary.GET, status: 200 },
   { path: '/api/questionnaires/checkin', method: 'GET', handler: checkin.GET, status: 400 }, { path: '/api/questionnaires/checkin', method: 'POST', handler: checkin.POST, body: {}, status: 400 },
+  { path: '/api/questionnaires/visit-history', method: 'GET', handler: visitHistory.GET, status: 400 },
   { path: '/api/checkin-handoff', method: 'GET', handler: handoff.GET, status: 200 },
   { path: '/api/checkin-handoff', method: 'POST', handler: handoff.POST, body: {}, status: 400 },
   { path: '/api/checkin-handoff', method: 'DELETE', handler: handoff.DELETE, body: {}, status: 400 },
