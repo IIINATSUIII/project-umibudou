@@ -2,6 +2,9 @@
 
 import { useState } from 'react'
 import { importOtaCsv, type OtaCsvImportResult, type OtaCsvRow } from '@/lib/api'
+import { Upload } from 'lucide-react'
+import { buttonVariants } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 
@@ -80,9 +83,10 @@ export default function OtaCsvImport({ onImported }: { onImported: () => void })
 
   return (
     <>
-      <label className="cursor-pointer text-sm border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors">
-        📥 CSV取込
-        <input type="file" accept=".csv,text/csv" className="hidden" onChange={handleFile} />
+      <label className={cn(buttonVariants({ variant: 'outline' }), 'cursor-pointer focus-within:ring-2 focus-within:ring-ring')}>
+        <Upload aria-hidden />
+        CSV取込
+        <input type="file" accept=".csv,text/csv" className="sr-only" onChange={handleFile} />
       </label>
 
       {open && (

@@ -14,10 +14,20 @@ import {
   confirmedReservationStatus,
   isPendingReservationStatus,
   reservationStatusLabel,
-  reservationStatusStyle,
 } from '@/lib/reservationStatus'
 import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
+import { StatusBadge } from '@/components/StatusBadge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageLoading } from '@/components/ui/page-loading'
+import { cn } from '@/lib/utils'
+import {
+  AlertCircle, AlertTriangle, BellRing, CalendarClock, CalendarDays, Check, ChevronRight,
+  ClipboardCheck, Monitor, Plus, ScanLine, Smartphone, Users,
+} from 'lucide-react'
 import type { Reservation, QuestionnaireData } from '@/types'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
@@ -100,172 +110,207 @@ export default function DashboardPage() {
     r.questionnaireCompleted || r.questionnaireId || r.questionnaireIds || questionnaireIdFor(r, questionnaires)
   ).length
 
-  if (loading) return <LoadingScreen />
+  if (loading) return <PageLoading />
+
+  const stats = [
+    { label: '今日の予約', value: todayRes.length, unit: '件', icon: CalendarDays, tone: 'text-ocean-700 bg-ocean-50' },
+    { label: '参加者合計', value: totalGuests, unit: '名', icon: Users, tone: 'text-teal-600 bg-teal-50' },
+    { label: '問診票提出', value: withQr, unit: `/ ${todayRes.length}`, icon: ClipboardCheck, tone: 'text-violet-700 bg-violet-50' },
+  ]
 
   return (
     <div className="min-h-screen">
       <Navigation />
-      {actionError && <p role="alert" className="p-4 text-red-700">{actionError}</p>}
-      {loadError && <p role="status" className="p-4 text-amber-700">{loadError}</p>}
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-6">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 pb-24 md:pb-8">
+        {actionError && (
+          <Alert variant="destructive" role="alert"><AlertCircle aria-hidden /><AlertDescription>{actionError}</AlertDescription></Alert>
+        )}
+        {loadError && (
+          <Alert variant="warning" role="status"><AlertTriangle aria-hidden /><AlertDescription>{loadError}</AlertDescription></Alert>
+        )}
 
-        <section className="rounded-xl border border-ocean-200 bg-white p-4 space-y-3" aria-label="チェックイン受付">
-          <h2 className="font-bold text-gray-800">チェックイン受付</h2>
-          <p className="text-sm text-gray-600">店舗スマホでお客さんのQRを読み取り、PCで問診を確認して受付します。</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Link href="/questionnaire/scan" className="rounded-lg bg-ocean-600 px-4 py-3 text-center font-medium text-white">PCで受付を開く</Link>
-            <Link href="/checkin/mobile" className="rounded-lg border border-ocean-600 px-4 py-3 text-center font-medium text-ocean-700">このスマホでQRを読み取る</Link>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm text-muted-foreground">{formatToday(today)}</p>
+            <h1 className="text-2xl font-bold tracking-tight">ダッシュボード</h1>
           </div>
-        </section>
+          <Button asChild>
+            <Link href="/reservations/new"><Plus aria-hidden />予約を追加</Link>
+          </Button>
+        </div>
 
         {cancelRequests.length > 0 && (
-          <section aria-label="キャンセル申請" className="bg-rose-50 border border-rose-300 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-rose-200">
-              <h2 className="font-semibold text-rose-900">
-                ⚠ お客様からのキャンセル申請（{cancelRequests.length}件）
-              </h2>
-              <Link href="/reservations?category=cancelRequest" className="text-xs text-rose-800 underline hover:text-rose-950">
-                予約管理で対応する
-              </Link>
-            </div>
-            <div className="divide-y divide-rose-100">
+          <Card aria-label="キャンセル申請" role="region" className="overflow-hidden border-rose-200">
+            <ListHeader
+              tone="bg-rose-50 text-rose-900"
+              icon={<AlertTriangle className="size-4 text-rose-600" aria-hidden />}
+              title={`お客様からのキャンセル申請（${cancelRequests.length}件）`}
+              action={<Link href="/reservations?category=cancelRequest" className="inline-flex items-center gap-0.5 text-xs font-medium text-rose-800 hover:underline">予約管理で対応する<ChevronRight className="size-3.5" aria-hidden /></Link>}
+            />
+            <ul className="divide-y">
               {cancelRequests.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-rose-900 shrink-0">
-                    {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-500 truncate">
+                <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+                  <DateTime reservation={r} className="text-rose-900" />
+                  <div className="min-w-0 flex-1">
+                    <GuestLine reservation={r} />
+                    <div className="truncate text-xs text-muted-foreground">
                       {r.courseName}{r.cancellationRequestNote ? ` ／ 理由: ${r.cancellationRequestNote}` : ''}
                     </div>
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
-          </section>
+            </ul>
+          </Card>
         )}
 
         {pendingRes.length > 0 && (
-          <div className="bg-yellow-50 border border-yellow-300 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-yellow-200">
-              <h2 className="font-semibold text-yellow-800">
-                🔔 未確定の申し込み（{pendingRes.length}件）
-              </h2>
-              <Link href="/reservations" className="text-xs text-yellow-700 underline hover:text-yellow-900">
-                予約管理で見る
-              </Link>
-            </div>
-            <div className="divide-y divide-yellow-100">
+          <Card aria-label="未確定の申し込み" role="region" className="overflow-hidden border-amber-200">
+            <ListHeader
+              tone="bg-amber-50 text-amber-900"
+              icon={<BellRing className="size-4 text-amber-600" aria-hidden />}
+              title={`未確定の申し込み（${pendingRes.length}件）`}
+              action={<Link href="/reservations" className="inline-flex items-center gap-0.5 text-xs font-medium text-amber-800 hover:underline">予約管理で見る<ChevronRight className="size-3.5" aria-hidden /></Link>}
+            />
+            <ul className="divide-y">
               {pendingRes.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-yellow-800 shrink-0">
-                    {r.diveDate.slice(5).replace('-', '/')} {displayTime(r)}
+                <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+                  <DateTime reservation={r} className="text-amber-900" />
+                  <div className="min-w-0 flex-1">
+                    <GuestLine reservation={r} />
+                    <div className="text-xs text-muted-foreground">{r.courseName} ／ {CHANNEL_LABELS[r.channel]}経由</div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-500">{r.courseName} ／ {CHANNEL_LABELS[r.channel]}経由</div>
-                  </div>
-                  <button onClick={() => handleConfirm(r.id)}
-                    className="text-xs bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 shrink-0">
-                    ✓ 確定する
-                  </button>
-                </div>
+                  <Button size="sm" variant="success" onClick={() => handleConfirm(r.id)} className="shrink-0">
+                    <Check aria-hidden />確定する
+                  </Button>
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          </Card>
         )}
 
-        <div className="grid grid-cols-3 gap-4">
-          {[
-            { label: '今日の予約', value: `${todayRes.length} 件`, color: 'text-ocean-600' },
-            { label: '参加者合計', value: `${totalGuests} 名`, color: 'text-teal-600' },
-            { label: '問診票提出', value: `${withQr} / ${todayRes.length}`, color: 'text-purple-600' },
-          ].map((c) => (
-            <div key={c.label} className="bg-white rounded-xl border border-gray-200 p-4 text-center">
-              <div className={`text-2xl font-bold ${c.color}`}>{c.value}</div>
-              <div className="text-xs text-gray-500 mt-1">{c.label}</div>
-            </div>
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
+          {stats.map((c) => (
+            <Card key={c.label} className="p-3 sm:p-4">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground sm:text-sm">
+                <span className={cn('hidden size-7 items-center justify-center rounded-md sm:flex', c.tone)}>
+                  <c.icon className="size-4" aria-hidden />
+                </span>
+                {c.label}
+              </div>
+              <div className="mt-2 flex items-baseline gap-1">
+                <span className="text-2xl font-bold tabular-nums sm:text-3xl">{c.value}</span>
+                <span className="text-sm text-muted-foreground">{c.unit}</span>
+              </div>
+            </Card>
           ))}
         </div>
 
-        <WeatherWidget />
-        <WindyWidget />
+        <Card aria-label="チェックイン受付" role="region">
+          <CardHeader className="pb-3 sm:pb-3">
+            <CardTitle className="flex items-center gap-2 text-base"><ScanLine className="size-4 text-primary" aria-hidden />チェックイン受付</CardTitle>
+            <CardDescription>店舗スマホでお客さんのQRを読み取り、PCで問診を確認して受付します。</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
+            <Button asChild size="lg"><Link href="/questionnaire/scan"><Monitor aria-hidden />PCで受付を開く</Link></Button>
+            <Button asChild size="lg" variant="outline"><Link href="/checkin/mobile"><Smartphone aria-hidden />このスマホでQRを読み取る</Link></Button>
+          </CardContent>
+        </Card>
 
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-            <h2 className="font-semibold text-gray-800">📅 今日の予約</h2>
-            <Link href="/reservations/new"
-              className="text-xs bg-ocean-600 text-white px-3 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
-              ＋ 予約追加
-            </Link>
-          </div>
+        <Card className="overflow-hidden">
+          <ListHeader icon={<CalendarDays className="size-4 text-primary" aria-hidden />} title="今日の予約" />
           {todayRes.length === 0 ? (
-            <p className="text-center text-gray-400 py-8 text-sm">今日の予約はありません</p>
+            <EmptyState>今日の予約はありません</EmptyState>
           ) : (
-            <div className="divide-y divide-gray-50">
+            <ul className="divide-y">
               {todayRes.map((r) => {
                 const questionnaireId = questionnaireIdFor(r, questionnaires)
                 return (
-                  <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                    <div className="text-sm font-mono font-semibold text-ocean-600 w-12">{displayTime(r)}</div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium text-gray-800 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                      <div className="text-xs text-gray-500">{r.courseName}</div>
+                  <li key={r.id} className="flex flex-col gap-2 px-4 py-3 lg:flex-row lg:items-center lg:gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="w-12 shrink-0 font-mono text-sm font-semibold tabular-nums text-primary">{displayTime(r)}</div>
+                      <div className="min-w-0 flex-1">
+                        <GuestLine reservation={r} />
+                        <div className="text-xs text-muted-foreground">{r.courseName}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge variant="secondary">{CHANNEL_LABELS[r.channel]}</Badge>
+                        <StatusBadge status={r.status}>{statusLabel(r.status)}</StatusBadge>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-                        {CHANNEL_LABELS[r.channel]}
-                      </span>
-                      <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>
-                        {statusLabel(r.status)}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1 pl-[3.75rem] lg:pl-0">
                       {questionnaireId && (
-                        <Link href={`/questionnaire/scan?id=${questionnaireId}`}
-                          className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded hover:bg-teal-100">
-                          📋 問診確認
-                        </Link>
+                        <Button asChild size="sm" variant="outline" className="h-7 border-teal-200 bg-teal-50 px-2 text-teal-700 hover:bg-teal-100 hover:text-teal-800 [&_svg]:size-3.5">
+                          <Link href={`/questionnaire/scan?id=${questionnaireId}`}><ClipboardCheck aria-hidden />問診確認</Link>
+                        </Button>
                       )}
                       <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
                     </div>
-                  </div>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
           )}
-        </div>
+        </Card>
 
         {tomorrowRes.length > 0 && (
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <h2 className="font-semibold text-gray-800">📅 明日の予約</h2>
-            </div>
-            <div className="divide-y divide-gray-50">
+          <Card className="overflow-hidden">
+            <ListHeader icon={<CalendarClock className="size-4 text-muted-foreground" aria-hidden />} title="明日の予約" />
+            <ul className="divide-y">
               {tomorrowRes.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center gap-3">
-                  <div className="text-sm font-mono font-semibold text-gray-500 w-12">{displayTime(r)}</div>
-                  <div className="flex-1">
-                    <div className="font-medium text-gray-700 text-sm">{r.guestName}（{r.guestCount}名）</div>
-                    <div className="text-xs text-gray-400">{r.courseName}</div>
+                <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="w-12 shrink-0 font-mono text-sm font-semibold tabular-nums text-muted-foreground">{displayTime(r)}</div>
+                  <div className="min-w-0 flex-1">
+                    <GuestLine reservation={r} />
+                    <div className="text-xs text-muted-foreground">{r.courseName}</div>
                   </div>
-                  <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>
-                    {statusLabel(r.status)}
-                  </span>
-                </div>
+                  <StatusBadge status={r.status}>{statusLabel(r.status)}</StatusBadge>
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          </Card>
         )}
+
+        <section aria-label="海況" className="space-y-4">
+          <WeatherWidget />
+          <WindyWidget />
+        </section>
       </main>
     </div>
   )
 }
 
-function LoadingScreen() {
+function formatToday(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  return new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(y, m - 1, d)))
+}
+
+function ListHeader({ icon, title, action, tone }: { icon: React.ReactNode; title: string; action?: React.ReactNode; tone?: string }) {
   return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="text-gray-400 text-sm">読み込み中…</div>
+    <div className={cn('flex items-center justify-between gap-3 border-b px-4 py-3', tone)}>
+      <h2 className="flex items-center gap-2 text-sm font-semibold">{icon}{title}</h2>
+      {action}
     </div>
   )
 }
 
+function DateTime({ reservation, className }: { reservation: Reservation; className?: string }) {
+  return (
+    <div className={cn('shrink-0 font-mono text-sm font-semibold tabular-nums', className)}>
+      {reservation.diveDate.slice(5).replace('-', '/')} {displayTime(reservation)}
+    </div>
+  )
+}
+
+function GuestLine({ reservation }: { reservation: Reservation }) {
+  return (
+    <div className="truncate text-sm font-medium">
+      {reservation.guestName}
+      <span className="ml-1 font-normal text-muted-foreground">{reservation.guestCount}名</span>
+    </div>
+  )
+}
+
+function EmptyState({ children }: { children: React.ReactNode }) {
+  return <p className="py-10 text-center text-sm text-muted-foreground">{children}</p>
+}

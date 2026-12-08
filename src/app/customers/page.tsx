@@ -22,6 +22,12 @@ import {
 } from '@/lib/customer'
 import type { CustomerSort, LastVisitRange } from '@/lib/customer'
 import type { Customer } from '@/types'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input, NativeSelect } from '@/components/ui/input'
+import { PageLoading } from '@/components/ui/page-loading'
+import { ChevronRight, Search, SlidersHorizontal, UserX, X } from 'lucide-react'
 
 /** 一度に表示する件数。残りは「さらに表示」で追加する */
 const PAGE_SIZE = 50
@@ -31,17 +37,10 @@ const URL_SYNC_DELAY = 250
 
 const DEFAULT_SORT: CustomerSort = 'lastVisitDesc'
 
-const SELECT_CLASS =
-  'border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-ocean-500'
-
-function LoadingScreen() {
-  return <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">読み込み中…</div>
-}
-
 // useSearchParams を使う都合上、Suspense 境界の内側に本体を置く
 export default function CustomersPage() {
   return (
-    <Suspense fallback={<LoadingScreen />}>
+    <Suspense fallback={<PageLoading />}>
       <CustomersView />
     </Suspense>
   )
@@ -130,7 +129,7 @@ function CustomersView() {
     setLastVisitDate('')
   }
 
-  if (loading) return <LoadingScreen />
+  if (loading) return <PageLoading />
 
   const visible = filtered.slice(0, visibleCount)
   const remaining = filtered.length - visible.length
@@ -138,121 +137,118 @@ function CustomersView() {
   return (
     <div className="min-h-screen">
       <Navigation />
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold text-gray-800 flex-1">👥 顧客台帳</h1>
+      <main className="mx-auto max-w-5xl space-y-4 px-4 py-6 pb-24 md:pb-8">
+        <div className="flex items-end gap-3">
+          <h1 className="flex-1 text-2xl font-bold tracking-tight">顧客台帳</h1>
           {/* 絞り込みが効いているかを件数で確認できるようにする */}
-          <span className="text-sm text-gray-500">
+          <span className="text-sm tabular-nums text-muted-foreground">
             {isFiltered ? `${filtered.length}名 / 全${customers.length}名` : `${customers.length}名登録`}
           </span>
         </div>
 
-        <div className="space-y-2">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="🔍 氏名・かな・電話番号・メールで検索"
-            aria-label="顧客のフリーワード検索"
-            className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500 bg-white"
-          />
+        <Card className="space-y-3 p-3 sm:p-4">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="氏名・かな・電話番号・メールで検索"
+              aria-label="顧客のフリーワード検索"
+              className="h-10 pl-9"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden />
+            <NativeSelect
               value={cCard}
               onChange={(e) => setCCard(e.target.value)}
               aria-label="Cカード種別で絞り込み"
-              className={SELECT_CLASS}
             >
               <option value={C_CARD_FILTER_ALL}>Cカード：すべて</option>
               <option value={C_CARD_FILTER_NONE}>Cカードなし</option>
               {cCardOptions.map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
-            </select>
+            </NativeSelect>
 
-            <select
+            <NativeSelect
               value={lastVisitRange}
               onChange={(e) => setLastVisitRange(e.target.value as LastVisitRange)}
               aria-label="最終来店日の期間で絞り込み"
-              className={SELECT_CLASS}
             >
               {LAST_VISIT_RANGES.map((r) => (
                 <option key={r} value={r}>{LAST_VISIT_RANGE_LABELS[r]}</option>
               ))}
-            </select>
+            </NativeSelect>
 
-            <input
+            <Input
               type="date"
               value={lastVisitDate}
               onChange={(e) => setLastVisitDate(e.target.value)}
               aria-label="最終来店日を指定して絞り込み"
-              className={SELECT_CLASS}
+              className="w-auto"
             />
 
-            <select
+            <NativeSelect
               value={sort}
               onChange={(e) => setSort(e.target.value as CustomerSort)}
               aria-label="並び替え"
-              className={SELECT_CLASS}
+              className="sm:ml-auto"
             >
               {CUSTOMER_SORTS.map((s) => (
                 <option key={s} value={s}>{CUSTOMER_SORT_LABELS[s]}</option>
               ))}
-            </select>
+            </NativeSelect>
 
             {isFiltered && (
-              <button
-                onClick={clearFilters}
-                className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors"
-              >
-                条件をクリア
-              </button>
+              <Button variant="ghost" onClick={clearFilters} className="text-muted-foreground">
+                <X aria-hidden />条件をクリア
+              </Button>
             )}
           </div>
-        </div>
+        </Card>
 
         {filtered.length === 0 ? (
-          <p className="text-center text-gray-400 py-12 text-sm">
+          <Card className="flex flex-col items-center gap-2 py-14 text-sm text-muted-foreground">
+            <UserX className="size-6" aria-hidden />
             {isFiltered ? '条件に一致する顧客が見つかりません' : '顧客が登録されていません'}
-          </p>
+          </Card>
         ) : (
           <>
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden divide-y divide-gray-100">
+            <Card className="divide-y overflow-hidden">
               {visible.map((c) => (
                 <Link key={c.id} href={`/customers/${c.id}`}
-                  className="flex items-center gap-4 px-4 py-4 hover:bg-gray-50 transition-colors">
-                  <div className="w-10 h-10 rounded-full bg-ocean-100 flex items-center justify-center text-ocean-700 font-bold text-sm shrink-0">
+                  className="group flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ocean-100 text-sm font-bold text-ocean-700">
                     {c.lastName.slice(0, 1)}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-gray-800">{c.lastName} {c.firstName}</span>
-                      <span className="text-xs text-gray-400">{c.lastNameKana} {c.firstNameKana}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-semibold">{c.lastName} {c.firstName}</span>
+                      <span className="text-xs text-muted-foreground">{c.lastNameKana} {c.firstNameKana}</span>
                       {c.hasCCard ? (
-                        <span className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-1.5 py-0.5 rounded">{c.cCardType}</span>
+                        <Badge variant="outline" className="border-teal-200 bg-teal-50 text-teal-700">{c.cCardType}</Badge>
                       ) : (
-                        <span className="text-xs bg-gray-50 text-gray-500 border border-gray-200 px-1.5 py-0.5 rounded">Cカードなし</span>
+                        <Badge variant="outline" className="font-normal text-muted-foreground">Cカードなし</Badge>
                       )}
                     </div>
-                    <div className="text-xs text-gray-500 mt-0.5">
+                    <div className="mt-0.5 text-xs text-muted-foreground">
                       来店 {c.visitCount}回 ・{' '}
                       {c.lastVisit
                         ? `最終 ${c.lastVisit}（${formatLastVisitAgo(c.lastVisit)}）`
                         : '来店実績なし'}
                     </div>
                   </div>
-                  <div className="text-gray-300 text-lg shrink-0">›</div>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" aria-hidden />
                 </Link>
               ))}
-            </div>
+            </Card>
 
             {remaining > 0 && (
-              <button
-                onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
-                className="w-full border border-gray-300 bg-white rounded-xl py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
-              >
+              <Button variant="outline" className="w-full" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
                 さらに表示（残り{remaining}名）
-              </button>
+              </Button>
             )}
           </>
         )}

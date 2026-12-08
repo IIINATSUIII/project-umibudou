@@ -18,12 +18,23 @@ import {
   isPendingReservationStatus,
   reservationMatchesCategory,
   reservationStatusLabel,
-  reservationStatusStyle,
   type ReservationCategory,
 } from '@/lib/reservationStatus'
 import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import OtaCsvImport from '@/components/OtaCsvImport'
+import { StatusBadge } from '@/components/StatusBadge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { useConfirm } from '@/components/ui/confirm-dialog'
+import { Input } from '@/components/ui/input'
+import { PageLoading } from '@/components/ui/page-loading'
+import { cn } from '@/lib/utils'
+import {
+  AlertCircle, AlertTriangle, Check, CheckCircle2, ClipboardCheck, MessageSquare, Phone, Plus, SearchX, X,
+} from 'lucide-react'
 import type { Reservation, QuestionnaireData } from '@/types'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
@@ -66,6 +77,7 @@ export default function ReservationsPage() {
   // 空文字 = 全件表示。日付を選ぶとその日のみ表示
   const [dateFilter, setDateFilter] = useState('')
   const [category, setCategory] = useState<ReservationCategory>('all')
+  const [confirm, confirmDialog] = useConfirm()
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -98,10 +110,20 @@ export default function ReservationsPage() {
   async function handleCancel(id: string) {
     const reservation = reservations.find((item) => item.id === id)
     if (!reservation || !isCancellableReservationStatus(reservation.status)) return
-    const message = hasPendingCancellationRequest(reservation)
-      ? 'お客様のキャンセル申請を承認し、この予約をキャンセルしますか？\nお客様へキャンセル成立のご連絡もお願いします。'
-      : 'この予約をキャンセルしますか？'
-    if (!confirm(message)) return
+    const ok = await confirm(hasPendingCancellationRequest(reservation)
+      ? {
+          title: 'キャンセル申請を承認しますか？',
+          description: `${reservation.guestName}様の予約をキャンセルします。\nお客様へキャンセル成立のご連絡もお願いします。`,
+          confirmLabel: '承認してキャンセル',
+          destructive: true,
+        }
+      : {
+          title: 'この予約をキャンセルしますか？',
+          description: `${reservation.guestName}様（${reservation.diveDate} ${displayTime(reservation)}）`,
+          confirmLabel: 'キャンセルする',
+          destructive: true,
+        })
+    if (!ok) return
     try {
       const status = cancelledReservationStatus(reservation)
       await patchReservation(id, { status }, reservation.updatedAt ?? '')
@@ -116,7 +138,12 @@ export default function ReservationsPage() {
   async function handleRejectRequest(id: string) {
     const reservation = reservations.find((item) => item.id === id)
     if (!reservation || !hasPendingCancellationRequest(reservation)) return
-    if (!confirm('キャンセル申請を却下しますか？予約はそのまま残ります。\nお客様へは電話などで事情をお伝えください。')) return
+    const ok = await confirm({
+      title: 'キャンセル申請を却下しますか？',
+      description: '予約はそのまま残ります。\nお客様へは電話などで事情をお伝えください。',
+      confirmLabel: '申請を却下',
+    })
+    if (!ok) return
     try {
       await patchReservation(id, { cancellationRequestStatus: 'rejected' }, reservation.updatedAt ?? '')
       await reloadReservationsFresh()
@@ -145,141 +172,167 @@ export default function ReservationsPage() {
     try { await reloadReservationsFresh() } catch { /* 次回の自動更新で反映される */ }
   }
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">読み込み中…</div>
+  if (loading) return <PageLoading />
+
+  const categories = [
+    ['all', 'すべて'],
+    ['confirmed', '承認済み（確定）'],
+    ['progress', '進行中（受付・確認中）'],
+    ['before', 'キャンセル／却下（確定前）'],
+    ['after', '承認後キャンセル'],
+    ['cancelRequest', `キャンセル申請（対応待ち ${cancelRequestCount}件）`],
+  ] as const
 
   return (
     <div className="min-h-screen">
       <Navigation />
-      <WeatherWidget />
-      {actionError && <p role="alert" className="p-4 text-red-700">{actionError}</p>}
-      {loadError && <p role="status" className="p-4 text-amber-700">{loadError}</p>}
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4">
+      {confirmDialog}
+      <main className="mx-auto max-w-5xl space-y-4 px-4 py-6 pb-24 md:pb-8">
+        <WeatherWidget />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-bold text-gray-800 flex-1">📅 予約管理</h1>
-          <input
+        {actionError && (
+          <Alert variant="destructive" role="alert"><AlertCircle aria-hidden /><AlertDescription>{actionError}</AlertDescription></Alert>
+        )}
+        {loadError && (
+          <Alert variant="warning" role="status"><AlertTriangle aria-hidden /><AlertDescription>{loadError}</AlertDescription></Alert>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="basis-full text-2xl font-bold tracking-tight sm:flex-1 sm:basis-auto">予約管理</h1>
+          <Input
             type="date"
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ocean-500"
+            aria-label="潜水日で絞り込み"
+            className="w-auto"
           />
           {dateFilter && (
-            <button onClick={() => setDateFilter('')}
-              className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors">
-              すべて表示
-            </button>
+            <Button variant="outline" onClick={() => setDateFilter('')}>
+              <X aria-hidden />すべて表示
+            </Button>
           )}
-          <Link href="/reservations/new"
-            className="bg-ocean-600 text-white text-sm px-4 py-1.5 rounded-lg hover:bg-ocean-700 transition-colors">
-            ＋ 予約追加
-          </Link>
+          <Button asChild>
+            <Link href="/reservations/new"><Plus aria-hidden />予約追加</Link>
+          </Button>
           {/* 取込結果パネルは basis-full で操作行の下に折り返す */}
           <OtaCsvImport onImported={reloadAfterImport} />
         </div>
 
-        <div role="group" aria-label="予約ステータスで絞り込み" className="flex flex-wrap gap-2">
-          {([['all', 'すべて'], ['confirmed', '承認済み（確定）'],
-            ['progress', '進行中（受付・確認中）'], ['before', 'キャンセル／却下（確定前）'],
-            ['after', '承認後キャンセル'],
-            ['cancelRequest', `キャンセル申請（対応待ち ${cancelRequestCount}件）`]] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={category === value}
+        <div role="group" aria-label="予約ステータスで絞り込み" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+          {categories.map(([value, label]) => (
+            <Button
+              key={value}
+              type="button"
+              size="sm"
+              variant={category === value ? 'default' : 'outline'}
+              aria-pressed={category === value}
               onClick={() => setCategory(value)}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${category === value ? 'bg-ocean-600 text-white border-ocean-600' : 'bg-white text-gray-700 border-gray-300'}`}>
+              className={cn('shrink-0 rounded-full', value === 'cancelRequest' && cancelRequestCount > 0 && category !== value && 'border-amber-300 text-amber-900')}
+            >
               {label}
-            </button>
+            </Button>
           ))}
         </div>
 
         {successMessage && (
-          <div role="status" className="rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-700">
-            {successMessage}
-          </div>
+          <Alert variant="success" role="status"><CheckCircle2 aria-hidden /><AlertDescription>{successMessage}</AlertDescription></Alert>
         )}
 
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <Card className="overflow-hidden">
           {filtered.length === 0 ? (
-            <p className="text-center text-gray-400 py-12 text-sm">
+            <div className="flex flex-col items-center gap-2 py-14 text-sm text-muted-foreground">
+              <SearchX className="size-6" aria-hidden />
               絞り込み条件に一致する予約はありません
-            </p>
+            </div>
           ) : (
-            <div className="divide-y divide-gray-100">
+            <ul className="divide-y">
               {filtered.map((r) => {
                 const questionnaireId = questionnaireIdFor(r.id)
+                const cancelled = isCancelledReservationStatus(r.status)
                 return (
-                  <div key={r.id} className="px-4 py-4">
-                    <div className="flex items-start gap-3">
-                      <div className="pt-0.5 w-14 shrink-0">
-                        {!dateFilter && (
-                          <div className="text-xs text-gray-500">
-                            {r.diveDate.slice(5).replace('-', '/')}
-                          </div>
-                        )}
-                        <div className="text-sm font-mono font-bold text-ocean-600">{displayTime(r)}</div>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="font-semibold text-gray-800">{r.guestName}</span>
-                          <span className="text-sm text-gray-500">{r.guestCount}名</span>
-                          <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">{CHANNEL_LABELS[r.channel]}</span>
-                          <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>{statusLabel(r.status)}</span>
+                  <li key={r.id} className={cn('px-4 py-4', cancelled && 'bg-muted/40')}>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div className="w-14 shrink-0 pt-0.5 tabular-nums">
+                          {!dateFilter && (
+                            <div className="text-xs text-muted-foreground">{r.diveDate.slice(5).replace('-', '/')}</div>
+                          )}
+                          <div className="font-mono text-sm font-bold text-primary">{displayTime(r)}</div>
                         </div>
-                        <div className="text-sm text-gray-600">{r.courseName}</div>
-                        <div className="text-xs text-gray-400 mt-0.5">📞 {r.guestPhone}</div>
-                        {hasPendingCancellationRequest(r) && (
-                          <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
-                            ⚠ お客様からキャンセル申請あり（{formatCancellationDate(r.cancellationRequestedAt)}）
-                            {r.cancellationRequestNote && ` · 理由: ${r.cancellationRequestNote}`}
-                            <div className="text-amber-800">確認後、「申請を承認してキャンセル」か「申請を却下」を選んでください。</div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className={cn('font-semibold', cancelled && 'text-muted-foreground line-through decoration-1')}>{r.guestName}</span>
+                            <span className="text-sm text-muted-foreground">{r.guestCount}名</span>
+                            <Badge variant="secondary">{CHANNEL_LABELS[r.channel]}</Badge>
+                            <StatusBadge status={r.status}>{statusLabel(r.status)}</StatusBadge>
                           </div>
-                        )}
-                        {r.cancellationRequestStatus === 'rejected' && !isCancelledReservationStatus(r.status) && (
-                          <div className="text-xs text-gray-500 mt-1">キャンセル申請を却下済み（{formatCancellationDate(r.cancellationRequestResolvedAt)}）</div>
-                        )}
-                        {isCancelledReservationStatus(r.status) && (
-                          <div className="text-xs text-red-700 mt-1">
-                            {cancellationPhaseFor(r)
-                              ? cancellationLabel(cancellationPhaseFor(r) as 'before' | 'after')
-                              : 'キャンセル履歴未登録'}
-                            {' · '}{formatCancellationDate(r.cancelledAt)}
-                            {r.cancellationReason && ` · 理由: ${r.cancellationReason}`}
+                          <div className="text-sm text-foreground/80">{r.courseName}</div>
+                          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <Phone className="size-3" aria-hidden />{r.guestPhone}
                           </div>
-                        )}
-                        {r.staffNote && <div className="text-xs text-gray-500 mt-1 bg-gray-50 rounded px-2 py-1">💬 {r.staffNote}</div>}
+                          {hasPendingCancellationRequest(r) && (
+                            <Alert variant="warning" className="px-3 py-2 text-xs [&>svg]:left-3 [&>svg]:top-2.5 [&>svg]:size-3.5 [&>svg~*]:pl-5">
+                              <AlertTriangle aria-hidden />
+                              <AlertDescription className="text-xs">
+                                <p className="font-medium">
+                                  お客様からキャンセル申請あり（{formatCancellationDate(r.cancellationRequestedAt)}）
+                                  {r.cancellationRequestNote && ` · 理由: ${r.cancellationRequestNote}`}
+                                </p>
+                                <p>確認後、「申請を承認してキャンセル」か「申請を却下」を選んでください。</p>
+                              </AlertDescription>
+                            </Alert>
+                          )}
+                          {r.cancellationRequestStatus === 'rejected' && !cancelled && (
+                            <div className="text-xs text-muted-foreground">キャンセル申請を却下済み（{formatCancellationDate(r.cancellationRequestResolvedAt)}）</div>
+                          )}
+                          {cancelled && (
+                            <div className="text-xs text-red-700">
+                              {cancellationPhaseFor(r)
+                                ? cancellationLabel(cancellationPhaseFor(r) as 'before' | 'after')
+                                : 'キャンセル履歴未登録'}
+                              {' · '}{formatCancellationDate(r.cancelledAt)}
+                              {r.cancellationReason && ` · 理由: ${r.cancellationReason}`}
+                            </div>
+                          )}
+                          {r.staffNote && (
+                            <div className="flex items-start gap-1.5 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+                              <MessageSquare className="mt-0.5 size-3 shrink-0" aria-hidden />{r.staffNote}
+                            </div>
+                          )}
+                          <div className="-ml-2 pt-1">
+                            <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex flex-col gap-1.5 shrink-0">
-                        {questionnaireId && (
-                          <Link href={`/questionnaire/scan?id=${questionnaireId}`}
-                            className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-1 rounded text-center hover:bg-teal-100">
-                            📋 問診確認
-                          </Link>
-                        )}
-                        <QuestionnaireUrlButton reservationId={r.id} onError={setActionError} />
+                      <div className="flex shrink-0 flex-wrap gap-2 pl-[4.25rem] sm:w-48 sm:flex-col sm:pl-0">
                         {isPendingReservationStatus(r.status) && (
-                          <button onClick={() => handleConfirm(r.id)}
-                            className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">
-                            ✓ 確定する
-                          </button>
+                          <Button size="sm" variant="success" onClick={() => handleConfirm(r.id)}>
+                            <Check aria-hidden />確定する
+                          </Button>
+                        )}
+                        {questionnaireId && (
+                          <Button asChild size="sm" variant="outline" className="border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 hover:text-teal-800">
+                            <Link href={`/questionnaire/scan?id=${questionnaireId}`}><ClipboardCheck aria-hidden />問診確認</Link>
+                          </Button>
                         )}
                         {isCancellableReservationStatus(r.status) && (
-                          <button onClick={() => handleCancel(r.id)}
-                            className="text-xs text-red-500 hover:text-red-700 px-2 py-1 border border-red-200 rounded hover:bg-red-50">
+                          <Button size="sm" variant="destructive-outline" onClick={() => handleCancel(r.id)}>
                             {hasPendingCancellationRequest(r) ? '申請を承認してキャンセル' : 'キャンセル'}
-                          </button>
+                          </Button>
                         )}
                         {hasPendingCancellationRequest(r) && (
-                          <button onClick={() => handleRejectRequest(r.id)}
-                            className="text-xs text-gray-600 hover:text-gray-800 px-2 py-1 border border-gray-300 rounded hover:bg-gray-50">
+                          <Button size="sm" variant="outline" onClick={() => handleRejectRequest(r.id)}>
                             申請を却下
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
-                  </div>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
           )}
-        </div>
+        </Card>
       </main>
     </div>
   )

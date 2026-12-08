@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { issueQuestionnaireUrl } from '@/lib/api'
 import { buildCheckinPath } from '@/lib/checkinLink'
+import { Copy, FileText, QrCode, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 
 export default function QuestionnaireUrlButton({
   reservationId,
@@ -50,21 +52,29 @@ export default function QuestionnaireUrlButton({
       setBusy(false)
     }
   }
+  const actions = [
+    { action: 'open', label: '問診を開く', icon: FileText },
+    { action: 'copy', label: 'URLコピー', icon: Copy },
+    { action: 'reissue', label: '再発行', icon: RefreshCw },
+    { action: 'checkin', label: '受付QRリンクをコピー', icon: QrCode },
+  ] as const
   return (
-    <div className="flex flex-wrap gap-2 text-xs text-ocean-600">
-      <button disabled={busy} onClick={() => issue('open')}>
-        問診を開く
-      </button>
-      <button disabled={busy} onClick={() => issue('copy')}>
-        URLコピー
-      </button>
-      <button disabled={busy} onClick={() => issue('reissue')}>
-        再発行
-      </button>
-      <button disabled={busy} onClick={() => issue('checkin')}>
-        受付QRリンクをコピー
-      </button>
-      {message && <span role="status">{message}</span>}
+    <div className="flex flex-wrap items-center gap-1">
+      {actions.map(({ action, label, icon: Icon }) => (
+        <Button
+          key={action}
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => issue(action)}
+          className="h-7 px-2 text-primary hover:text-primary [&_svg]:size-3.5"
+        >
+          <Icon aria-hidden />
+          {label}
+        </Button>
+      ))}
+      {message && <span role="status" className="px-1 text-xs text-green-700">{message}</span>}
     </div>
   )
 }
