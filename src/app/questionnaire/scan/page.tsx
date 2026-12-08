@@ -3,14 +3,20 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import Navigation from '@/components/Navigation'
+import { Camera, RefreshCw, Search } from 'lucide-react'
+import AppShell from '@/components/AppShell'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
-import { useAuth } from '@/lib/authContext'
+import { useAuth, usePermission } from '@/lib/authContext'
 import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
 import type { VisitHistory } from '@/lib/visitHistory'
 
@@ -30,6 +36,8 @@ type DetectorWindow = Window & {
 
 function ScanContent() {
   const user = useAuth()
+  const canWriteRoster = usePermission('roster.write')
+  const canReadQuestionnaires = usePermission('questionnaires.read')
   const router = useRouter()
   const searchParams = useSearchParams()
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -274,7 +282,7 @@ function ScanContent() {
     }
   }
   async function handleAdd() {
-    if (!result) return
+    if (!result || !canWriteRoster || adding || added) return
     setAdding(true)
     try {
       await addRoster({
@@ -316,143 +324,171 @@ function ScanContent() {
 
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
-  if (user === undefined || loading)
+  if (user === undefined || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">
-        読み込み中…
-      </div>
-    )
-  return (
-    <div className="min-h-screen">
-      <Navigation />
-      <main className="max-w-lg mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-bold text-gray-800 flex-1">
-            📷 QR受付
-          </h1>
-          <button
-            onClick={load}
-            className="text-xs border rounded-lg px-2 py-1"
-          >
-            更新
-          </button>
+      <AppShell title="QR受付">
+        <div role="status" className="grid gap-5 lg:grid-cols-2">
+          <span className="sr-only">読み込み中…</span>
+          <Skeleton className="h-52" />
+          <Skeleton className="h-52" />
         </div>
-        <CheckinInbox onSelect={selectIncoming} disabled={adding} refreshKey={inboxRevision} />
-        <MobileCheckinSetup />
-        <section className="bg-white rounded-xl border p-4 space-y-3">
-          <button
-            onClick={cameraOn ? stopCamera : startCamera}
-            className="w-full bg-ocean-600 text-white py-3 rounded-lg font-medium"
-          >
-            {cameraOn ? 'カメラを停止' : '📷 カメラを起動'}
-          </button>
-          {cameraOn && (
-            <video
-              ref={videoRef}
-              muted
-              playsInline
-              className="w-full rounded-lg bg-black aspect-video object-cover"
-            />
-          )}
-          {cameraError && (
-            <p className="text-sm text-orange-700 bg-orange-50 p-3 rounded-lg">
-              {cameraError}
-            </p>
-          )}
-          <form onSubmit={manualSearch} className="flex gap-2">
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="氏名・電話番号・QRトークン"
-              className="flex-1 border rounded-lg px-3 py-2 text-sm"
-            />
-            <button className="bg-gray-700 text-white px-4 rounded-lg text-sm">
-              検索
-            </button>
-          </form>
-          <p className="text-xs text-gray-500">
-            当日分の問診を事前ロード済み。QR読取時は最新の問診・予約状態をサーバーで照合します。
-          </p>
-        </section>
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
-            {error}
-          </div>
-        )}
-        {candidates.length > 0 && (
-          <section className="bg-white rounded-xl border divide-y">
-            {candidates.map((q) => (
-              <button
-                key={q.id}
-                onClick={() => lookup(q.qrToken || q.id)}
-                className="w-full text-left p-3 hover:bg-gray-50"
+      </AppShell>
+    )
+  }
+
+  return (
+    <AppShell
+      title="QR受付"
+      actions={(
+        <Button type="button" variant="outline" size="sm" onClick={load} disabled={adding}>
+          <RefreshCw className="size-4" aria-hidden="true" />
+          更新
+        </Button>
+      )}
+    >
+      {error && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <div className="min-w-0 space-y-4">
+          <CheckinInbox onSelect={selectIncoming} disabled={adding} refreshKey={inboxRevision} />
+          <MobileCheckinSetup />
+          <Card className="overflow-hidden rounded-xl shadow-none">
+            <CardHeader className="border-b px-4 py-3">
+              <CardTitle className="text-base">QR読取・手動照合</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 p-4">
+              <Button
+                type="button"
+                onClick={cameraOn ? stopCamera : startCamera}
+                disabled={adding}
+                className="w-full"
               >
-                <b>
-                  {q.lastName} {q.firstName}
-                </b>
-                <span className="ml-3 text-sm text-gray-500">{q.phone}</span>
-              </button>
-            ))}
-          </section>
-        )}
-        {result && (
-          <section className="space-y-4">
-            {reservation?.cancellationRequestStatus === 'pending' && <CancellationRequestAlert />}
-            <QuestionnaireHealthAlerts questionnaire={result} />
-            <div className="bg-white rounded-xl border overflow-hidden">
-              <div className="bg-ocean-600 text-white px-4 py-3">
-                <p className="font-bold text-lg">
-                  {result.lastName} {result.firstName}
-                </p>
-                <p className="text-sm opacity-80">
-                  {result.lastNameKana} {result.firstNameKana}
-                </p>
-              </div>
-              <VisitHistoryLine history={visitHistory} />
-              <div className="p-4 space-y-2 text-sm">
-                <p>予約コース：{reservation?.courseName ?? '-'}</p>
-                <p>
-                  同意：リスク {result.agreeRisk ? '✅' : '❌'} ／医療処置{' '}
-                  {result.agreeMedical ? '✅' : '❌'} ／写真{' '}
-                  {result.agreePhoto ? '✅' : '⬜'}
-                </p>
-                <p>
-                  本人確認：
-                  {result.staffReviewStatus === '要対応'
-                    ? <span className="font-semibold text-amber-800">要対応</span>
-                    : result.customerId ? '台帳反映済' : '台帳未紐付け'}
-                  {' ／ '}健康確認：{result.staffCheckStatus || '未確認'}
-                </p>
-              </div>
-            </div>
-            {result.staffReviewStatus === '要対応' && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900 space-y-1">
-                <p>{result.staffReviewNotes || 'この問診票は本人確認が必要です。'}</p>
-                <p>詳細画面でご本人を確認し、顧客台帳へ反映してください。</p>
-              </div>
-            )}
-            <Link
-              href={`/questionnaires/${encodeURIComponent(result.id)}?from=scan`}
-              className="block w-full rounded-lg border border-ocean-600 bg-white px-3 py-2 text-center text-sm font-medium text-ocean-700 hover:bg-ocean-50"
-            >
-              問診票の詳細を開く（回答内容・本人確認・スタッフ確認）
-            </Link>
-            <button
-              disabled={adding || added}
-              onClick={handleAdd}
-              className="w-full bg-green-600 disabled:bg-gray-300 text-white py-3 rounded-lg font-medium"
-            >
-              {adding
-                ? '追加中…'
-                : added
-                  ? '✅ 名簿に追加しました'
-                  : '名簿へ追加'}
-            </button>
-            <p className="text-xs text-gray-500">{visitCountGuide(result)}</p>
-          </section>
-        )}
-      </main>
-    </div>
+                <Camera className="size-4" aria-hidden="true" />
+                {cameraOn ? 'カメラを停止' : 'カメラを起動'}
+              </Button>
+              {cameraOn && (
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="aspect-video w-full rounded-lg bg-black object-cover"
+                />
+              )}
+              {cameraError && (
+                <Alert variant="warning" role="alert">
+                  <AlertDescription>{cameraError}</AlertDescription>
+                </Alert>
+              )}
+              <form onSubmit={manualSearch} className="flex gap-2">
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="氏名・電話番号・QRトークン"
+                  aria-label="氏名・電話番号・QRトークンで検索"
+                  disabled={adding}
+                  className="min-w-0 flex-1"
+                />
+                <Button type="submit" variant="outline" disabled={adding}>
+                  <Search className="size-4" aria-hidden="true" />
+                  検索
+                </Button>
+              </form>
+              <p className="text-xs text-slate-500">
+                当日分の問診を事前ロード済み。QR読取時は最新の問診・予約状態をサーバーで照合します。
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="min-w-0 space-y-4">
+          {candidates.length > 0 && (
+            <section className="bg-white rounded-xl border divide-y">
+              {candidates.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  disabled={adding}
+                  onClick={() => lookup(q.qrToken || q.id)}
+                  className="w-full text-left p-3 hover:bg-gray-50"
+                >
+                  <b>
+                    {q.lastName} {q.firstName}
+                  </b>
+                  <span className="ml-3 text-sm text-gray-500">{q.phone}</span>
+                </button>
+              ))}
+            </section>
+          )}
+          {result && (
+            <section className="space-y-4">
+              {reservation?.cancellationRequestStatus === 'pending' && <CancellationRequestAlert />}
+              <QuestionnaireHealthAlerts questionnaire={result} />
+              <Card className="overflow-hidden rounded-xl shadow-none">
+                <div className="border-b bg-ocean-50 px-4 py-3 text-ocean-900">
+                  <p className="font-bold text-lg">
+                    {result.lastName} {result.firstName}
+                  </p>
+                  <p className="text-sm opacity-80">
+                    {result.lastNameKana} {result.firstNameKana}
+                  </p>
+                </div>
+                <VisitHistoryLine history={visitHistory} />
+                <div className="p-4 space-y-2 text-sm">
+                  <p>予約コース：{reservation?.courseName ?? '-'}</p>
+                  <p>
+                    同意：リスク {result.agreeRisk ? '✅' : '❌'} ／医療処置{' '}
+                    {result.agreeMedical ? '✅' : '❌'} ／写真{' '}
+                    {result.agreePhoto ? '✅' : '⬜'}
+                  </p>
+                  <p>
+                    本人確認：
+                    {result.staffReviewStatus === '要対応'
+                      ? <span className="font-semibold text-amber-800">要対応</span>
+                      : result.customerId ? '台帳反映済' : '台帳未紐付け'}
+                    {' ／ '}健康確認：{result.staffCheckStatus || '未確認'}
+                  </p>
+                </div>
+              </Card>
+              {result.staffReviewStatus === '要対応' && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900 space-y-1">
+                  <p>{result.staffReviewNotes || 'この問診票は本人確認が必要です。'}</p>
+                  <p>詳細画面でご本人を確認し、顧客台帳へ反映してください。</p>
+                </div>
+              )}
+              {canReadQuestionnaires && (
+                <Button asChild variant="outline" className="h-auto min-h-9 w-full whitespace-normal py-2">
+                  <Link href={`/questionnaires/${encodeURIComponent(result.id)}?from=scan`}>
+                    問診票の詳細を開く（回答内容・本人確認・スタッフ確認）
+                  </Link>
+                </Button>
+              )}
+              {canWriteRoster && (
+                <>
+                  <Button
+                    type="button"
+                    variant="success"
+                    disabled={adding || added}
+                    onClick={handleAdd}
+                    className="w-full"
+                  >
+                    {adding ? '追加中…' : added ? '名簿に追加しました' : '名簿へ追加'}
+                  </Button>
+                  <p className="text-xs text-slate-500">{visitCountGuide(result)}</p>
+                </>
+              )}
+            </section>
+          )}
+          {!result && candidates.length === 0 && (
+            <Card className="rounded-xl border-dashed p-6 text-center text-sm text-slate-500 shadow-none">
+              受付するお客様を選択すると、問診と来店履歴を確認できます。
+            </Card>
+          )}
+        </div>
+      </div>
+    </AppShell>
   )
 }
 /** 初回／再来店の表示（Issue #96）。来店回数は今回の受付を含まない */

@@ -112,4 +112,18 @@ describe('isReservationRepresentative', () => {
     // 同姓同名でも連絡先が違えば代表者とはみなさない
     expect(isReservationRepresentative(reservationFor(), source({ email: 'x@example.com', phone: '070-0000-0000' }))).toBe(false)
   })
+
+  it('予約名の末尾の敬称（様・さま・殿）を除いて比べる（Issue #112）', () => {
+    for (const guestName of ['山田 太郎 様', '山田太郎様', '山田　太郎　さま', '山田 太郎 殿', 'ヤマダ タロウ 様', 'やまだ たろうさま']) {
+      expect(isReservationRepresentative(reservationFor({ guestName }), source()), guestName).toBe(true)
+    }
+    // 敬称を除いても、氏名の違う同伴者は代表者とみなさない
+    expect(isReservationRepresentative(reservationFor({ guestName: '山田 花子 様' }), source())).toBe(false)
+  })
+
+  it('敬称と同じ文字で終わる本名も、そのまま一致する', () => {
+    const asama = source({ lastName: '田中', firstName: 'あさま', lastNameKana: 'タナカ', firstNameKana: 'アサマ' })
+    expect(isReservationRepresentative(reservationFor({ guestName: '田中 あさま' }), asama)).toBe(true)
+    expect(isReservationRepresentative(reservationFor({ guestName: '田中 あさま 様' }), asama)).toBe(true)
+  })
 })

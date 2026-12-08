@@ -1,5 +1,10 @@
 'use client'
 
+import { ExternalLink, Map } from 'lucide-react'
+import { Card } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+
 const OKINAWA_LAT = 26.2124
 const OKINAWA_LON = 127.6809
 
@@ -30,31 +35,34 @@ const WINDY_LINK = `https://www.windy.com/${OKINAWA_LAT}/${OKINAWA_LON}/8`
 
 export default function WindyWidget() {
   return (
-    <section className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-100">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-gray-800">🗺️ Windy 海況マップ</h2>
-            <span className="text-[10px] font-medium uppercase tracking-wide text-ocean-700 bg-ocean-50 border border-ocean-100 px-2 py-0.5 rounded-full">
-              Live map
-            </span>
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-ocean-50 text-ocean-600">
+            <Map className="h-4 w-4" />
+          </span>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-800">Windy 海況マップ</h2>
+              <Badge variant="ocean" className="text-[10px] uppercase tracking-wider">
+                Live map
+              </Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              沖縄本島周辺の風・波・雨を地図で確認
+            </p>
           </div>
-          <p className="text-xs text-gray-500 mt-1">
-            沖縄本島周辺の風・波・雨を地図で確認
-          </p>
         </div>
-        <a
-          href={WINDY_LINK}
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs text-ocean-600 hover:text-ocean-700 underline underline-offset-2"
-        >
-          Windyで全画面表示 ↗
-        </a>
+        <Button asChild variant="outline" size="xs">
+          <a href={WINDY_LINK} target="_blank" rel="noreferrer">
+            <span>全画面で開く</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </Button>
       </div>
 
-      <div className="bg-slate-100 p-2 sm:p-3">
-        <div className="relative overflow-hidden rounded-lg bg-slate-200 aspect-[16/10] min-h-[280px] sm:min-h-0">
+      <div className="bg-slate-100/80 p-2 sm:p-3">
+        <div className="relative aspect-[16/10] min-h-[260px] overflow-hidden rounded-xl bg-slate-200 ring-1 ring-slate-200/80 sm:min-h-0">
           <iframe
             title="Windy 沖縄本島の風況・海況マップ"
             src={WINDY_EMBED_URL}
@@ -65,9 +73,9 @@ export default function WindyWidget() {
         </div>
       </div>
 
-      <p className="px-4 py-3 text-xs text-gray-500">
+      <p className="px-4 py-2.5 text-xs text-slate-500 sm:px-5">
         地図左上のメニューから「風」「波」「雨」などの表示を切り替えられます。
       </p>
-    </section>
+    </Card>
   )
 }

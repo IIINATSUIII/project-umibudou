@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { Reservation, QuestionnaireData } from '@/types'
 
@@ -80,7 +80,11 @@ const request = (body: unknown) => new NextRequest('http://localhost/api/public/
   body: JSON.stringify({ ...validForm, ...(body as Record<string, unknown>) }),
   headers: { 'Content-Type': 'application/json' },
 })
-const read = (value: string) => GET(new NextRequest('http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(value)))
+/** 状態確認GET。送信IDは端末と同じくヘッダーで送る（カンマ区切り・新しい順）。 */
+const read = (value: string, ownSubmissionIds?: string) => GET(new NextRequest(
+  'http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(value),
+  ownSubmissionIds === undefined ? undefined : { headers: { 'x-submission-ids': ownSubmissionIds } },
+))
 const staffRequest = (body: unknown) => new NextRequest('http://localhost/api/reservations/questionnaire-url', {
   method: 'POST', body: JSON.stringify(body),
   headers: { 'Content-Type': 'application/json', cookie: 'odp_session=staff-session' },
@@ -180,7 +184,7 @@ it.each([{ qrUsed: true }, { qrExpiresAt: '2026-10-06T00:00:00Z' }, { qrExpiresA
   Object.assign(memory.qs[0], delta)
   memory.qs[0].submissionId = submissionId
   expect(getQrError(memory.qs[0])).not.toBeNull()
-  expect((await read(token)).status).toBe(410)
+  expect((await read(token, submissionId)).status).toBe(410)
   expect((await POST(request({ accessToken: token }))).status).toBe(410)
   expect(memory.submitPublicQuestionnaire).not.toHaveBeenCalled()
 })
@@ -198,12 +202,128 @@ it('retries a partially saved submission with the same ID after input-token expi
     submissionId,
   }))
 })
-it('restores completed QR only through input token and does not expose pending submission', async () => {
-  const response = await read(token)
+it('restores completed QR only through input token and own submission ID, and does not expose pending submission', async () => {
+  memory.qs[0].submissionId = submissionId
+  const response = await read(token, submissionId)
   expect(response.headers.get('cache-control')).toBe('no-store')
   expect(await response.json()).toMatchObject({ submitted: true, qrToken: 'independent-reception-token' })
   memory.qs[0].submissionState = 'pending'
-  expect(await (await read(token)).json()).toEqual({ submitted: false })
+  expect(await (await read(token, submissionId)).json()).toEqual({ submitted: false })
+})
+
+describe('status GET with a group-shared questionnaire URL (Issue #111)', () => {
+  const aliceId = '00000000-0000-4000-8000-00000000a11c'
+  const bobId = '00000000-0000-4000-8000-000000000b0b'
+  const complete = (id: string, ownSubmissionId: string, name: string, submittedAt: string) => ({
+    id, reservationId: 'R-1', submissionId: ownSubmissionId, submissionState: 'complete',
+    lastName: name, firstName: '太郎', lastNameKana: 'カナ', firstNameKana: 'タロウ', submittedAt,
+    qrToken: `qr-${id}`, qrExpiresAt: '2026-10-06T15:00:00.000Z', qrUsed: false,
+  } as QuestionnaireData)
+
+  beforeEach(() => {
+    memory.reservations[0].guestCount = 2
+    memory.qs = [
+      complete('M-1', aliceId, '安里', '2026-10-05T10:00:00.000Z'),
+      complete('M-2', bobId, '比嘉', '2026-10-05T11:00:00.000Z'),
+    ]
+    memory.getQuestionnaires.mockResolvedValue(memory.qs)
+  })
+
+  it('returns only the submitted status to anyone holding the shared URL', async () => {
+    const response = await read(token)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual({ submitted: true })
+  })
+
+  it('returns only the submitted status even when the latest QR is already used', async () => {
+    memory.qs[1].qrUsed = true
+
+    const response = await read(token)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ submitted: true })
+  })
+
+  it.each([
+    [aliceId, 'M-1', '安里'],
+    [bobId, 'M-2', '比嘉'],
+  ])('returns the reception QR and name only for the submitter %s', async (ownId, questionnaireId, lastName) => {
+    const body = await (await read(token, ownId)).json()
+
+    expect(body).toMatchObject({ ok: true, submitted: true, questionnaireId, qrToken: `qr-${questionnaireId}`, lastName })
+    const other = memory.qs.find((questionnaire) => questionnaire.id !== questionnaireId)!
+    expect(JSON.stringify(body)).not.toContain(other.qrToken)
+    expect(JSON.stringify(body)).not.toContain(other.lastName)
+  })
+
+  it('returns the own QR before every guest has submitted', async () => {
+    memory.qs.pop()
+
+    expect(await (await read(token, aliceId)).json())
+      .toMatchObject({ ok: true, submitted: false, questionnaireId: 'M-1', qrToken: 'qr-M-1' })
+    expect(await (await read(token)).json()).toEqual({ submitted: false })
+  })
+
+  it.each([
+    ['an unknown submission ID', '00000000-0000-4000-8000-0000000fffff'],
+    ['a malformed submission ID', 'not-a-uuid'],
+    ['an empty submission ID', ''],
+    ['the reception QR token', 'qr-M-1'],
+  ])('does not return a QR for %s', async (_label, value) => {
+    expect(await (await read(token, value)).json()).toEqual({ submitted: true })
+  })
+
+  it('does not return a QR submitted under another reservation', async () => {
+    memory.qs.push({ ...complete('M-3', '00000000-0000-4000-8000-000000000c0c', '他予約', '2026-10-05T12:00:00.000Z'), reservationId: 'R-2' })
+
+    expect(await (await read(token, '00000000-0000-4000-8000-000000000c0c')).json()).toEqual({ submitted: true })
+  })
+
+  it('returns 410 only to the submitter whose own QR is used or expired', async () => {
+    memory.qs[0].qrUsed = true
+
+    const expired = await read(token, aliceId)
+    expect(expired.status).toBe(410)
+    // 端末が使えなくなった送信IDだけを消せるよう、送られてきた送信IDを返す
+    expect(await expired.json()).toMatchObject({ submissionId: aliceId })
+    expect(await (await read(token, bobId)).json()).toMatchObject({ qrToken: 'qr-M-2' })
+  })
+
+  it('echoes the matched submission ID so the device can forget it for the next participant', async () => {
+    expect(await (await read(token, aliceId)).json()).toMatchObject({ submissionId: aliceId, questionnaireId: 'M-1' })
+  })
+
+  it('does not accept the submission ID from the URL, keeping it out of access logs', async () => {
+    const response = await GET(new NextRequest(
+      'http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(token) + '&submissionId=' + aliceId,
+    ))
+
+    expect(await response.json()).toEqual({ submitted: true })
+  })
+
+  it('matches the first own ID in device order and skips IDs of other reservations', async () => {
+    const otherReservationId = '00000000-0000-4000-8000-000000000c0c'
+    memory.qs.push({ ...complete('M-3', otherReservationId, '他予約', '2026-10-05T12:00:00.000Z'), reservationId: 'R-2' })
+
+    expect(await (await read(token, `${otherReservationId}, not-a-uuid ,${bobId},${aliceId}`)).json())
+      .toMatchObject({ questionnaireId: 'M-2', qrToken: 'qr-M-2' })
+  })
+
+  it('considers at most five submission IDs', async () => {
+    const unknown = Array.from({ length: 5 }, (_, n) => `00000000-0000-4000-8000-0000000ff${String(n).padStart(3, '0')}`)
+
+    expect(await (await read(token, [...unknown, aliceId].join(','))).json()).toEqual({ submitted: true })
+    expect(await (await read(token, [...unknown.slice(0, 4), aliceId].join(','))).json()).toMatchObject({ qrToken: 'qr-M-1' })
+  })
+
+  it('restores the own QR through a reissued questionnaire URL', async () => {
+    const result = await (await issue(staffRequest({ id: 'R-1', reissue: true }))).json()
+
+    expect((await read(token, aliceId)).status).toBe(404)
+    expect(await (await read(result.questionnaireToken, aliceId)).json()).toMatchObject({ questionnaireId: 'M-1', qrToken: 'qr-M-1' })
+  })
 })
 it('reissue and revocation invalidate the old input credential without mutating consent or reception QR', async () => {
   const original = structuredClone(memory.qs)

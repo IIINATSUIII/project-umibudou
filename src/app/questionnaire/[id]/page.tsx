@@ -22,6 +22,12 @@ import {
   TODAY_FIELDS,
   validateQuestionnaireExperience,
 } from '@/lib/questionnaireExperience'
+import {
+  SUBMISSION_IDS_HEADER,
+  forgetCompletedSubmission,
+  readCompletedSubmissions,
+  rememberCompletedSubmission,
+} from '@/lib/questionnaireCompletedSubmission'
 
 type HealthKey =
   | (typeof HEALTH_FIELDS)[number][0]
@@ -154,6 +160,9 @@ export default function QuestionnairePage() {
   const initializedFor = useRef('')
   const submissionStorageKey = `questionnaire-submission:${id}`
   const pendingStorageKey = `questionnaire-pending-submissions:${id}`
+  // 完了画面に表示中の受付QRの送信ID。次の参加者の入力を始める時に端末から消す。
+  const [shownSubmissionId, setShownSubmissionId] = useState('')
+  const [allSubmitted, setAllSubmitted] = useState(false)
   const [submissionId, setSubmissionId] = useState('')
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
   const payload = {
@@ -273,29 +282,44 @@ export default function QuestionnairePage() {
     let active = true
     setCheckingAccess(true)
     setAccessError('')
-    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id))
+    // 送信IDはURLに載せずヘッダーで送る。問診URLの再発行後も端末に残した送信IDで照合できる。
+    const ownSubmissionIds = readCompletedSubmissions(id)
+    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id), {
+      headers: ownSubmissionIds.length ? { [SUBMISSION_IDS_HEADER]: ownSubmissionIds.join(',') } : {},
+    })
       .then(async (r) => {
+        if (r.status === 410) {
+          // 使用済み・期限切れの自分のQRは再表示できないため、その送信IDだけ端末から消す。
+          const expired = await r.json().catch(() => null)
+          if (typeof expired?.submissionId === 'string') forgetCompletedSubmission(expired.submissionId)
+        }
         if (!r.ok) throw new Error(r.status === 410
           ? '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。'
           : r.status === 404 ? '問診URLが無効または期限切れです。スタッフにお問い合わせください。'
             : '送信状態を確認できませんでした。再読み込みしてください。')
         const data = await r.json()
-        if (typeof data.submitted !== 'boolean' || (data.submitted &&
+        // 問診URLはグループで共有されるため、受付QRと氏名は自分の送信IDを持つ端末にだけ返る。
+        if (typeof data.submitted !== 'boolean' || (data.ok !== undefined &&
           (data.ok !== true || typeof data.questionnaireId !== 'string' || !data.questionnaireId ||
            typeof data.qrToken !== 'string' || !data.qrToken ||
            !Number.isFinite(Date.parse(data.qrExpiresAt)) || Date.parse(data.qrExpiresAt) <= Date.now())))
           throw new Error('送信状態を確認できませんでした。再読み込みしてください。')
-        if (active && data.submitted && data.ok && data.qrToken) {
+        if (!active) return
+        if (data.ok === true) {
           setForm((prev) => ({
             ...prev,
             lastName: data.lastName || '',
             firstName: data.firstName || '',
+            lastNameKana: data.lastNameKana || '',
+            firstNameKana: data.firstNameKana || '',
           }))
           setQId(data.questionnaireId)
           setQrToken(data.qrToken)
           setQrExpiresAt(data.qrExpiresAt)
+          setShownSubmissionId(typeof data.submissionId === 'string' ? data.submissionId : '')
           setStep('done')
         }
+        setAllSubmitted(data.submitted)
       })
       .catch((error) => { if (active) setAccessError(error instanceof Error ? error.message : '通信に失敗しました。再読み込みしてください。') })
       .finally(() => { if (active) setCheckingAccess(false) })
@@ -335,7 +359,25 @@ export default function QuestionnairePage() {
     window.scrollTo(0, 0)
   }
 
+  function refreshAllSubmitted() {
+    // 送信IDは送らず、予約人数分が提出済みかだけを確認し直す。
+    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id))
+      .then(async (r) => {
+        if (!r.ok) return
+        const data = await r.json()
+        if (typeof data.submitted === 'boolean') setAllSubmitted(data.submitted)
+      })
+      .catch(() => {
+        // 確認できない時は今の表示のまま。提出時に人数超過なら409で案内される。
+      })
+  }
+
   function startNextParticipant() {
+    // 共有端末で次の参加者に前の参加者の受付QRを再表示しない。
+    forgetCompletedSubmission(shownSubmissionId)
+    setShownSubmissionId('')
+    // この端末で最後の1人を送信した後なら、入力画面ではなく提出済みの案内を出す。
+    refreshAllSubmitted()
     const nextId = window.crypto.randomUUID()
     try {
       window.sessionStorage.setItem(submissionStorageKey, nextId)
@@ -432,6 +474,8 @@ export default function QuestionnairePage() {
       } catch {
         // Saved questionnaire cleanup is best effort.
       }
+      rememberCompletedSubmission(activeSubmissionId)
+      setShownSubmissionId(activeSubmissionId)
       setQrToken(data.qrToken)
       setQrExpiresAt(data.qrExpiresAt)
       setQId(data.questionnaireId)
@@ -493,11 +537,21 @@ export default function QuestionnairePage() {
         {step === 'intro' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800 text-lg">
-              問診票の入力をお願いします
+              {allSubmitted ? '問診票は提出済みです' : '問診票の入力をお願いします'}
             </h2>
-            <p className="text-sm text-gray-600">
-              安全なダイビングのため、健康状態と経験についてお教えください。
-            </p>
+            {!allSubmitted && (
+              <p className="text-sm text-gray-600">
+                安全なダイビングのため、健康状態と経験についてお教えください。
+              </p>
+            )}
+            {allSubmitted ? (
+              <div role="status" className="rounded-lg bg-ocean-50 p-4 text-sm text-ocean-800 space-y-1">
+                <p className="font-medium">予約人数分の問診票はすべて提出済みです。</p>
+                <p>受付QRは、問診票を送信した端末の完了画面に表示されます。</p>
+                <p>ご予約者の方は、LINEメニューの「チェックインQR」から、予約番号と予約確認コードで参加者全員の受付QRを表示できます。</p>
+                <p>どちらでも表示できない場合は、受付でスタッフにお名前をお伝えください。</p>
+              </div>
+            ) : <>
             <ul className="text-sm text-gray-600 space-y-1">
               <li>⏱ 所要時間：約5分</li>
               <li>📱 スマホのままお進みください</li>
@@ -507,6 +561,7 @@ export default function QuestionnairePage() {
               <p>👥 グループでお申し込みの方は、このページを同行の方にも共有し、<span className="font-medium text-gray-600">お一人ずつ</span>ご自身の問診票を送信してください。</p>
               <p>🔁 以前ご利用いただいた方も、体調や健康状態が変わっている場合があるため、毎回すべての項目をご入力ください。</p>
             </div>
+            </>}
             {pendingSubmissions.length > 0 && (
               <div className="border-t border-gray-100 pt-4 space-y-2">
                 <p className="text-sm font-medium text-gray-700">未完了の送信があります</p>
@@ -519,12 +574,14 @@ export default function QuestionnairePage() {
                 ))}
               </div>
             )}
-            <button
-              onClick={next}
-              className="w-full bg-ocean-600 text-white py-3 rounded-xl font-medium hover:bg-ocean-700 transition-colors"
-            >
-              入力を始める →
-            </button>
+            {!allSubmitted && (
+              <button
+                onClick={next}
+                className="w-full bg-ocean-600 text-white py-3 rounded-xl font-medium hover:bg-ocean-700 transition-colors"
+              >
+                入力を始める →
+              </button>
+            )}
           </div>
         )}
 
