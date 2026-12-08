@@ -16,6 +16,8 @@ export interface PublicQuestionnaireSubmission {
   reservationToken: string
   submissionId: string
   formData: QuestionnaireFormData
+  /** 一時保存から再開した提出の場合、同一トランザクションで該当下書きを無効化する（Issue #163）。 */
+  draftResumeCode?: string
 }
 
 export interface StaffQuestionnaireSubmission {

@@ -152,6 +152,7 @@ const BLANK: FormData = {
 type SavedDraftNotice = {
   resumeCode: string
   expiresAt: string
+  rotated?: boolean
 }
 
 const DRAFT_STEPS: readonly Step[] = ['basic', 'health', 'today', 'experience', 'agree']
@@ -286,6 +287,7 @@ export default function QuestionnairePage() {
     return false
   }
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    if (draftStatus) setDraftStatus('')
     if (submitError) {
       const nextId = window.crypto.randomUUID()
       try {
@@ -357,11 +359,13 @@ export default function QuestionnairePage() {
       !check(step)
     )
       return
+    if (draftStatus) setDraftStatus('')
     const idx = STEPS.indexOf(step)
     setStep(STEPS[idx + 1])
     window.scrollTo(0, 0)
   }
   function prev() {
+    if (draftStatus) setDraftStatus('')
     const idx = STEPS.indexOf(step)
     if (idx > 0) setStep(STEPS[idx - 1])
   }
@@ -475,7 +479,11 @@ export default function QuestionnairePage() {
         )
       }
       setActiveDraftCode(data.resumeCode)
-      setSavedDraft({ resumeCode: data.resumeCode, expiresAt: data.expiresAt })
+      setSavedDraft({
+        resumeCode: data.resumeCode,
+        expiresAt: data.expiresAt,
+        rotated: data.rotated === true,
+      })
       window.scrollTo(0, 0)
     } catch (error) {
       setDraftError(
@@ -522,7 +530,7 @@ export default function QuestionnairePage() {
       setForm({ ...BLANK, ...(data.form as Partial<FormData>) })
       setErrors({})
       setSubmitError('')
-      setActiveDraftCode(trimmed)
+      setActiveDraftCode(typeof data.resumeCode === 'string' && data.resumeCode ? data.resumeCode : trimmed)
       setResumeCodeInput('')
       setSavedDraft(null)
       setDraftStatus('一時保存した入力を復元しました。内容をご確認のうえ続きをご入力ください。')
@@ -755,6 +763,11 @@ export default function QuestionnairePage() {
             <h2 className="font-bold text-gray-800 text-lg">
               入力内容を一時保存しました
             </h2>
+            {savedDraft.rotated && (
+              <p role="status" className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                以前の一時保存は期限切れまたは破棄済みだったため、新しい再開コードを発行しました。必ず新しい再開コードを控えてください。
+              </p>
+            )}
             <p className="text-sm text-gray-600 leading-relaxed">
               再開するには、同じ問診URLを開いて下記の再開コードを入力してください。
               この再開コードは端末に保存されないため、メモやスクリーンショットで控えてください。

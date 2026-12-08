@@ -39,6 +39,7 @@ import {
 import { buildMergedCustomerUpdate, buildMergedSourcePatch } from './customerMerge'
 import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
 import { hasConfirmedCustomer, type CheckinVisitResult } from './visitCount'
+import { hashDraftResumeCode, normalizeDraftResumeCode } from './questionnaireDraftStore'
 import type {
   CustomerMergeResult,
   PublicQuestionnaireSubmission,
@@ -1198,6 +1199,15 @@ async function submitQuestionnaire(
     await linkQuestionnaire(client, questionnaire)
     if (questionnaire.customerId) {
       await linkReservationRepresentative(client, questionnaire, questionnaire.customerId)
+    }
+    if ('draftResumeCode' in input && input.draftResumeCode) {
+      const compact = normalizeDraftResumeCode(input.draftResumeCode)
+      if (compact) {
+        await client.query(
+          'DELETE FROM questionnaire_drafts WHERE reservation_id = $1 AND resume_code_hash = $2',
+          [reservation.id, hashDraftResumeCode(compact)],
+        )
+      }
     }
 
     return {

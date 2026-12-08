@@ -27,6 +27,29 @@ export type QuestionnaireDraftStep = (typeof QUESTIONNAIRE_DRAFT_STEPS)[number]
 
 /** 下書きの最大保管期間（24時間）。予約の問診URL期限がより早い場合はそちらを上限とする。 */
 export const QUESTIONNAIRE_DRAFT_TTL_MS = 24 * 60 * 60 * 1000
+/** 1予約あたりの下書き最小上限件数（参加人数×3 またはこの値の大きい方を上限とする）。 */
+export const MIN_DRAFTS_PER_RESERVATION = 10
+
+export class DraftStoreUnavailableError extends Error {
+  constructor(message = '一時保存機能は現在の保存設定では利用できません。') {
+    super(message)
+    this.name = 'DraftStoreUnavailableError'
+  }
+}
+
+export class DraftLimitExceededError extends Error {
+  constructor(message = 'この予約の一時保存件数が上限に達しています。不要な一時保存を破棄するか、時間をおいてお試しください。') {
+    super(message)
+    this.name = 'DraftLimitExceededError'
+  }
+}
+
+export function maxDraftsForReservation(guestCount?: number): number {
+  const count = typeof guestCount === 'number' && Number.isFinite(guestCount) && guestCount > 0
+    ? Math.floor(guestCount)
+    : 1
+  return Math.max(count * 3, MIN_DRAFTS_PER_RESERVATION)
+}
 
 const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const RESUME_CODE_BYTES = 15 // 120 bits -> 24 Base32 chars
@@ -104,9 +127,12 @@ export interface SavedDraftResult {
   resumeCode: string
   expiresAt: string
   updatedAt: string
+  /** 既存の再開コードが期限切れ・破棄済みだったため新しい再開コードを発行した場合 true */
+  rotated: boolean
 }
 
 export interface RestoredDraftResult {
+  resumeCode: string
   step: QuestionnaireDraftStep
   formData: QuestionnaireDraftFormData
   expiresAt: string
@@ -122,6 +148,29 @@ function draftFilePath(): string {
 
 function isPostgresDraftStore(): boolean {
   return process.env.DATA_STORE === 'postgres'
+}
+
+/**
+ * Google Sheets 構成かを判定する。
+ * サーバーレス環境ではローカル JSON にフォールバックしても複数インスタンス間で共有できず、
+ * また健康情報を Sheets へ複製しない方針（#124）のため、Sheets モードでは明示的に拒否する。
+ */
+export function isSheetsDraftStore(): boolean {
+  return (
+    process.env.DATA_STORE === 'sheets' ||
+    (!process.env.DATA_STORE &&
+      Boolean(
+        process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
+          process.env.GOOGLE_PRIVATE_KEY &&
+          process.env.GOOGLE_SPREADSHEET_ID,
+      ))
+  )
+}
+
+function assertDraftStoreAvailable(): void {
+  if (!isPostgresDraftStore() && isSheetsDraftStore()) {
+    throw new DraftStoreUnavailableError()
+  }
 }
 
 export function isQuestionnaireDraftStep(value: unknown): value is QuestionnaireDraftStep {
@@ -247,10 +296,14 @@ export async function saveQuestionnaireDraft(params: {
   formData: QuestionnaireDraftFormData
   expiresAt: string
   existingResumeCode?: string
+  maxDraftsPerReservation?: number
   nowMs?: number
 }): Promise<SavedDraftResult> {
+  assertDraftStoreAvailable()
   const nowMs = params.nowMs ?? Date.now()
   const nowIso = new Date(nowMs).toISOString()
+  const maxDrafts = params.maxDraftsPerReservation ?? MIN_DRAFTS_PER_RESERVATION
+  const hadExistingCode = Boolean(params.existingResumeCode)
   const existingCompact = params.existingResumeCode
     ? normalizeDraftResumeCode(params.existingResumeCode)
     : null
@@ -279,8 +332,17 @@ export async function saveQuestionnaireDraft(params: {
             resumeCode: formatDraftResumeCode(existingCompact),
             expiresAt: new Date(updated.rows[0].expires_at).toISOString(),
             updatedAt: new Date(updated.rows[0].updated_at).toISOString(),
+            rotated: false,
           }
         }
+      }
+
+      const countResult = await client.query(
+        'SELECT COUNT(*) AS count FROM questionnaire_drafts WHERE reservation_id = $1 AND expires_at > $2',
+        [params.reservationId, nowIso],
+      )
+      if (Number(countResult.rows[0]?.count ?? 0) >= maxDrafts) {
+        throw new DraftLimitExceededError()
       }
 
       const freshFormatted = generateDraftResumeCode()
@@ -304,6 +366,7 @@ export async function saveQuestionnaireDraft(params: {
         resumeCode: freshFormatted,
         expiresAt: params.expiresAt,
         updatedAt: nowIso,
+        rotated: hadExistingCode,
       }
     })
   }
@@ -327,8 +390,14 @@ export async function saveQuestionnaireDraft(params: {
           resumeCode: formatDraftResumeCode(existingCompact),
           expiresAt: params.expiresAt,
           updatedAt: nowIso,
+          rotated: false,
         }
       }
+    }
+
+    const activeCount = live.filter((row) => row.reservationId === params.reservationId).length
+    if (activeCount >= maxDrafts) {
+      throw new DraftLimitExceededError()
     }
 
     const freshFormatted = generateDraftResumeCode()
@@ -349,6 +418,7 @@ export async function saveQuestionnaireDraft(params: {
       resumeCode: freshFormatted,
       expiresAt: params.expiresAt,
       updatedAt: nowIso,
+      rotated: hadExistingCode,
     }
   })
 }
@@ -358,8 +428,10 @@ export async function restoreQuestionnaireDraft(
   resumeCode: string,
   nowMs = Date.now(),
 ): Promise<RestoredDraftResult | null> {
+  assertDraftStoreAvailable()
   const compact = normalizeDraftResumeCode(resumeCode)
   if (!compact) return null
+  const formattedCode = formatDraftResumeCode(compact)
   const codeHash = hashDraftResumeCode(compact)
   const nowIso = new Date(nowMs).toISOString()
 
@@ -376,6 +448,7 @@ export async function restoreQuestionnaireDraft(
     const sanitized = sanitizeDraftFormData(row.formData)
     if (!sanitized) return null
     return {
+      resumeCode: formattedCode,
       step: row.step,
       formData: sanitized,
       updatedAt: new Date(row.updatedAt).toISOString(),
@@ -383,24 +456,24 @@ export async function restoreQuestionnaireDraft(
     }
   }
 
-  const all = await readLocalDrafts()
-  const live = all.filter((row) => isLiveDraft(row, nowMs))
-  if (live.length !== all.length) {
-    await withStoreWriteLock(async () => {
-      const current = await readLocalDrafts()
-      await writeLocalDrafts(current.filter((row) => isLiveDraft(row, nowMs)))
-    })
-  }
-  const matched = live.find(
-    (row) => row.reservationId === reservationId && hashesMatch(row.resumeCodeHash, codeHash),
-  )
-  if (!matched || !isQuestionnaireDraftStep(matched.step)) return null
-  return {
-    step: matched.step,
-    formData: matched.formData,
-    updatedAt: matched.updatedAt,
-    expiresAt: matched.expiresAt,
-  }
+  return withStoreWriteLock(async () => {
+    const all = await readLocalDrafts()
+    const live = all.filter((row) => isLiveDraft(row, nowMs))
+    if (live.length !== all.length) {
+      await writeLocalDrafts(live)
+    }
+    const matched = live.find(
+      (row) => row.reservationId === reservationId && hashesMatch(row.resumeCodeHash, codeHash),
+    )
+    if (!matched || !isQuestionnaireDraftStep(matched.step)) return null
+    return {
+      resumeCode: formattedCode,
+      step: matched.step,
+      formData: matched.formData,
+      updatedAt: matched.updatedAt,
+      expiresAt: matched.expiresAt,
+    }
+  })
 }
 
 export async function deleteQuestionnaireDraft(
@@ -408,6 +481,7 @@ export async function deleteQuestionnaireDraft(
   resumeCode: string,
   nowMs = Date.now(),
 ): Promise<boolean> {
+  assertDraftStoreAvailable()
   const compact = normalizeDraftResumeCode(resumeCode)
   if (!compact) return false
   const codeHash = hashDraftResumeCode(compact)

@@ -14,7 +14,10 @@ import { hasAllGuestQuestionnaires } from '@/lib/questionnaireCompletion'
 import {
   computeDraftExpiry,
   deleteQuestionnaireDraft,
+  DraftLimitExceededError,
+  DraftStoreUnavailableError,
   isQuestionnaireDraftStep,
+  maxDraftsForReservation,
   normalizeDraftResumeCode,
   restoreQuestionnaireDraft,
   sanitizeDraftFormData,
@@ -104,6 +107,7 @@ export async function POST(req: NextRequest) {
         formData,
         expiresAt,
         existingResumeCode,
+        maxDraftsPerReservation: maxDraftsForReservation(reservation.guestCount),
         nowMs,
       })
 
@@ -113,6 +117,7 @@ export async function POST(req: NextRequest) {
           resumeCode: saved.resumeCode,
           expiresAt: saved.expiresAt,
           updatedAt: saved.updatedAt,
+          rotated: saved.rotated,
         },
         { headers: NO_STORE_HEADERS },
       )
@@ -137,6 +142,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           ok: true,
+          resumeCode: restored.resumeCode,
           step: restored.step,
           form: restored.formData,
           expiresAt: restored.expiresAt,
@@ -153,6 +159,12 @@ export async function POST(req: NextRequest) {
       { headers: NO_STORE_HEADERS },
     )
   } catch (err) {
+    if (err instanceof DraftStoreUnavailableError) {
+      return NextResponse.json({ error: err.message }, { status: 503, headers: NO_STORE_HEADERS })
+    }
+    if (err instanceof DraftLimitExceededError) {
+      return NextResponse.json({ error: err.message }, { status: 429, headers: NO_STORE_HEADERS })
+    }
     if (err instanceof StoreBusyError) {
       return NextResponse.json({ error: err.message }, { status: 503, headers: NO_STORE_HEADERS })
     }

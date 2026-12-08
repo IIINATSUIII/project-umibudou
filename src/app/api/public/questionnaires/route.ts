@@ -29,7 +29,7 @@ import {
 } from '@/lib/customerLedger'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { MAX_COMPLETED_SUBMISSIONS, SUBMISSION_IDS_HEADER } from '@/lib/questionnaireCompletedSubmission'
-import { deleteQuestionnaireDraft } from '@/lib/questionnaireDraftStore'
+import { deleteQuestionnaireDraft, isSheetsDraftStore } from '@/lib/questionnaireDraftStore'
 
 export const runtime = 'nodejs'
 
@@ -338,10 +338,8 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
           reservationToken,
           submissionId,
           formData,
+          ...(draftResumeCode ? { draftResumeCode } : {}),
         })
-        if (draftResumeCode) {
-          await deleteQuestionnaireDraft(resolvedReservationId, draftResumeCode).catch(() => {})
-        }
         return successResponse(result.questionnaire)
       } catch (error) {
         if (error instanceof DataStoreError) {
@@ -456,8 +454,10 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     const completed = await store.updateQuestionnaire(qData.id, {
       submissionState: 'complete',
     })
-    if (draftResumeCode) {
-      await deleteQuestionnaireDraft(resolvedReservationId, draftResumeCode).catch(() => {})
+    if (draftResumeCode && !isSheetsDraftStore()) {
+      await deleteQuestionnaireDraft(resolvedReservationId, draftResumeCode).catch(() => {
+        console.error('[POST /api/public/questionnaires] failed to delete draft after submission')
+      })
     }
 
     return successResponse(completed)

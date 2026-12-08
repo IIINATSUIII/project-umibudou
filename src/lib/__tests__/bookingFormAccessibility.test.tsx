@@ -2,6 +2,8 @@
  * 公開予約フォーム（Issue #164）のアクセシビリティ・ラベル関連付けテスト。
  * 8項目すべてに一意なIDと htmlFor の関連付けがあり、既存属性・エラー関連付けが維持されることを確かめる。
  */
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import BookingPage from '@/app/booking/page'
@@ -47,5 +49,14 @@ describe('公開予約フォームの8項目のラベル関連付け（Issue #16
     expect(html).toContain('id="booking-guestPhone-hint"')
     const phoneInput = html.match(/<input[^>]*\sid="booking-guestPhone"[^>]*>/)?.[0] ?? ''
     expect(phoneInput).toContain('aria-describedby="booking-guestPhone-hint"')
+  })
+
+  it('項目エラー・フォームエラーに role="alert" と aria-invalid / aria-describedby / フォーカス復帰が設定されている', () => {
+    const source = readFileSync(path.resolve(process.cwd(), 'src/app/booking/page.tsx'), 'utf8')
+    expect(source).toContain('id={`${id}-error`} role="alert"')
+    expect(source).toContain('id="booking-error" role="alert"')
+    expect(source).toContain("'aria-invalid': fieldErrors[name] ? true : undefined")
+    expect(source).toContain("fieldErrors[name] && `${id}-error`")
+    expect(source).toContain('document.getElementById(focusTarget.current)?.focus()')
   })
 })

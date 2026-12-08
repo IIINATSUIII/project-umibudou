@@ -3,7 +3,7 @@
  * 合成データのみを用い、保存・復元・他予約隔離・誤コード・期限切れ・破棄・送信後無効化・提出数非影響を確認する。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { NextRequest } from 'next/server'
@@ -15,6 +15,7 @@ const memory = vi.hoisted(() => ({
   getReservations: vi.fn(),
   getQuestionnaires: vi.fn(),
   submitPublicQuestionnaire: vi.fn(),
+  lockShouldFail: false,
 }))
 
 vi.mock('@/lib/dataStore', () => ({
@@ -31,9 +32,14 @@ vi.mock('@/lib/dataStore', () => ({
   },
 }))
 
+const StoreBusyErrorClass = vi.hoisted(() => class StoreBusyError extends Error {})
+
 vi.mock('@/lib/storeLock', () => ({
-  withStoreWriteLock: async <T,>(work: () => Promise<T>) => work(),
-  StoreBusyError: class StoreBusyError extends Error {},
+  withStoreWriteLock: async <T,>(work: () => Promise<T>) => {
+    if (memory.lockShouldFail) throw new StoreBusyErrorClass('保存処理中です')
+    return work()
+  },
+  StoreBusyError: StoreBusyErrorClass,
 }))
 
 import { POST as draftPost } from '@/app/api/public/questionnaires/draft/route'
@@ -135,6 +141,7 @@ describe('公開問診の一時保存・再開コード復元（Issue #163）', 
       } as Reservation,
     ]
     memory.qs = []
+    memory.lockShouldFail = false
     memory.getReservations.mockReset().mockImplementation(async () => memory.reservations)
     memory.getQuestionnaires.mockReset().mockImplementation(async () => memory.qs)
     memory.submitPublicQuestionnaire.mockReset().mockImplementation(async () => {
@@ -298,9 +305,96 @@ describe('公開問診の一時保存・再開コード復元（Issue #163）', 
       }),
     )
     expect(validSubmit.status).toBe(200)
-    expect(
-      (await callDraft({ action: 'restore', accessToken: TOKEN_A, resumeCode: toSubmit.resumeCode })).status,
-    ).toBe(404)
+    // PostgreSQL 経路では同一トランザクションで削除できるよう submitPublicQuestionnaire へ draftResumeCode が渡される
+    expect(memory.submitPublicQuestionnaire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reservationId: 'R-A',
+        draftResumeCode: toSubmit.resumeCode,
+      }),
+    )
+  })
+
+  it('Google Sheets 構成ではローカルJSONへ暗黙保存せず 503 を返す', async () => {
+    vi.stubEnv('DATA_STORE', 'sheets')
+    const res = await callDraft({
+      action: 'save',
+      accessToken: TOKEN_A,
+      step: 'basic',
+      form: SYNTHETIC_PARTIAL_FORM,
+    })
+    expect(res.status).toBe(503)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(existsSync(path.join(tempDir, 'questionnaire-drafts.json'))).toBe(false)
+  })
+
+  it('1予約あたりの一時保存件数上限を超えると 429 を返し、既存の下書きを壊さない', async () => {
+    memory.reservations[0].guestCount = 1 // 上限10件
+    const codes: string[] = []
+    for (let i = 0; i < 10; i++) {
+      const res = await callDraft({
+        action: 'save',
+        accessToken: TOKEN_A,
+        step: 'basic',
+        form: { ...SYNTHETIC_PARTIAL_FORM, firstName: `太郎${i}` },
+      })
+      expect(res.status).toBe(200)
+      codes.push((await res.json()).resumeCode)
+    }
+
+    const overflow = await callDraft({
+      action: 'save',
+      accessToken: TOKEN_A,
+      step: 'basic',
+      form: SYNTHETIC_PARTIAL_FORM,
+    })
+    expect(overflow.status).toBe(429)
+    expect(overflow.headers.get('cache-control')).toBe('no-store')
+
+    // 既存の下書きは引き続き復元できる
+    const firstRestore = await callDraft({
+      action: 'restore',
+      accessToken: TOKEN_A,
+      resumeCode: codes[0],
+    })
+    expect(firstRestore.status).toBe(200)
+  })
+
+  it('破棄済みの再開コードで再保存すると rotated: true と新しい再開コードを返す', async () => {
+    const first = await (await callDraft({
+      action: 'save',
+      accessToken: TOKEN_A,
+      step: 'basic',
+      form: SYNTHETIC_PARTIAL_FORM,
+    })).json()
+    expect(first.rotated).toBe(false)
+
+    await callDraft({ action: 'discard', accessToken: TOKEN_A, resumeCode: first.resumeCode })
+
+    const second = await (await callDraft({
+      action: 'save',
+      accessToken: TOKEN_A,
+      step: 'health',
+      form: SYNTHETIC_PARTIAL_FORM,
+      resumeCode: first.resumeCode,
+    })).json()
+    expect(second.ok).toBe(true)
+    expect(second.rotated).toBe(true)
+    expect(second.resumeCode).not.toBe(first.resumeCode)
+  })
+
+  it('保存ロック競合などの通信・保存失敗時に ok や resumeCode を返さない', async () => {
+    memory.lockShouldFail = true
+    const res = await callDraft({
+      action: 'save',
+      accessToken: TOKEN_A,
+      step: 'basic',
+      form: SYNTHETIC_PARTIAL_FORM,
+    })
+    expect(res.status).toBe(503)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const body = await res.json()
+    expect(body.ok).toBeUndefined()
+    expect(body.resumeCode).toBeUndefined()
   })
 
   it('一時保存は提出済み状態・問診件数・受付に影響しない', async () => {
