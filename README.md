@@ -202,6 +202,10 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 | `GOOGLE_SPREADSHEET_ID` | スプレッドシート ID |
 | `SHEETS_SYNC_ENABLED` | PostgreSQLからSheetsへ同期する場合だけ`true` |
 
+### 郵便番号からの住所入力
+
+問診票と顧客の登録・編集画面は、郵便番号（7桁）を入力すると住所を自動で入れます。利用者のブラウザから [zipcloud の郵便番号検索API](https://zipcloud.ibsnet.co.jp/doc/api) に問い合わせます。**送るのは郵便番号だけ**で、氏名や健康情報、問診URLは送りません。検索できない場合も手入力できます。
+
 ### PostgreSQL の統合テスト
 
 名寄せ・本人確認の SQL と同時実行は、実際の PostgreSQL で確かめます（Docker が必要）。

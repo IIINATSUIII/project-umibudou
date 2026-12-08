@@ -15,6 +15,7 @@ import {
   type NewCustomerInput,
 } from '@/lib/customerCreation'
 import { C_CARD_TYPES, GENDER_OPTIONS } from '@/lib/customerValidation'
+import { usePostalAddress } from '@/lib/usePostalAddress'
 
 /** 入力中の値。総本数はいったん文字列で保持する */
 type FormState = Omit<NewCustomerInput, 'totalDives'> & { totalDives: string }
@@ -81,6 +82,10 @@ function NewCustomerForm() {
   const [saving, setSaving] = useState(false)
   /** 同一人物の可能性がある既存顧客（サーバーの照合結果） */
   const [duplicates, setDuplicates] = useState<DuplicateCustomerCandidate[] | null>(null)
+  const fillAddress = usePostalAddress((update) => {
+    setForm((prev) => ({ ...prev, address: update(prev.address) }))
+    setDuplicates(null)
+  })
   const duplicatesRef = useRef<HTMLDivElement>(null)
 
   // 重複候補はフォームの下に出るため、表示したら見える位置までスクロールする
@@ -221,7 +226,7 @@ function NewCustomerForm() {
             </Field>
             <div className="grid grid-cols-3 gap-3">
               <Field id="customer-postalCode" label="郵便番号" error={fieldErrors.postalCode}>
-                <input {...inputProps('postalCode')} onChange={(e) => update('postalCode', e.target.value)} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
+                <input {...inputProps('postalCode')} onChange={(e) => { update('postalCode', e.target.value); fillAddress(e.target.value) }} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
               </Field>
               <div className="col-span-2">
                 <Field id="customer-address" label="住所" error={fieldErrors.address}>

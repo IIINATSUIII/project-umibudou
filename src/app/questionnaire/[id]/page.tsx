@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import { QRCodeSVG } from 'qrcode.react'
 import type { QuestionnaireFormData } from '@/types'
+import { usePostalAddress } from '@/lib/usePostalAddress'
 
 import {
   BASIC_FIELDS,
@@ -165,6 +166,7 @@ export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
   const [step, setStep] = useState<Step>('intro')
   const [form, setForm] = useState(BLANK)
+  const fillAddress = usePostalAddress((update) => setForm((f) => ({ ...f, address: update(f.address ?? '') })))
   const [qId, setQId] = useState('')
   const [qrToken, setQrToken] = useState('')
   const [qrExpiresAt, setQrExpiresAt] = useState('')
@@ -1000,9 +1002,13 @@ export default function QuestionnairePage() {
                 autoComplete="postal-code"
                 inputMode="numeric"
                 value={form.postalCode ?? ''}
-                onChange={(e) => set('postalCode', e.target.value)}
+                onChange={(e) => {
+                  set('postalCode', e.target.value)
+                  fillAddress(e.target.value)
+                }}
                 className={inp}
               />
+              <p className="mt-1 text-xs text-gray-500">7桁を入力すると住所が自動で入ります。番地以降は続けて入力してください。</p>
             </F>
             <F label="住所 *" id="address" error={errors.address}>
               <input
