@@ -22,6 +22,11 @@ import {
   TODAY_FIELDS,
   validateQuestionnaireExperience,
 } from '@/lib/questionnaireExperience'
+import {
+  completedSubmissionKey,
+  readCompletedSubmission,
+  writeCompletedSubmission,
+} from '@/lib/questionnaireCompletedSubmission'
 
 type HealthKey =
   | (typeof HEALTH_FIELDS)[number][0]
@@ -91,25 +96,6 @@ function readPendingSubmissions(key: string): PendingSubmission[] {
   }
 }
 
-/** The submitter's own completed submission ID unlocks only their reception QR (Issue #111). */
-function readCompletedSubmission(key: string): string {
-  try {
-    const saved = window.localStorage.getItem(key) ?? ''
-    return UUID_PATTERN.test(saved) ? saved : ''
-  } catch {
-    return ''
-  }
-}
-
-function writeCompletedSubmission(key: string, submissionId: string) {
-  try {
-    if (submissionId) window.localStorage.setItem(key, submissionId)
-    else window.localStorage.removeItem(key)
-  } catch {
-    // Without storage the QR is still shown now; staff can check in manually later.
-  }
-}
-
 function writePendingSubmissions(key: string, pending: PendingSubmission[]) {
   try {
     window.localStorage.setItem(key, JSON.stringify(pending))
@@ -173,7 +159,7 @@ export default function QuestionnairePage() {
   const initializedFor = useRef('')
   const submissionStorageKey = `questionnaire-submission:${id}`
   const pendingStorageKey = `questionnaire-pending-submissions:${id}`
-  const completedStorageKey = `questionnaire-completed-submission:${id}`
+  const completedStorageKey = completedSubmissionKey(id)
   const [allSubmitted, setAllSubmitted] = useState(false)
   const [submissionId, setSubmissionId] = useState('')
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
@@ -539,7 +525,9 @@ export default function QuestionnairePage() {
             {allSubmitted ? (
               <div role="status" className="rounded-lg bg-ocean-50 p-4 text-sm text-ocean-800 space-y-1">
                 <p className="font-medium">予約人数分の問診票はすべて提出済みです。</p>
-                <p>受付QRは、問診票を送信した端末の完了画面に表示されます。表示できない場合は、受付でスタッフにお名前をお伝えください。</p>
+                <p>受付QRは、問診票を送信した端末の完了画面に表示されます。</p>
+                <p>ご予約者の方は、LINEメニューの「チェックインQR」から、予約番号と予約確認コードで参加者全員の受付QRを表示できます。</p>
+                <p>どちらでも表示できない場合は、受付でスタッフにお名前をお伝えください。</p>
               </div>
             ) : <>
             <ul className="text-sm text-gray-600 space-y-1">
