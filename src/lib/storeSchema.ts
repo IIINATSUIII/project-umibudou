@@ -94,6 +94,7 @@ export const HEADERS = {
     'cancellationRequestedAt',
     'cancellationRequestNote',
     'cancellationRequestResolvedAt',
+    'shopContactLogs',
   ],
   QUESTIONNAIRES: [
     ...LEGACY_QUESTIONNAIRE_HEADERS,
