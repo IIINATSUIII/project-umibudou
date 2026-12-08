@@ -101,6 +101,18 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
       expect(await customerIds()).toHaveLength(2)
     })
 
+    // SQL と JavaScript（findCustomerCandidates）の両方で除いている。ここでは、実際の列を通した結果を確かめる
+    it('統合して無効にした顧客は、手がかりが一致しても候補に入れない', async () => {
+      await addCustomer(ledger({ id: 'C-0002' }))
+      await addCustomer(ledger({ email: 'taro@example.com', birthDate: '1990-01-01' }))
+      await query("UPDATE customers SET merged_into_customer_id = 'C-0002', merged_at = now() WHERE id = 'C-0001'")
+
+      const { questionnaire, requiresStaffReview } = await submit()
+
+      expect(requiresStaffReview).toBe(false)
+      expect(['C-0001', 'C-0002']).not.toContain(questionnaire.customerId)
+    })
+
     it('メール・生年月日・氏名がそろえば、自動で紐付ける', async () => {
       await addCustomer(ledger({ email: 'Taro@Example.com', birthDate: '1990/01/01' }))
 
