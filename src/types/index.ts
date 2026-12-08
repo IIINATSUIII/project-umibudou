@@ -192,6 +192,12 @@ export interface QuestionnaireData {
   participantStatusUpdatedAt?: string
   /** 交代・一部キャンセル時のスタッフメモ */
   participantStatusNote?: string
+  /** 参加者交代で確保した1回限りの専用提出資格トークン（Issue #160） */
+  replacementToken?: string
+  /** 専用提出資格トークンの有効期限（ISO 8601） */
+  replacementTokenExpiresAt?: string
+  /** 専用提出資格を消費して保存された交代者の問診ID（設定済みなら再利用不可） */
+  replacementUsedByQuestionnaireId?: string
   /** 問診・同意・本人確認が揃わず受付を保留している理由（空欄なら保留なし・Issue #125） */
   checkinHoldReason?: string
   /** 受付を保留にした日時（ISO 8601） */
@@ -248,6 +254,9 @@ export type QuestionnaireFormData = Omit<
   | 'participantStatus'
   | 'participantStatusUpdatedAt'
   | 'participantStatusNote'
+  | 'replacementToken'
+  | 'replacementTokenExpiresAt'
+  | 'replacementUsedByQuestionnaireId'
   | 'checkinHoldReason'
   | 'checkinHeldAt'
 >
