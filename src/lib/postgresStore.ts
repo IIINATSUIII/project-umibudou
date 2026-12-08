@@ -43,6 +43,7 @@ import type {
   CustomerMergeResult,
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
+  QuestionnaireParticipantStatusResult,
   QuestionnaireReassignResult,
   QuestionnaireReassignTarget,
   QuestionnaireResolutionResult,
@@ -1155,14 +1156,6 @@ async function submitQuestionnaire(
       throw new DataStoreError('reservation_not_found')
     }
 
-    // A matching immutable submission may be retried after expiry. New submissions may not.
-    if (prior) {
-      return {
-        status: 'replayed',
-        questionnaire: prior,
-        requiresStaffReview: prior.staffReviewStatus === '要対応',
-      }
-    }
     let replacementSourceId: string | null = null
     if (isPublicSubmission && replacementToken) {
       const sourceResult = await client.query(
@@ -1173,14 +1166,37 @@ async function submitQuestionnaire(
       if (!source) {
         throw new DataStoreError('reservation_not_found')
       }
+      if (prior) {
+        if (source.replacementUsedByQuestionnaireId !== prior.id) {
+          throw new DataStoreError('submission_conflict')
+        }
+        return {
+          status: 'replayed',
+          questionnaire: prior,
+          requiresStaffReview: prior.staffReviewStatus === '要対応',
+        }
+      }
       if (source.replacementUsedByQuestionnaireId) {
-        throw new DataStoreError('questionnaire_expired')
+        throw new DataStoreError('replacement_token_used')
       }
       const expiry = source.replacementTokenExpiresAt ? new Date(source.replacementTokenExpiresAt) : null
-      if (!expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
+      const reservationExpiry = new Date(questionnaireTokenExpiryForDiveDate(reservation.diveDate))
+      if (
+        !expiry ||
+        Number.isNaN(expiry.getTime()) ||
+        expiry.getTime() <= Date.now() ||
+        reservationExpiry.getTime() <= Date.now()
+      ) {
         throw new DataStoreError('questionnaire_expired')
       }
       replacementSourceId = source.id
+    } else if (prior) {
+      // A matching immutable submission may be retried after expiry. New submissions may not.
+      return {
+        status: 'replayed',
+        questionnaire: prior,
+        requiresStaffReview: prior.staffReviewStatus === '要対応',
+      }
     } else if (isPublicSubmission) {
       const expiry = reservation.questionnaireTokenExpiresAt ? new Date(reservation.questionnaireTokenExpiresAt) : null
       if (!expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
@@ -1229,9 +1245,10 @@ async function submitQuestionnaire(
     await insertEntity(client, 'questionnaires', 'questionnaire', questionnaire, QUESTIONNAIRE_FIELDS as readonly string[])
     if (replacementSourceId) {
       await client.query(
-        'UPDATE questionnaires SET replacement_used_by_questionnaire_id = $1 WHERE id = $2',
+        'UPDATE questionnaires SET replacement_used_by_questionnaire_id = $1, updated_at = now() WHERE id = $2',
         [questionnaire.id, replacementSourceId],
       )
+      await enqueueSheets(client, 'questionnaire', replacementSourceId, 'upsert')
     }
     await linkQuestionnaire(client, questionnaire)
     if (questionnaire.customerId) {
@@ -1256,6 +1273,98 @@ export async function submitStaffQuestionnaire(
   input: StaffQuestionnaireSubmission,
 ): Promise<PublicQuestionnaireSubmissionResult> {
   return submitQuestionnaire(input)
+}
+
+/**
+ * 複数人予約の参加者交代・一部キャンセル・有効復帰を、予約行と問診行の FOR UPDATE ロック内で原子的に行う（Issue #160）。
+ */
+export async function updateQuestionnaireParticipantStatus(input: {
+  questionnaireId: string
+  participantStatus: 'active' | 'cancelled' | 'replaced'
+  participantStatusNote?: string
+  replacementToken?: string
+  replacementTokenExpiresAt?: string
+}): Promise<QuestionnaireParticipantStatusResult> {
+  return withTransaction(async (client) => {
+    const qResult = await client.query(
+      'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE',
+      [input.questionnaireId],
+    )
+    if (!qResult.rows[0]) return { status: 'not_found' }
+    const existing = mapQuestionnaire(qResult.rows[0])
+
+    const rResult = await client.query(
+      'SELECT * FROM reservations WHERE id = $1 FOR UPDATE',
+      [existing.reservationId],
+    )
+    const reservation = rResult.rows[0] ? mapReservation(rResult.rows[0]) : undefined
+
+    if (existing.replacementUsedByQuestionnaireId) {
+      return { status: 'conflict', message: 'すでに交代者の問診が提出済みのため状態を変更できません' }
+    }
+    if (existing.qrUsed && input.participantStatus !== 'active') {
+      return { status: 'conflict', message: '受付済みの問診票は交代・一部キャンセルに変更できません' }
+    }
+
+    const patch: Partial<QuestionnaireData> = {
+      participantStatus: input.participantStatus,
+      participantStatusUpdatedAt: new Date().toISOString(),
+      ...(input.participantStatusNote !== undefined ? { participantStatusNote: input.participantStatusNote } : {}),
+    }
+
+    if (input.participantStatus === 'replaced') {
+      if (existing.participantStatus === 'cancelled' || existing.participantStatus === 'replaced') {
+        return { status: 'conflict', message: '有効な参加者の問診票のみ交代登録できます' }
+      }
+      const rosterResult = await client.query(
+        'SELECT 1 FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1',
+        [existing.id],
+      )
+      if (rosterResult.rows.length > 0) {
+        return { status: 'conflict', message: 'すでに名簿へ追加済みの参加者は交代登録できません' }
+      }
+      if (!reservation || !isQuestionnaireReservationAllowed(reservation.status)) {
+        return { status: 'conflict', message: '有効な予約が見つかりません' }
+      }
+      patch.replacementToken = input.replacementToken ?? ''
+      patch.replacementTokenExpiresAt = input.replacementTokenExpiresAt ?? questionnaireTokenExpiryForDiveDate(reservation.diveDate)
+      patch.replacementUsedByQuestionnaireId = ''
+    } else if (input.participantStatus === 'cancelled') {
+      patch.replacementToken = ''
+      patch.replacementTokenExpiresAt = ''
+      patch.replacementUsedByQuestionnaireId = ''
+    } else if (input.participantStatus === 'active') {
+      if (existing.participantStatus === 'cancelled' || existing.participantStatus === 'replaced') {
+        if (reservation) {
+          const capacity = Number.isFinite(reservation.guestCount)
+            ? Math.max(1, Math.floor(reservation.guestCount))
+            : 1
+          const countResult = await client.query(
+            `SELECT COUNT(*) AS count FROM questionnaires
+             WHERE reservation_id = $1 AND id <> $2 AND (
+               COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
+               OR (
+                 participant_status = 'replaced'
+                 AND COALESCE(replacement_token, '') <> ''
+                 AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
+               )
+             )`,
+            [reservation.id, existing.id],
+          )
+          if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
+            return { status: 'conflict', message: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' }
+          }
+        }
+      }
+      patch.replacementToken = ''
+      patch.replacementTokenExpiresAt = ''
+      patch.replacementUsedByQuestionnaireId = ''
+    }
+
+    await updateEntity(client, 'questionnaires', 'questionnaire', existing.id, patch, QUESTIONNAIRE_FIELDS as readonly string[])
+    const updatedResult = await client.query('SELECT * FROM questionnaires WHERE id = $1', [existing.id])
+    return { status: 'updated', questionnaire: mapQuestionnaire(updatedResult.rows[0]) }
+  })
 }
 
 export async function resolveQuestionnaireForCustomer(

@@ -331,5 +331,65 @@ describe('専用交代枠と1回限りの提出資格 (#160)', () => {
     )
     expect(alreadyReplacedRes.status).toBe(409)
     expect(storeMock.updateQuestionnaire).not.toHaveBeenCalled()
+
+    // 4. cancelled → replaced も定員超過を防ぐため 409 で拒否
+    memory.questionnaires[1].participantStatus = 'cancelled'
+    const cancelledToReplacedRes = await patchQuestionnaire(
+      new NextRequest('http://localhost/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'Q-2', participantStatus: 'replaced' }),
+      }),
+    )
+    expect(cancelledToReplacedRes.status).toBe(409)
+    expect(storeMock.updateQuestionnaire).not.toHaveBeenCalled()
+  })
+
+  it('共有端末で別参加者の X-Submission-Ids が送られても未使用の交代URLは誤照合せず、別参加者の submissionId POST で交代枠を消費しない', async () => {
+    const q1SubId = '00000000-0000-4000-8000-000000000001'
+    memory.questionnaires[0].submissionId = q1SubId
+
+    const replaceRes = await patchQuestionnaire(
+      new NextRequest('http://localhost/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'Q-2', participantStatus: 'replaced' }),
+      }),
+    )
+    const { replacementToken } = (await replaceRes.json()) as { replacementToken: string }
+
+    // 1. 参加者1の送信IDヘッダー付きで未使用の交代URLへ GET → 誤照合せず submitted: false
+    const repGet = await getPublicQuestionnaire(
+      new NextRequest(
+        `http://localhost/api/public/questionnaires?accessToken=${encodeURIComponent(replacementToken)}`,
+        { headers: { 'x-submission-ids': q1SubId } },
+      ),
+    )
+    expect(repGet.status).toBe(200)
+    expect(await repGet.json()).toEqual({ submitted: false, isReplacement: true })
+
+    // 2. 参加者1の submissionId を未使用の交代URLへ POST → 409 拒否、交代枠は未消費のまま
+    const hijackPost = await postPublicQuestionnaire(
+      new NextRequest('http://localhost/api/public/questionnaires', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(replacementSubmissionPayload(replacementToken, q1SubId)),
+      }),
+    )
+    expect(hijackPost.status).toBe(409)
+    expect(memory.questionnaires[1].replacementUsedByQuestionnaireId).toBe('')
+
+    // 3. replaced → cancelled に変更すると交代トークンがクリアされ、レスポンスに replacementUrl が含まれない
+    const cancelRes = await patchQuestionnaire(
+      new NextRequest('http://localhost/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'Q-2', participantStatus: 'cancelled' }),
+      }),
+    )
+    expect(cancelRes.status).toBe(200)
+    const cancelBody = await cancelRes.json()
+    expect(cancelBody.replacementUrl).toBeUndefined()
+    expect(memory.questionnaires[1].replacementToken).toBe('')
   })
 })

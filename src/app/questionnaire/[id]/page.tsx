@@ -163,6 +163,7 @@ export default function QuestionnairePage() {
   // 完了画面に表示中の受付QRの送信ID。次の参加者の入力を始める時に端末から消す。
   const [shownSubmissionId, setShownSubmissionId] = useState('')
   const [allSubmitted, setAllSubmitted] = useState(false)
+  const [isReplacementUrl, setIsReplacementUrl] = useState(false)
   const [submissionId, setSubmissionId] = useState('')
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
   const payload = {
@@ -288,13 +289,15 @@ export default function QuestionnairePage() {
       headers: ownSubmissionIds.length ? { [SUBMISSION_IDS_HEADER]: ownSubmissionIds.join(',') } : {},
     })
       .then(async (r) => {
+        let expiredError = ''
         if (r.status === 410) {
           // 使用済み・期限切れの自分のQRは再表示できないため、その送信IDだけ端末から消す。
           const expired = await r.json().catch(() => null)
           if (typeof expired?.submissionId === 'string') forgetCompletedSubmission(expired.submissionId)
+          if (typeof expired?.error === 'string' && expired.error) expiredError = expired.error
         }
         if (!r.ok) throw new Error(r.status === 410
-          ? '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。'
+          ? (expiredError || '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。')
           : r.status === 404 ? '問診URLが無効または期限切れです。スタッフにお問い合わせください。'
             : '送信状態を確認できませんでした。再読み込みしてください。')
         const data = await r.json()
@@ -305,6 +308,7 @@ export default function QuestionnairePage() {
            !Number.isFinite(Date.parse(data.qrExpiresAt)) || Date.parse(data.qrExpiresAt) <= Date.now())))
           throw new Error('送信状態を確認できませんでした。再読み込みしてください。')
         if (!active) return
+        setIsReplacementUrl(data.isReplacement === true)
         if (data.ok === true) {
           setForm((prev) => ({
             ...prev,
@@ -1129,10 +1133,12 @@ export default function QuestionnairePage() {
                 ))}
               </div>
             )}
-            <button type="button" onClick={startNextParticipant}
-              className="w-full border border-ocean-300 text-ocean-700 py-3 rounded-xl font-medium hover:bg-ocean-50">
-              次の参加者の問診票を入力する
-            </button>
+            {!isReplacementUrl && (
+              <button type="button" onClick={startNextParticipant}
+                className="w-full border border-ocean-300 text-ocean-700 py-3 rounded-xl font-medium hover:bg-ocean-50">
+                次の参加者の問診票を入力する
+              </button>
+            )}
           </div>
         )}
       </div>
