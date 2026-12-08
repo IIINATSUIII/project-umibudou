@@ -2,12 +2,12 @@ import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, RosterEntry } from '@/types'
-import { withStoreWriteLock } from '@/lib/storeLock'
+import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
-import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
+import { cancelRosterVisitInLock, hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
 
@@ -146,5 +146,49 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[POST /api/roster]', err)
     return staffJson({ error: '名簿への追加に失敗しました' }, { status: 500 })
+  }
+}
+
+/** PATCH /api/roster — 受付後の海況中止等による来店回数取り消し・除外（スタッフ専用・Issue #177） */
+export async function PATCH(req: NextRequest) {
+  const auth = await requirePermission(req, 'roster.write')
+  if (!auth.ok) return auth.response
+
+  try {
+    const body: unknown = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return staffJson({ error: '入力形式が不正です' }, { status: 400 })
+    }
+    const values = body as Record<string, unknown>
+    const id = typeof values.id === 'string' ? values.id.trim() : ''
+    const action = values.action
+    const reason = typeof values.reason === 'string' ? values.reason.trim() : ''
+    if (!id) return staffJson({ error: '名簿IDを指定してください' }, { status: 400 })
+    if (action !== 'cancel_visit') {
+      return staffJson({ error: '操作種別が不正です' }, { status: 400 })
+    }
+    if (reason.length > 200) {
+      return staffJson({ error: '理由は200文字以内で入力してください' }, { status: 400 })
+    }
+
+    const result = store.cancelRosterVisit
+      ? await store.cancelRosterVisit(id, reason)
+      : await withStoreWriteLock(() => cancelRosterVisitInLock(store, id, reason))
+
+    if (result.status === 'not_found') {
+      return staffJson({ error: '対象の名簿が見つかりません' }, { status: 404 })
+    }
+    return staffJson({
+      ok: true,
+      status: result.status,
+      visitReverted: result.visitReverted,
+      entry: result.entry,
+    })
+  } catch (err) {
+    console.error('[PATCH /api/roster]', err)
+    if (err instanceof StoreBusyError) {
+      return staffJson({ error: '保存処理中です。時間をおいて再度お試しください。' }, { status: 503 })
+    }
+    return staffJson({ error: '来店取り消しの保存に失敗しました' }, { status: 500 })
   }
 }

@@ -17,7 +17,7 @@ import { isMergedCustomer } from './customerMerge'
 import { hasConfirmedCustomer } from './visitCount'
 
 type ReviewRosterEntry = Pick<RosterEntry, 'customerId' | 'reservationId' | 'diveDate'> &
-  Partial<Pick<RosterEntry, 'name' | 'course' | 'questionnaireId'>>
+  Partial<Pick<RosterEntry, 'name' | 'course' | 'questionnaireId' | 'visitCancelled'>>
 
 type ReviewQuestionnaire = Pick<QuestionnaireData,
   'id' | 'reservationId' | 'customerId' | 'staffReviewStatus' | 'staffReviewNotes'>
@@ -73,6 +73,7 @@ function indexRoster(roster: ReviewRosterEntry[], questionnaires: ReviewQuestion
   const conflicts = new Set<string>()
   const missingQuestionnaireIds = new Set<string>()
   for (const entry of roster) {
+    if (entry.visitCancelled) continue
     const questionnaire = questionnairesById.get(entry.questionnaireId ?? '')
     const identityMatches = questionnaire && hasConfirmedCustomer(questionnaire) &&
       entry.customerId === questionnaire.customerId && entry.reservationId === questionnaire.reservationId
