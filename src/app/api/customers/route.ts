@@ -7,6 +7,10 @@ import {
   pickEditableFields,
   validateCustomerUpdate,
 } from '@/lib/customerValidation'
+import {
+  appendPrivacyRequestLog,
+  validatePrivacyRequestInput,
+} from '@/lib/privacyRequests'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
 import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 import {
@@ -184,11 +188,28 @@ export async function PATCH(req: NextRequest) {
       }
 
       const delta = pickEditableFields(body)
-      if (Object.keys(delta).length === 0) {
+      const hasPrivacyRequest = body.privacyRequest !== undefined
+      if (Object.keys(delta).length === 0 && !hasPrivacyRequest) {
         return staffJson(
           { error: 'INVALID_REQUEST', message: '更新する項目がありません。' },
           { status: 400 }
         )
+      }
+
+      if (hasPrivacyRequest) {
+        const validated = validatePrivacyRequestInput(body.privacyRequest)
+        if (!validated.ok) {
+          return staffJson(
+            { error: 'VALIDATION_ERROR', message: validated.error },
+            { status: 400 },
+          )
+        }
+        const appended = appendPrivacyRequestLog(
+          current.privacyRequestLogs,
+          validated.data,
+          auth.session.email || 'スタッフ',
+        )
+        delta.privacyRequestLogs = appended.serialized
       }
 
       const fields = validateCustomerUpdate(delta, current, all)

@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
+import CustomerPrivacyRequestsCard from '@/components/CustomerPrivacyRequestsCard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers, fetchQuestionnaireReservationLinks, fetchReservations, mergeCustomers, patchCustomer } from '@/lib/api'
 import { matchesCustomer } from '@/lib/customerSearch'
@@ -1032,6 +1033,11 @@ function CustomerDetailContent() {
             )}
           </div>
         )}
+        <CustomerPrivacyRequestsCard
+          customer={customer}
+          canWrite={canWriteCustomers}
+          onUpdated={setCustomer}
+        />
       </main>
 
       {/* MSG-13 保存完了 */}

@@ -279,6 +279,8 @@ export interface Customer {
    * JSON：{ visitCount, rosterVisitCount, reviewedAt, reviewedBy }。どちらかの回数が変わるまで見直しリストに出さない
    */
   visitCountReview?: string
+  /** 本人からの訂正・削除・開示依頼の対応記録（JSON配列・Issue #124） */
+  privacyRequestLogs?: string
 }
 
 export interface WeatherDay {
