@@ -39,6 +39,7 @@ function isValidPhone(value: string): boolean {
 }
 
 const LAST_DIVE_OPTIONS = ['1ヶ月以内', '半年以内', '1年以内', '1年以上', '初めて']
+const SUBMISSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export const dynamic = 'force-dynamic'
 
@@ -90,7 +91,12 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Newer questionnaire pages use the opaque reservation access token. */
+/**
+ * Newer questionnaire pages use the opaque reservation access token.
+ * The access token is shared within a group, so it only reveals whether every guest
+ * has submitted. The reception QR and name are returned only to the submitter who
+ * presents the submission ID of their own completed questionnaire (Issue #111).
+ */
 export async function GET(req: NextRequest) {
   try {
     const token = req.nextUrl.searchParams.get('accessToken') || ''
@@ -105,20 +111,22 @@ export async function GET(req: NextRequest) {
       )
     }
     const questionnaires = await store.getQuestionnaires()
-    const completedQuestionnaires = completedQuestionnairesForReservation(reservation, questionnaires)
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
-    const questionnaire = completedQuestionnaires[0]
     const submitted = hasAllGuestQuestionnaires(reservation, questionnaires)
-    if (submitted && questionnaire && getQrError(questionnaire)) {
+    const submissionId = req.nextUrl.searchParams.get('submissionId')?.trim() || ''
+    const ownQuestionnaire = SUBMISSION_ID_PATTERN.test(submissionId)
+      ? completedQuestionnairesForReservation(reservation, questionnaires)
+          .find((questionnaire) => questionnaire.submissionId === submissionId)
+      : undefined
+    if (ownQuestionnaire && getQrError(ownQuestionnaire)) {
       return NextResponse.json(
         { error: '受付QRが使用済みまたは期限切れです' },
         { status: 410, headers: { 'Cache-Control': 'no-store' } },
       )
     }
     return NextResponse.json(
-      submitted && questionnaire
-        ? { ...successPayload(questionnaire), submitted: true }
-        : { submitted: false },
+      ownQuestionnaire
+        ? { ...successPayload(ownQuestionnaire), submitted }
+        : { submitted },
       { headers: { 'Cache-Control': 'no-store' } },
     )
   } catch (err) {
@@ -164,7 +172,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     }
 
     const questionnaires = await store.getQuestionnaires()
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(submissionId)) {
+    if (!SUBMISSION_ID_PATTERN.test(submissionId)) {
       return NextResponse.json({ error: '送信IDが不正です。ページを再読み込みしてください' }, { status: 400 })
     }
     const priorQuestionnaire = questionnaires.find(
