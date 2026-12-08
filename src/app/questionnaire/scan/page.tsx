@@ -17,7 +17,7 @@ import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth, usePermission } from '@/lib/authContext'
-import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchRoster, fetchVisitHistory } from '@/lib/api'
+import { addRoster, ApiRequestError, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchRoster, fetchVisitHistory } from '@/lib/api'
 import type { VisitHistory } from '@/lib/visitHistory'
 import { buildPendingHealthChecks } from '@/lib/pendingHealthChecks'
 
@@ -27,6 +27,7 @@ import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
+import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
 
 type Detector = {
   detect(video: HTMLVideoElement): Promise<{ rawValue?: string }[]>
@@ -44,6 +45,7 @@ function ScanContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const videoRef = useRef<HTMLVideoElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const initialLookupRef = useRef('')
   const lookupSequenceRef = useRef(0)
@@ -58,6 +60,7 @@ function ScanContent() {
   const [result, setResult] = useState<QuestionnaireData | null>(null)
   const [candidates, setCandidates] = useState<QuestionnaireData[]>([])
   const [error, setError] = useState('')
+  const [fallbackKind, setFallbackKind] = useState<ScanFallbackKind>('none')
   const [cameraError, setCameraError] = useState('')
   const [loading, setLoading] = useState(true)
   const [cameraOn, setCameraOn] = useState(false)
@@ -72,10 +75,20 @@ function ScanContent() {
 
   const load = useCallback(async () => {
     setLoading(true)
+    if (!canReadQuestionnaires) {
+      setQuestionnaires([])
+      setReservations([])
+      setLoadFailed(false)
+      setFallbackKind('none')
+      setError('問診票の閲覧権限がないため、当日の一覧検索は利用できません。')
+      setLoading(false)
+      return
+    }
     try {
-      // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む
+      // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む。
+      // 予約閲覧権限がない役職はサーバー側で当日分のみ絞り込む（?today=1）ことで予約一覧を返さず当日分だけに限定する。
       const [qs, rs, rosterList] = await Promise.all([
-        fetchQuestionnaires({ fresh: true }),
+        fetchQuestionnaires({ fresh: true, today: !canReadReservations }),
         canReadReservations ? fetchReservations({ fresh: true }) : Promise.resolve([] as Reservation[]),
         canReadRoster && canReadQuestionnaires
           ? fetchRoster().catch(() => undefined)
@@ -97,9 +110,11 @@ function ScanContent() {
       if (rosterList !== undefined) setRoster(rosterList)
       setLoadFailed(false)
       setError('')
+      setFallbackKind('none')
     } catch {
       setLoadFailed(true)
       setError('問診データを読み込めませんでした。通信状態を確認してください。')
+      setFallbackKind('load_failed')
     } finally {
       setLoading(false)
     }
@@ -124,6 +139,7 @@ function ScanContent() {
       setResult(null)
       setAdded(false)
       setError('')
+      setFallbackKind('none')
       if (!q) return
       setCheckInMethod(method)
       let found = questionnaires.find((item) => item.qrToken === q)
@@ -140,6 +156,11 @@ function ScanContent() {
           if (lookupSequence !== lookupSequenceRef.current) return
           if (!response.ok || !data.questionnaire || !data.reservation) {
             setError(data.error ?? '受付情報を確認できませんでした。時間をおいて再度お試しください。')
+            if (response.status === 404) {
+              setFallbackKind('not_found')
+            } else if (!response.ok ? response.status >= 500 : true) {
+              setFallbackKind('load_failed')
+            }
             return
           }
           found = data.questionnaire
@@ -154,6 +175,7 @@ function ScanContent() {
         } catch {
           if (lookupSequence === lookupSequenceRef.current) {
             setError('受付情報を確認できませんでした。通信状態を確認してください。')
+            setFallbackKind('load_failed')
           }
           return
         }
@@ -163,6 +185,7 @@ function ScanContent() {
       const lookupError = getQuestionnaireScanError(found, q, method)
       if (!found) {
         setError(lookupError ?? 'MSG-11：該当する問診情報が見つかりません。')
+        setFallbackKind('not_found')
         return
       }
       if (lookupError) {
@@ -265,10 +288,16 @@ function ScanContent() {
 
   function manualSearch(e: React.FormEvent) {
     e.preventDefault()
+    if (loadFailed) {
+      setFallbackKind('load_failed')
+      setError('問診データを読み込めていないため検索できません。再試行（更新）してください。')
+      return
+    }
     lookupSequenceRef.current++
     const term = query.trim()
     if (!term) {
       setError('氏名または電話番号を入力してください。')
+      setFallbackKind('none')
       setCandidates([])
       setResult(null)
       return
@@ -287,12 +316,15 @@ function ScanContent() {
     const found = questionnaires.filter((q) => matchesQuestionnaire(q, term))
     if (found.length === 0) {
       setError('MSG-11：該当する問診情報が見つかりません。')
+      setFallbackKind('not_found')
       setCandidates([])
       setResult(null)
-    } else if (found.length === 1)
+    } else if (found.length === 1) {
+      setFallbackKind('none')
       lookup(found[0].qrToken || found[0].id, '手動照合')
-    else {
+    } else {
       setCheckInMethod('手動照合')
+      setFallbackKind('none')
       setError('候補から問診情報を選択してください。')
       setCandidates(found)
       setResult(null)
@@ -332,6 +364,7 @@ function ScanContent() {
     const sequence = ++lookupSequenceRef.current
     stopCamera()
     setError('')
+    setFallbackKind('none')
     setResult(null)
     setCandidates([])
     setAdded(false)
@@ -339,17 +372,26 @@ function ScanContent() {
       // 新しく提出された問診も取得し、mainの既存QR照合で予約状態を再確認する。
       const current = await fetchQuestionnaireById(id)
       if (sequence !== lookupSequenceRef.current) return
-      if (!current.qrToken) throw new Error('受付QRが見つかりませんでした。')
+      if (!current.qrToken) {
+        setError('受付QRが見つかりませんでした。')
+        return
+      }
       await lookup(current.qrToken, 'QR読取')
     } catch (cause) {
       if (sequence !== lookupSequenceRef.current) return
       setError(cause instanceof Error ? cause.message : '問診情報を取得できませんでした。')
+      setFallbackKind(cause instanceof ApiRequestError && cause.status === 404 ? 'not_found' : 'load_failed')
     }
   }
 
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const fallbackGuidance = buildScanFallbackGuidance({
+    kind: fallbackKind,
+    canReadReservations,
+    today,
+  })
   const pendingHealthChecks = canReadQuestionnaires
     ? buildPendingHealthChecks({ reservations, questionnaires, roster, targetDate: today })
     : []
@@ -421,14 +463,15 @@ function ScanContent() {
               )}
               <form onSubmit={manualSearch} className="flex gap-2">
                 <Input
+                  ref={searchInputRef}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="氏名・電話番号・QRトークン"
                   aria-label="氏名・電話番号・QRトークンで検索"
-                  disabled={adding}
+                  disabled={adding || loadFailed || !canReadQuestionnaires}
                   className="min-w-0 flex-1"
                 />
-                <Button type="submit" variant="outline" disabled={adding}>
+                <Button type="submit" variant="outline" disabled={adding || loadFailed || !canReadQuestionnaires}>
                   <Search className="size-4" aria-hidden="true" />
                   検索
                 </Button>
@@ -604,7 +647,58 @@ function ScanContent() {
               )}
             </section>
           )}
-          {!result && candidates.length === 0 && (
+          {!result && candidates.length === 0 && fallbackGuidance && (
+            <Card className="rounded-xl border-amber-200 bg-amber-50/60 p-4 space-y-3 shadow-none">
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-amber-950">{fallbackGuidance.title}</h2>
+                <p className="text-xs text-amber-900">{fallbackGuidance.description}</p>
+              </div>
+              <ol className="list-decimal list-inside space-y-1 text-xs text-amber-950">
+                {fallbackGuidance.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              {fallbackGuidance.noPermissionNote && (
+                <p className="text-xs text-amber-900 bg-white/80 border border-amber-200 rounded px-2.5 py-1.5">
+                  {fallbackGuidance.noPermissionNote}
+                </p>
+              )}
+              <p className="text-xs font-medium text-amber-950 bg-white/80 border border-amber-200 rounded px-2.5 py-1.5">
+                {fallbackGuidance.holdNote}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {fallbackGuidance.showResearch && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setQuery('')
+                      setError('')
+                      setFallbackKind('none')
+                      searchInputRef.current?.focus()
+                    }}
+                  >
+                    検索し直す
+                  </Button>
+                )}
+                {fallbackGuidance.showRetry && (
+                  <Button type="button" variant="outline" size="sm" onClick={load} disabled={adding}>
+                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    {fallbackGuidance.kind === 'load_failed' ? '再試行（更新）' : '当日問診を再取得'}
+                  </Button>
+                )}
+                {fallbackGuidance.reservationLink && (
+                  <Button asChild size="sm">
+                    <Link href={fallbackGuidance.reservationLink}>
+                      予約管理で当日予約を確認
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </Card>
+          )}
+          {!result && candidates.length === 0 && !fallbackGuidance && (
             <Card className="rounded-xl border-dashed p-6 text-center text-sm text-slate-500 shadow-none">
               受付するお客様を選択すると、問診と来店履歴を確認できます。
             </Card>

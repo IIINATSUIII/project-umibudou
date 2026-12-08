@@ -13,7 +13,8 @@ import {
   getQuestionnaireExpiry,
   isReservationActive,
 } from '@/lib/questionnaireToken'
-import { getQuestionnairesForList } from '@/lib/listReads'
+import { getQuestionnairesForList, getReservationsForList } from '@/lib/listReads'
+import { isQuestionnaireReservationAllowed } from '@/lib/reservationStatus'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
 import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
@@ -130,9 +131,20 @@ export async function GET(req: NextRequest) {
 
     const query = req.nextUrl.searchParams.get('q')?.trim() ?? ''
     // 一覧（ポーリング対象）は短期キャッシュ経由で読む（Issue #68）。?fresh=1 はQR照合の事前ロード用に最新を読む
+    // ?today=1 は予約閲覧権限のない役職でも当日予約に紐づく問診だけを取得するための絞り込み（Issue #162）
     if (!query) {
       const fresh = req.nextUrl.searchParams.get('fresh') === '1'
-      return staffJson(await getQuestionnairesForList({ fresh }))
+      const todayOnly = req.nextUrl.searchParams.get('today') === '1'
+      const list = await getQuestionnairesForList({ fresh })
+      if (!todayOnly) return staffJson(list)
+      const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+      const reservations = await getReservationsForList({ fresh })
+      const todayReservationIds = new Set(
+        reservations
+          .filter((r) => r.diveDate === today && isQuestionnaireReservationAllowed(r.status))
+          .map((r) => r.id),
+      )
+      return staffJson(list.filter((q) => todayReservationIds.has(q.reservationId)))
     }
     if (query.length > 200) {
       return staffJson({ error: '検索語が長すぎます' }, { status: 400 })

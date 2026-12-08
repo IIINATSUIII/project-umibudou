@@ -170,16 +170,19 @@ export async function importOtaCsv(csv: string, dryRun: boolean): Promise<OtaCsv
 
 // ─── 問診票 ───────────────────────────────────────────────────
 
-export function fetchQuestionnaires(options?: FetchListOptions): Promise<QuestionnaireData[]>
+export function fetchQuestionnaires(options?: FetchListOptions & { today?: boolean }): Promise<QuestionnaireData[]>
 export function fetchQuestionnaires(
   query: string
 ): Promise<QuestionnaireSummary[]>
 export async function fetchQuestionnaires(
-  queryOrOptions: string | FetchListOptions = ''
+  queryOrOptions: string | (FetchListOptions & { today?: boolean }) = ''
 ): Promise<QuestionnaireData[] | QuestionnaireSummary[]> {
   const query = typeof queryOrOptions === 'string' ? queryOrOptions : ''
   const fresh = typeof queryOrOptions === 'object' && queryOrOptions.fresh
-  const res = await fetch(`/api/questionnaires?q=${encodeURIComponent(query)}${fresh ? '&fresh=1' : ''}`)
+  const today = typeof queryOrOptions === 'object' && queryOrOptions.today
+  const res = await fetch(
+    `/api/questionnaires?q=${encodeURIComponent(query)}${fresh ? '&fresh=1' : ''}${today ? '&today=1' : ''}`,
+  )
   if (res.status === 410) throw new Error('QR_EXPIRED')
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
