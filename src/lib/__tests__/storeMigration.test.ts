@@ -1,4 +1,4 @@
-import { it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { HEADERS, LEGACY_RESERVATION_HEADERS, LEGACY_QUESTIONNAIRE_HEADERS, assertQuestionnaireAliases, normalizeQuestionnaire, normalizeQuestionnaireForMigration } from '../storeSchema'
 const mock=vi.hoisted(()=>({values:{} as Record<string,string[][]>,requests:[] as unknown[],backupCount:0}))
 vi.mock('googleapis',()=>({google:{
@@ -24,7 +24,7 @@ vi.mock('googleapis',()=>({google:{
   }}),
 }}))
 vi.mock('../storeLock',()=>({withStoreWriteLock:async(work:()=>Promise<unknown>)=>work()}))
-import { HEADERS as SHEET_HEADERS, getReservations, getQuestionnaires, updateReservation, initializeSheets } from '../sheets'
+import { HEADERS as SHEET_HEADERS, getReservations, getQuestionnaires, updateReservation, initializeSheets, upsertSheetProjection } from '../sheets'
 
 beforeEach(()=>{
   mock.requests=[];mock.backupCount=0
@@ -76,8 +76,6 @@ it.each([
   { lastDivePeriod: '初めて', lastDiveExperience: '1ヶ月以内' },
   { consentAt: '2026-10-06', consentedAt: '2026-10-07' },
   { doctorClearance: '確認済', doctorDivingPermit: '未確認' },
-  { staffCheckStatus: '確認済', staffReviewStatus: '未確認' },
-  { staffCheckNote: 'A', staffReviewNotes: 'B' },
   { cCardType: 'AOW', cCardStatus: 'OW' },
   { hasCCard: true, cCardStatus: '未取得' },
   { hasCCard: false, cCardStatus: 'OW' },
@@ -179,10 +177,10 @@ it('空の高血圧新列と未知列を保全して移行し、再移行でも�
 })
 
 it('矛盾エラーに個人情報・健康情報の値を含めない', () => {
-  const record = { staffCheckNote: 'private-note-one', staffReviewNotes: 'private-note-two' }
+  const record = { conditionDetails: 'private-note-one', conditionNote: 'private-note-two' }
   let message = ''
   try { assertQuestionnaireAliases(record) } catch (error) { message = (error as Error).message }
-  expect(message).toContain('staffCheckNote / staffReviewNotes')
+  expect(message).toContain('conditionDetails / conditionDetail / conditionNote')
   expect(message).not.toContain('private-note')
 })
 
@@ -197,4 +195,99 @@ it('健康確認の列がない旧データは、旧名の列から健康確認�
   expect(normalizeQuestionnaire({
     id: 'M-9', reservationId: 'R-9', staffReviewStatus: '確認済', staffReviewNotes: '許可書確認済み',
   })).toMatchObject({ staffCheckStatus: '確認済', staffCheckNote: '許可書確認済み' })
+})
+
+describe('健康確認と本人確認の状態を独立して移行する（Issue #117）', () => {
+  // 現行の問診：健康確認は受付で「確認済」、本人確認（名寄せ）は「要対応」のまま、メモもそれぞれ別。
+  const currentRow = (headers: string[]) => headers.map((header) => ({
+    id: 'M-7', reservationId: 'R-7', lastName: '山田', firstName: '太郎',
+    agreeRisk: 'TRUE', agreeMedical: 'TRUE', agreePhoto: 'FALSE',
+    staffCheckStatus: '確認済', staffCheckNote: '服薬は医師の許可書で確認',
+    staffReviewStatus: '要対応', staffReviewNotes: '連絡先だけが一致する顧客がいます',
+  } as Record<string, string>)[header] ?? '')
+
+  it.each([
+    { staffCheckStatus: '確認済', staffReviewStatus: '未確認' },
+    { staffCheckNote: 'A', staffReviewNotes: 'B' },
+  ])('健康確認と本人確認で値が違っても矛盾として止めない: %j', (record) => {
+    expect(() => assertQuestionnaireAliases(record)).not.toThrow()
+  })
+
+  it('現行の問診を保持したまま、旧形式の予約シートを移行できる', async () => {
+    const headers = [...SHEET_HEADERS.QUESTIONNAIRES]
+    mock.values['問診票'] = [headers, currentRow(headers)]
+    const questionnairesBefore = structuredClone(mock.values['問診票'])
+
+    const result = await initializeSheets()
+
+    expect(result).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'RESERVATIONS', status: 'migrated' }),
+      expect.objectContaining({ kind: 'QUESTIONNAIRES', status: 'already_current' }),
+    ]))
+    expect((await getReservations())[0]).toMatchObject({ id: 'R-7', diveDate: '2026-10-06' })
+    expect(mock.values['問診票']).toEqual(questionnairesBefore)
+    expect((await getQuestionnaires())[0]).toMatchObject({
+      staffCheckStatus: '確認済', staffCheckNote: '服薬は医師の許可書で確認',
+      staffReviewStatus: '要対応', staffReviewNotes: '連絡先だけが一致する顧客がいます',
+    })
+  })
+
+  it('現行の問診を書き直す移行（旧Cカード列あり）でも、健康確認と本人確認をそれぞれ保つ', async () => {
+    const headers = [...SHEET_HEADERS.QUESTIONNAIRES, 'cCardStatus']
+    mock.values['問診票'] = [headers, currentRow(headers)]
+
+    await initializeSheets()
+
+    expect((await getQuestionnaires())[0]).toMatchObject({
+      staffCheckStatus: '確認済', staffCheckNote: '服薬は医師の許可書で確認',
+      staffReviewStatus: '要対応', staffReviewNotes: '連絡先だけが一致する顧客がいます',
+    })
+  })
+
+  it('現行の問診で健康確認が空欄でも、本人確認の状態を健康確認へ写さない', async () => {
+    const headers = [...SHEET_HEADERS.QUESTIONNAIRES, 'cCardStatus']
+    const row = currentRow(headers)
+    row[headers.indexOf('staffCheckStatus')] = ''
+    row[headers.indexOf('staffCheckNote')] = ''
+    mock.values['問診票'] = [headers, row]
+
+    await initializeSheets()
+
+    expect((await getQuestionnaires())[0]).toMatchObject({
+      staffCheckStatus: '未確認', staffCheckNote: '', staffReviewStatus: '要対応',
+    })
+  })
+
+  it('健康確認の列がない旧形式の問診は、旧名の列から健康確認へ読み替えて移行する', async () => {
+    const headers = [...LEGACY_QUESTIONNAIRE_HEADERS, 'staffReviewStatus', 'staffReviewNotes']
+    mock.values['問診票'] = [headers, headers.map((header) => ({
+      id: 'M-7', reservationId: 'R-7', lastName: '山田', firstName: '太郎',
+      agreeRisk: 'TRUE', agreeMedical: 'TRUE', agreePhoto: 'FALSE',
+      staffReviewStatus: '確認済', staffReviewNotes: '許可書確認済み',
+    } as Record<string, string>)[header] ?? '')]
+
+    await initializeSheets()
+
+    expect((await getQuestionnaires())[0]).toMatchObject({ staffCheckStatus: '確認済', staffCheckNote: '許可書確認済み' })
+  })
+
+  it('PostgreSQLからの同期で本人確認のメモが空欄でも、健康確認のメモを本人確認欄へ書かない', async () => {
+    const headers = [...SHEET_HEADERS.QUESTIONNAIRES]
+    mock.values['問診票'] = [headers, currentRow(headers)]
+
+    await upsertSheetProjection('questionnaire', {
+      id: 'M-7', reservationId: 'R-7', lastName: '山田', firstName: '太郎',
+      staffCheckStatus: '確認済', staffCheckNote: '服薬は医師の許可書で確認',
+      // PostgreSQL の空欄は undefined で届く（本人確認が済み、メモを消した状態）
+      staffReviewStatus: '確認済', staffReviewNotes: undefined,
+    })
+
+    const written = mock.requests.flatMap((request) =>
+      (request as { requestBody?: { data?: Array<{ range: string; values: string[][] }> } }).requestBody?.data ?? [])
+    const column = (index: number): string =>
+      index < 26 ? String.fromCharCode(65 + index) : column(Math.floor(index / 26) - 1) + column(index % 26)
+    const cellOf = (header: string) => written.find((update) => update.range.endsWith(`!${column(headers.indexOf(header))}2`))
+    expect(cellOf('staffReviewNotes')?.values).toEqual([['']])
+    expect(cellOf('staffCheckNote')?.values).toEqual([['服薬は医師の許可書で確認']])
+  })
 })
