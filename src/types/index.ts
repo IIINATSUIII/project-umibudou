@@ -274,6 +274,11 @@ export interface Customer {
   mergedAt?: string
   /** 顧客統合を実行したスタッフ（メールまたは表示名） */
   mergedBy?: string
+  /**
+   * 来店回数の見直しで「このままでよい」と確認した記録（Issue #147）。
+   * JSON：{ visitCount, rosterVisitCount, reviewedAt, reviewedBy }。どちらかの回数が変わるまで見直しリストに出さない
+   */
+  visitCountReview?: string
 }
 
 export interface WeatherDay {

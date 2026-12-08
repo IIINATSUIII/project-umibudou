@@ -89,7 +89,7 @@ it('POST は顧客台帳の編集権限で確認する', async () => {
 it('POST で来店回数・加算済み予約・最終来店日を名簿に合わせる', async () => {
   const response = await POST(post({ customerId: 'C-1', expectedUpdatedAt: UPDATED_AT }))
   expect(response.status).toBe(200)
-  expect(await response.json()).toEqual({ customerId: 'C-1', visitCount: 1, lastVisit: '2026-10-01' })
+  expect(await response.json()).toEqual({ customerId: 'C-1', action: 'align', visitCount: 1, lastVisit: '2026-10-01' })
   expect(mock.updateCustomer).toHaveBeenCalledWith(
     'C-1',
     expect.objectContaining({
@@ -97,6 +97,7 @@ it('POST で来店回数・加算済み予約・最終来店日を名簿に合�
       countedReservationIds: '["R-1"]',
       countedQuestionnaireIds: '[]',
       lastVisit: '2026-10-01',
+      visitCountReview: '',
       updatedAt: expect.any(String),
     }),
     UPDATED_AT,
@@ -129,5 +130,51 @@ it('本文が壊れている・顧客や更新日時がないときは 400', asy
   expect((await POST(broken)).status).toBe(400)
   expect((await POST(post({}))).status).toBe(400)
   expect((await POST(post({ customerId: 'C-1' }))).status).toBe(400)
+  expect(mock.updateCustomer).not.toHaveBeenCalled()
+})
+
+it('「回数を入力」で来店回数・最終来店日を保存し、確認済みとして記録する（加算済み予約は変えない）', async () => {
+  const response = await POST(post({
+    customerId: 'C-1', expectedUpdatedAt: UPDATED_AT, action: 'set', visitCount: '219', lastVisit: '2026-11-20',
+  }))
+  expect(response.status).toBe(200)
+  const delta = mock.updateCustomer.mock.calls[0][1] as Partial<Customer>
+  expect(delta).toMatchObject({ visitCount: 219, lastVisit: '2026-11-20' })
+  expect(delta).not.toHaveProperty('countedReservationIds')
+  expect(JSON.parse(delta.visitCountReview!)).toMatchObject({
+    visitCount: 219, rosterVisitCount: 1, reviewedBy: 'staff@example.com',
+  })
+})
+
+it('「回数を入力」で名簿より少ない回数は 400 で項目ごとのエラーを返し、保存しない', async () => {
+  const response = await POST(post({
+    customerId: 'C-1', expectedUpdatedAt: UPDATED_AT, action: 'set', visitCount: '0', lastVisit: '',
+  }))
+  expect(response.status).toBe(400)
+  const body = await response.json()
+  expect(body.error).toBe('VALIDATION_ERROR')
+  expect(body.fields).toMatchObject({ visitCount: expect.any(String), lastVisit: expect.any(String) })
+  expect(mock.updateCustomer).not.toHaveBeenCalled()
+})
+
+it('「このままでよい」は回数を変えず、確認済みの記録だけを保存する', async () => {
+  const response = await POST(post({ customerId: 'C-1', expectedUpdatedAt: UPDATED_AT, action: 'keep' }))
+  expect(response.status).toBe(200)
+  const delta = mock.updateCustomer.mock.calls[0][1] as Partial<Customer>
+  expect(Object.keys(delta).sort()).toEqual(['updatedAt', 'visitCountReview'])
+  expect(JSON.parse(delta.visitCountReview!)).toMatchObject({ visitCount: 3, rosterVisitCount: 1 })
+})
+
+it('GET は名簿で数える予約と、確認済みかどうかを返す', async () => {
+  mock.getRoster.mockResolvedValue([{ ...roster[0], name: '別人 花子', course: '体験' }])
+  const body = await (await GET(new NextRequest('http://localhost/api/customers/visit-review'))).json()
+  expect(body.rows[0]).toMatchObject({
+    rosterVisits: [{ reservationId: 'R-1', diveDate: '2026-10-01', course: '体験', name: '別人 花子' }],
+    reviewed: false,
+  })
+})
+
+it('不明な操作は 400', async () => {
+  expect((await POST(post({ customerId: 'C-1', expectedUpdatedAt: UPDATED_AT, action: 'delete' }))).status).toBe(400)
   expect(mock.updateCustomer).not.toHaveBeenCalled()
 })

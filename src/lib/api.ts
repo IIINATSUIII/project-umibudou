@@ -382,16 +382,29 @@ export async function fetchVisitCountReview(): Promise<VisitCountReviewRow[]> {
   if (!r.ok) throw new ApiRequestError(body?.error || '見直しリストを読み込めませんでした。', r.status)
   return body.rows ?? []
 }
-/** 1人の顧客の来店回数・最終来店日を名簿に合わせる（Issue #147） */
-export async function alignVisitCountToRoster(customerId: string, expectedUpdatedAt: string) {
+/** 来店回数の見直しの操作（Issue #147） */
+export type VisitCountReviewAction =
+  | { action: 'align' }
+  | { action: 'keep' }
+  | { action: 'set'; visitCount: string; lastVisit: string }
+export type VisitCountReviewResult =
+  | { status: 'saved' }
+  | { status: 'invalid'; fields: Partial<Record<'visitCount' | 'lastVisit', string>> }
+/** 1人の顧客の来店回数を見直す。入力の誤りは invalid、それ以外の失敗は例外 */
+export async function reviewVisitCount(
+  customerId: string,
+  expectedUpdatedAt: string,
+  operation: VisitCountReviewAction,
+): Promise<VisitCountReviewResult> {
   const r = await fetch('/api/customers/visit-review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customerId, expectedUpdatedAt }),
+    body: JSON.stringify({ customerId, expectedUpdatedAt, ...operation }),
   })
   const body = await r.json().catch(() => ({}))
+  if (r.status === 400 && body?.error === 'VALIDATION_ERROR') return { status: 'invalid', fields: body.fields ?? {} }
   if (!r.ok) throw new ApiRequestError(body?.message || body?.error || '来店回数を更新できませんでした。', r.status)
-  return body as { customerId: string; visitCount: number; lastVisit: string }
+  return { status: 'saved' }
 }
 export async function addRoster(data: {
   questionnaireId: string

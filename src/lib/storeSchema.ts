@@ -147,6 +147,7 @@ export const HEADERS = {
     'mergedIntoCustomerId',
     'mergedAt',
     'mergedBy',
+    'visitCountReview',
   ],
   ROSTER: [
     'id',
@@ -436,6 +437,7 @@ export function normalizeCustomer(v: RecordValue): Customer {
     mergedIntoCustomerId: optional(v.mergedIntoCustomerId),
     mergedAt: optional(v.mergedAt),
     mergedBy: optional(v.mergedBy),
+    visitCountReview: optional(v.visitCountReview),
   } as unknown as Customer
 }
 export function normalizeRecord(

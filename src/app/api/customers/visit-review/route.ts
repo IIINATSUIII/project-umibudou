@@ -5,7 +5,14 @@ import { store } from '@/lib/dataStore'
 import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
 import { getCustomersForList, getQuestionnairesForList, getRosterForList } from '@/lib/listReads'
-import { buildVisitCountReview, rosterAlignedVisitUpdate } from '@/lib/visitCountReview'
+import {
+  buildVisitCountReview,
+  rosterAlignedVisitUpdate,
+  rosterSummaryOf,
+  validateManualVisit,
+  visitCountReviewMark,
+} from '@/lib/visitCountReview'
+import type { Customer } from '@/types'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
@@ -48,8 +55,12 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST /api/customers/visit-review — 1人の顧客の来店回数・最終来店日を名簿に合わせる（Issue #147）。
- * body: { customerId, expectedUpdatedAt }。一覧を開いた後に台帳が変わっていたら 409 で確認を促す。
+ * POST /api/customers/visit-review — 1人の顧客の来店回数を見直す（Issue #147）。
+ * body: { customerId, expectedUpdatedAt, action, visitCount?, lastVisit? }
+ * - action 'align'：来店回数・加算済み予約・最終来店日を名簿に合わせる
+ * - action 'set'：来店回数・最終来店日を入力した値にする（アプリ導入前の来店を含む回数など）。確認済みとして記録する
+ * - action 'keep'：今の回数のままでよいと記録し、どちらかの回数が変わるまで一覧に出さない
+ * 一覧を開いた後に台帳が変わっていたら 409 で確認を促す。
  */
 export async function POST(req: NextRequest) {
   const auth = await requirePermission(req, 'customers.write')
@@ -61,10 +72,16 @@ export async function POST(req: NextRequest) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return staffJson({ error: 'INVALID_REQUEST', message: '入力内容を確認してください。' }, { status: 400 })
   }
-  const { customerId, expectedUpdatedAt } = body as Record<string, unknown>
+  const { customerId, expectedUpdatedAt, action = 'align' } = body as Record<string, unknown>
   if (typeof customerId !== 'string' || !customerId || customerId.length > 128 || typeof expectedUpdatedAt !== 'string') {
     return staffJson({ error: 'INVALID_REQUEST', message: '顧客を指定してください。' }, { status: 400 })
   }
+  if (action !== 'align' && action !== 'set' && action !== 'keep') {
+    return staffJson({ error: 'INVALID_REQUEST', message: '操作を指定してください。' }, { status: 400 })
+  }
+  const reviewedBy = auth.session.displayName
+    ? `${auth.session.displayName} (${auth.session.email})`
+    : auth.session.email
 
   try {
     return await withStoreWriteLock(async () => {
@@ -83,7 +100,36 @@ export async function POST(req: NextRequest) {
       if ((current.updatedAt ?? '') !== expectedUpdatedAt) {
         return staffJson({ error: 'CONFLICT', message: MSG.CONFLICT }, { status: 409 })
       }
-      const delta = rosterAlignedVisitUpdate(current, roster)
+
+      const summary = rosterSummaryOf(current, roster)
+      const reviewedAt = new Date().toISOString()
+      let delta: Partial<Customer>
+      if (action === 'align') {
+        delta = rosterAlignedVisitUpdate(current, roster)
+      } else if (action === 'set') {
+        const input = body as Record<string, unknown>
+        const result = validateManualVisit({ visitCount: input.visitCount, lastVisit: input.lastVisit }, summary)
+        if (!result.ok) {
+          return staffJson(
+            { error: 'VALIDATION_ERROR', message: '入力内容を確認してください。', fields: result.errors },
+            { status: 400 },
+          )
+        }
+        delta = {
+          visitCount: result.visitCount,
+          lastVisit: result.lastVisit,
+          visitCountReview: visitCountReviewMark(result.visitCount, summary.rosterVisitCount, reviewedBy, reviewedAt),
+        }
+      } else {
+        delta = {
+          visitCountReview: visitCountReviewMark(
+            Math.max(0, Math.floor(Number(current.visitCount) || 0)),
+            summary.rosterVisitCount,
+            reviewedBy,
+            reviewedAt,
+          ),
+        }
+      }
       try {
         await store.updateCustomer(customerId, { ...delta, updatedAt: nextUpdatedAt(current.updatedAt) }, expectedUpdatedAt)
       } catch (error) {
@@ -92,7 +138,12 @@ export async function POST(req: NextRequest) {
         }
         throw error
       }
-      return staffJson({ customerId, visitCount: delta.visitCount, lastVisit: delta.lastVisit })
+      return staffJson({
+        customerId,
+        action,
+        visitCount: delta.visitCount ?? current.visitCount,
+        lastVisit: delta.lastVisit ?? current.lastVisit,
+      })
     })
   } catch (error) {
     if (error instanceof StoreBusyError || error instanceof RateLimitedError) {
