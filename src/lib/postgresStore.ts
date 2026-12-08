@@ -86,6 +86,7 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'agreeRisk', 'agreeMedical', 'agreePhoto', 'consentAt', 'qrToken', 'qrExpiresAt', 'qrUsed',
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
   'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
+  'checkinHoldReason', 'checkinHeldAt',
 ]
 
 export const CUSTOMER_FIELDS: (keyof Customer)[] = [
@@ -99,7 +100,7 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt', 'checkinHeldAt',
 ])
 
 const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
@@ -358,6 +359,8 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     participantStatus: (optionalString(row, 'participant_status') || undefined) as QuestionnaireData['participantStatus'],
     participantStatusUpdatedAt: dateTimeString(row, 'participant_status_updated_at'),
     participantStatusNote: optionalString(row, 'participant_status_note'),
+    checkinHoldReason: optionalString(row, 'checkin_hold_reason'),
+    checkinHeldAt: dateTimeString(row, 'checkin_held_at'),
   }
 }
 

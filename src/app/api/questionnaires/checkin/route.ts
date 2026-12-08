@@ -41,6 +41,12 @@ export async function GET(req: NextRequest) { const auth = await requirePermissi
         { status: 409, headers: { 'Cache-Control': 'no-store' } },
       )
     }
+    if (questionnaire.checkinHoldReason?.trim()) {
+      return staffJson(
+        { error: '受付保留中のためQR受付できません。保留を解除してから受付してください。' },
+        { status: 409, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
 
     const reservation = reservations.find(
       (item) => item.id === questionnaire.reservationId,
@@ -123,6 +129,13 @@ export async function POST(req: NextRequest) {
       if (!isActiveParticipantQuestionnaire(questionnaire)) {
         response = staffJson(
           { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' },
+          { status: 409 },
+        )
+        return
+      }
+      if (questionnaire.checkinHoldReason?.trim()) {
+        response = staffJson(
+          { error: '受付保留中のためQR受付できません。保留を解除してから受付してください。' },
           { status: 409 },
         )
         return

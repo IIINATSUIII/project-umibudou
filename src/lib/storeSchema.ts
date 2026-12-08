@@ -118,6 +118,8 @@ export const HEADERS = {
     'participantStatus',
     'participantStatusUpdatedAt',
     'participantStatusNote',
+    'checkinHoldReason',
+    'checkinHeldAt',
   ],
   CUSTOMERS: [
     'id',

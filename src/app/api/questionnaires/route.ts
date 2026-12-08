@@ -303,6 +303,14 @@ export async function PATCH(req: NextRequest) {
       }
       delta.participantStatusNote = body.participantStatusNote.trim()
     }
+    if (body.checkinHoldReason !== undefined) {
+      if (typeof body.checkinHoldReason !== 'string' || body.checkinHoldReason.length > 200) {
+        return staffJson({ error: '保留理由は200文字以内で入力してください' }, { status: 400 })
+      }
+      const trimmed = body.checkinHoldReason.trim()
+      delta.checkinHoldReason = trimmed
+      delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
+    }
     try {
       if (delta.participantStatus !== undefined) {
         return await withStoreWriteLock(async () => {

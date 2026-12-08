@@ -192,6 +192,10 @@ export interface QuestionnaireData {
   participantStatusUpdatedAt?: string
   /** 交代・一部キャンセル時のスタッフメモ */
   participantStatusNote?: string
+  /** 問診・同意・本人確認が揃わず受付を保留している理由（空欄なら保留なし・Issue #125） */
+  checkinHoldReason?: string
+  /** 受付を保留にした日時（ISO 8601） */
+  checkinHeldAt?: string
 }
 
 /** 検索候補に表示し、健康情報を含めない一覧用データ */
@@ -244,6 +248,8 @@ export type QuestionnaireFormData = Omit<
   | 'participantStatus'
   | 'participantStatusUpdatedAt'
   | 'participantStatusNote'
+  | 'checkinHoldReason'
+  | 'checkinHeldAt'
 >
 
 export interface Customer {
@@ -322,5 +328,5 @@ export interface RosterEntry {
   course: string
   staffName: string
   checkedInAt: string
-  checkInMethod: 'QR読取' | '手動照合'
+  checkInMethod: 'QR読取' | '手動照合' | '手動復旧'
 }
