@@ -27,6 +27,11 @@ import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import OtaCsvImport from '@/components/OtaCsvImport'
 import { buildReservationProgress, isProgressComplete, isProgressOver } from '@/lib/reservationProgress'
+import {
+  DUPLICATE_KIND_LABELS,
+  DUPLICATE_REASON_LABELS,
+  findDuplicateReservationCandidates,
+} from '@/lib/reservationDuplicates'
 import type { Customer, Reservation, QuestionnaireData } from '@/types'
 
 const CHANNEL_LABELS: Record<Reservation['channel'], string> = {
@@ -107,6 +112,8 @@ function ReservationsContent() {
   const [editingRepReservationId, setEditingRepReservationId] = useState<string | null>(null)
   const [repSearch, setRepSearch] = useState('')
   const [repSaving, setRepSaving] = useState(false)
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false)
+  const [expandedDuplicateId, setExpandedDuplicateId] = useState<string | null>(null)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -129,6 +136,7 @@ function ReservationsContent() {
   const { reservations, setReservations, questionnaires, roster, loading, loadError, reloadReservationsFresh } =
     useReservationLists(Boolean(user), { withRoster: canReadRoster })
   const progress = buildReservationProgress(reservations, questionnaires, roster)
+  const duplicateCandidates = findDuplicateReservationCandidates(reservations)
   // 名簿を読める人は名簿で数える。まだ読めていない（読込失敗）ときは、QRを読んだだけの人を数えないよう受付を出さない
   const showCheckedIn = !canReadRoster || roster !== null
   const today = todayInJapan()
@@ -138,7 +146,11 @@ function ReservationsContent() {
   }
 
   const filtered = reservations
-    .filter((r) => (!dateFilter || r.diveDate === dateFilter) && reservationMatchesCategory(r, category))
+    .filter((r) =>
+      (!dateFilter || r.diveDate === dateFilter) &&
+      reservationMatchesCategory(r, category) &&
+      (!onlyDuplicates || duplicateCandidates.has(r.id)),
+    )
     .sort((a, b) => a.diveDate.localeCompare(b.diveDate) ||
       TIME_SLOT_ORDER[a.timeSlot] - TIME_SLOT_ORDER[b.timeSlot] ||
       (a.time ?? '').localeCompare(b.time ?? ''))
@@ -269,6 +281,16 @@ function ReservationsContent() {
               {label}
             </button>
           ))}
+          {duplicateCandidates.size > 0 && (
+            <button
+              type="button"
+              aria-pressed={onlyDuplicates}
+              onClick={() => setOnlyDuplicates((prev) => !prev)}
+              className={`rounded-lg border px-3 py-1.5 text-sm ${onlyDuplicates ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-900 border-amber-300'}`}
+            >
+              重複候補あり（{duplicateCandidates.size}件）
+            </button>
+          )}
         </div>
 
         {successMessage && (
@@ -286,6 +308,8 @@ function ReservationsContent() {
             <div className="divide-y divide-gray-100">
               {filtered.map((r) => {
                 const questionnaireId = questionnaireIdFor(r.id)
+                const duplicates = duplicateCandidates.get(r.id) ?? []
+                const hasCrossChannelDuplicate = duplicates.some((d) => d.crossChannel)
                 return (
                   <div key={r.id} className="px-4 py-4">
                     <div className="flex items-start gap-3">
@@ -303,6 +327,15 @@ function ReservationsContent() {
                           <span className="text-sm text-gray-500">{r.guestCount}名</span>
                           <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">{CHANNEL_LABELS[r.channel]}</span>
                           <span className={`text-xs px-2 py-0.5 rounded ${reservationStatusStyle(r.status)}`}>{statusLabel(r.status)}</span>
+                          {duplicates.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedDuplicateId((prev) => (prev === r.id ? null : r.id))}
+                              className="text-xs px-2 py-0.5 rounded border bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100"
+                            >
+                              重複候補 {duplicates.length}件{hasCrossChannelDuplicate ? '（別経路）' : ''}
+                            </button>
+                          )}
                           {canReadQuestionnaires && !isCancelledReservationStatus(r.status) && (() => {
                             const p = progress.get(r.id)
                             if (!p) return null
@@ -428,6 +461,31 @@ function ReservationsContent() {
                           </div>
                         )}
                         {r.staffNote && <div className="text-xs text-gray-500 mt-1 bg-gray-50 rounded px-2 py-1">💬 {r.staffNote}</div>}
+                        {expandedDuplicateId === r.id && duplicates.length > 0 && (
+                          <div className="mt-2 p-3 bg-amber-50/70 border border-amber-200 rounded-lg space-y-2">
+                            <p className="text-xs font-medium text-amber-900">
+                              重複の可能性がある同日予約（自動取消は行いません。原本と照合して対応を確定してください）
+                            </p>
+                            <ul className="space-y-1.5">
+                              {duplicates.map((cand) => (
+                                <li key={cand.reservationId} className="text-xs bg-white border border-amber-200 rounded px-2.5 py-2 text-gray-700">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-gray-500">{cand.reservationId}</span>
+                                    <span className="font-medium text-gray-800">{cand.guestName}</span>
+                                    <span>{cand.guestCount}名</span>
+                                    <span className="bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{CHANNEL_LABELS[cand.channel]}</span>
+                                    <span className="bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                                      {DUPLICATE_KIND_LABELS[cand.matchKind]}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-gray-500 mt-0.5">
+                                    {cand.courseName} / {cand.time || TIME_SLOT_LABELS[cand.timeSlot]} / 一致: {cand.reasons.map((reason) => DUPLICATE_REASON_LABELS[reason]).join('・')}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
                       <div className="flex flex-col gap-1.5 shrink-0">
                         {questionnaireId && canReadQuestionnaires && (
