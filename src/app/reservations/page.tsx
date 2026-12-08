@@ -160,6 +160,8 @@ function ReservationsContent() {
     const params = new URLSearchParams(window.location.search)
     const initialCategory = params.get('category')
     if (initialCategory === 'cancelRequest' || initialCategory === 'progress') setCategory(initialCategory)
+    const initialDate = params.get('date')
+    if (initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate)) setDateFilter(initialDate)
     if (params.get('saved') === '1') {
       setSuccessMessage('保存しました。')
       window.history.replaceState({}, '', '/reservations')
