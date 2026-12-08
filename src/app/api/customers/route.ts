@@ -7,6 +7,11 @@ import {
   pickEditableFields,
   validateCustomerUpdate,
 } from '@/lib/customerValidation'
+import {
+  appendPrivacyRequestLog,
+  PrivacyRequestLogLimitError,
+  validatePrivacyRequestInput,
+} from '@/lib/privacyRequests'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
 import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 import {
@@ -184,11 +189,38 @@ export async function PATCH(req: NextRequest) {
       }
 
       const delta = pickEditableFields(body)
-      if (Object.keys(delta).length === 0) {
+      const hasPrivacyRequest = body.privacyRequest !== undefined
+      if (Object.keys(delta).length === 0 && !hasPrivacyRequest) {
         return staffJson(
           { error: 'INVALID_REQUEST', message: '更新する項目がありません。' },
           { status: 400 }
         )
+      }
+
+      if (hasPrivacyRequest) {
+        const validated = validatePrivacyRequestInput(body.privacyRequest)
+        if (!validated.ok) {
+          return staffJson(
+            { error: 'VALIDATION_ERROR', message: validated.error },
+            { status: 400 },
+          )
+        }
+        try {
+          const appended = appendPrivacyRequestLog(
+            current.privacyRequestLogs,
+            validated.data,
+            auth.session.email || 'スタッフ',
+          )
+          delta.privacyRequestLogs = appended.serialized
+        } catch (err) {
+          if (err instanceof PrivacyRequestLogLimitError) {
+            return staffJson(
+              { error: 'PRIVACY_LOG_LIMIT', message: err.message },
+              { status: 409 },
+            )
+          }
+          throw err
+        }
       }
 
       const fields = validateCustomerUpdate(delta, current, all)

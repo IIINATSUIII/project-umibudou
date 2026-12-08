@@ -149,6 +149,7 @@ export const HEADERS = {
     'mergedAt',
     'mergedBy',
     'visitCountReview',
+    'privacyRequestLogs',
   ],
   ROSTER: [
     'id',
