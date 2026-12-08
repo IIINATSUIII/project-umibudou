@@ -29,6 +29,7 @@ import {
 } from '@/lib/customerLedger'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { MAX_COMPLETED_SUBMISSIONS, SUBMISSION_IDS_HEADER } from '@/lib/questionnaireCompletedSubmission'
+import { deleteQuestionnaireDraft } from '@/lib/questionnaireDraftStore'
 
 export const runtime = 'nodejs'
 
@@ -171,6 +172,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     }
     const reservationToken = accessToken
     const submissionId = stringValue(values.submissionId)
+    const draftResumeCode = stringValue(values.draftResumeCode)
 
     // 実在する予約に対する提出のみ受け付ける
     const reservations = await store.getReservations()
@@ -337,6 +339,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
           submissionId,
           formData,
         })
+        if (draftResumeCode) {
+          await deleteQuestionnaireDraft(resolvedReservationId, draftResumeCode).catch(() => {})
+        }
         return successResponse(result.questionnaire)
       } catch (error) {
         if (error instanceof DataStoreError) {
@@ -451,6 +456,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     const completed = await store.updateQuestionnaire(qData.id, {
       submissionState: 'complete',
     })
+    if (draftResumeCode) {
+      await deleteQuestionnaireDraft(resolvedReservationId, draftResumeCode).catch(() => {})
+    }
 
     return successResponse(completed)
   } catch (err) {
