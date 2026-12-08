@@ -37,6 +37,7 @@ import { hasPendingCancellationRequest } from '@/lib/cancellationRequest'
 import QuestionnaireUrlButton from '@/components/QuestionnaireUrlButton'
 import OtaCsvImport from '@/components/OtaCsvImport'
 import { buildReservationProgress, isProgressComplete, isProgressOver } from '@/lib/reservationProgress'
+import { isValidYmdDate } from '@/lib/scanFallbackGuidance'
 import {
   DUPLICATE_KIND_LABELS,
   DUPLICATE_REASON_LABELS,
@@ -161,10 +162,12 @@ function ReservationsContent() {
     const initialCategory = params.get('category')
     if (initialCategory === 'cancelRequest' || initialCategory === 'progress') setCategory(initialCategory)
     const initialDate = params.get('date')
-    if (initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate)) setDateFilter(initialDate)
+    if (initialDate && isValidYmdDate(initialDate)) setDateFilter(initialDate)
     if (params.get('saved') === '1') {
       setSuccessMessage('保存しました。')
-      window.history.replaceState({}, '', '/reservations')
+      params.delete('saved')
+      const next = params.toString()
+      window.history.replaceState({}, '', next ? `/reservations?${next}` : '/reservations')
     }
   }, [])
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildScanFallbackGuidance } from '../scanFallbackGuidance'
+import { buildScanFallbackGuidance, isValidYmdDate } from '../scanFallbackGuidance'
 
 describe('当日の問診検索で見つからないとき・通信失敗時の復旧導線 (#162)', () => {
   it('検索結果なし（予約閲覧権限あり）では、再検索・再取得・当日予約管理リンク・保留案内を返す', () => {
@@ -55,5 +55,17 @@ describe('当日の問診検索で見つからないとき・通信失敗時の�
     expect(
       buildScanFallbackGuidance({ kind: 'none', canReadReservations: true, today: '2026-12-08' }),
     ).toBeNull()
+  })
+
+  it('非実在日付（2026-02-31 / 2026-02-29 等）は予約管理リンクの date クエリに付けない', () => {
+    expect(isValidYmdDate('2026-02-31')).toBe(false)
+    expect(isValidYmdDate('2026-02-29')).toBe(false)
+    expect(isValidYmdDate('2028-02-29')).toBe(true)
+    const guidance = buildScanFallbackGuidance({
+      kind: 'not_found',
+      canReadReservations: true,
+      today: '2026-02-31',
+    })
+    expect(guidance?.reservationLink).toBe('/reservations')
   })
 })

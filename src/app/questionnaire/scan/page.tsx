@@ -17,7 +17,7 @@ import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth, usePermission } from '@/lib/authContext'
-import { addRoster, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
+import { addRoster, ApiRequestError, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
 import type { VisitHistory } from '@/lib/visitHistory'
 
 type VisitHistoryView = VisitHistory | { status: 'forbidden' }
@@ -56,6 +56,7 @@ function ScanContent() {
   const [candidates, setCandidates] = useState<QuestionnaireData[]>([])
   const [error, setError] = useState('')
   const [fallbackKind, setFallbackKind] = useState<ScanFallbackKind>('none')
+  const [loadFailed, setLoadFailed] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const [loading, setLoading] = useState(true)
   const [cameraOn, setCameraOn] = useState(false)
@@ -70,10 +71,20 @@ function ScanContent() {
 
   const load = useCallback(async () => {
     setLoading(true)
+    if (!canReadQuestionnaires) {
+      setQuestionnaires([])
+      setReservations([])
+      setLoadFailed(false)
+      setFallbackKind('none')
+      setError('問診票の閲覧権限がないため、当日の一覧検索は利用できません。')
+      setLoading(false)
+      return
+    }
     try {
-      // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む
+      // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む。
+      // 予約閲覧権限がない役職はサーバー側で当日分のみ絞り込む（?today=1）ことで予約一覧を返さず当日分だけに限定する。
       const [qs, rs] = await Promise.all([
-        fetchQuestionnaires({ fresh: true }),
+        fetchQuestionnaires({ fresh: true, today: !canReadReservations }),
         canReadReservations ? fetchReservations({ fresh: true }) : Promise.resolve([] as Reservation[]),
       ])
       const today = new Date().toLocaleDateString('sv-SE', {
@@ -89,15 +100,17 @@ function ScanContent() {
         setQuestionnaires(qs)
         setReservations([])
       }
+      setLoadFailed(false)
       setError('')
       setFallbackKind('none')
     } catch {
+      setLoadFailed(true)
       setError('問診データを読み込めませんでした。通信状態を確認してください。')
       setFallbackKind('load_failed')
     } finally {
       setLoading(false)
     }
-  }, [canReadReservations])
+  }, [canReadQuestionnaires, canReadReservations])
   useEffect(() => {
     if (user === undefined) return
     if (!user) {
@@ -135,6 +148,11 @@ function ScanContent() {
           if (lookupSequence !== lookupSequenceRef.current) return
           if (!response.ok || !data.questionnaire || !data.reservation) {
             setError(data.error ?? '受付情報を確認できませんでした。時間をおいて再度お試しください。')
+            if (response.status === 404) {
+              setFallbackKind('not_found')
+            } else if (!response.ok ? response.status >= 500 : true) {
+              setFallbackKind('load_failed')
+            }
             return
           }
           found = data.questionnaire
@@ -262,10 +280,16 @@ function ScanContent() {
 
   function manualSearch(e: React.FormEvent) {
     e.preventDefault()
+    if (loadFailed) {
+      setFallbackKind('load_failed')
+      setError('問診データを読み込めていないため検索できません。再試行（更新）してください。')
+      return
+    }
     lookupSequenceRef.current++
     const term = query.trim()
     if (!term) {
       setError('氏名または電話番号を入力してください。')
+      setFallbackKind('none')
       setCandidates([])
       setResult(null)
       return
@@ -324,6 +348,7 @@ function ScanContent() {
     const sequence = ++lookupSequenceRef.current
     stopCamera()
     setError('')
+    setFallbackKind('none')
     setResult(null)
     setCandidates([])
     setAdded(false)
@@ -331,11 +356,15 @@ function ScanContent() {
       // 新しく提出された問診も取得し、mainの既存QR照合で予約状態を再確認する。
       const current = await fetchQuestionnaireById(id)
       if (sequence !== lookupSequenceRef.current) return
-      if (!current.qrToken) throw new Error('受付QRが見つかりませんでした。')
+      if (!current.qrToken) {
+        setError('受付QRが見つかりませんでした。')
+        return
+      }
       await lookup(current.qrToken, 'QR読取')
     } catch (cause) {
       if (sequence !== lookupSequenceRef.current) return
       setError(cause instanceof Error ? cause.message : '問診情報を取得できませんでした。')
+      setFallbackKind(cause instanceof ApiRequestError && cause.status === 404 ? 'not_found' : 'load_failed')
     }
   }
 
@@ -412,10 +441,10 @@ function ScanContent() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="氏名・電話番号・QRトークン"
                   aria-label="氏名・電話番号・QRトークンで検索"
-                  disabled={adding}
+                  disabled={adding || loadFailed || !canReadQuestionnaires}
                   className="min-w-0 flex-1"
                 />
-                <Button type="submit" variant="outline" disabled={adding}>
+                <Button type="submit" variant="outline" disabled={adding || loadFailed || !canReadQuestionnaires}>
                   <Search className="size-4" aria-hidden="true" />
                   検索
                 </Button>

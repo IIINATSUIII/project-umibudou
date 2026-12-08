@@ -19,6 +19,12 @@ export interface ScanFallbackGuidance {
   holdNote: string
 }
 
+export function isValidYmdDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
 export function buildScanFallbackGuidance(params: {
   kind: ScanFallbackKind
   canReadReservations: boolean
@@ -45,7 +51,7 @@ export function buildScanFallbackGuidance(params: {
     }
   }
 
-  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : ''
+  const validDate = isValidYmdDate(today) ? today : ''
   const reservationLink = canReadReservations
     ? validDate
       ? `/reservations?date=${encodeURIComponent(validDate)}`
