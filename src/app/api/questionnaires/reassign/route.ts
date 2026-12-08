@@ -9,7 +9,7 @@ import {
 } from '@/lib/customerLedger'
 import { isReservationRepresentative } from '@/lib/customerMatching'
 import { recordCheckinVisitInLock } from '@/lib/visitCount'
-import { nextCustomerId } from '@/lib/questionnaireUtils'
+import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 
 export const runtime = 'nodejs'
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
           return staffJson({ error: '統合済みの顧客には付け替えできません' }, { status: 409 })
         }
       } else {
-        newCustomerId = nextCustomerId(customers.map((c) => c.id))
+        newCustomerId = nextUnusedCustomerId(customers, questionnaires)
       }
 
       const remainingForPrevious = questionnaires.filter(

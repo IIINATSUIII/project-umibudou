@@ -119,6 +119,24 @@ function isSamePerson(reasons: MatchReason[]): boolean {
   return reasons.includes('birthDate') && (reasons.includes('name') || reasons.includes('kana'))
 }
 
+/**
+ * 問診に記録した顧客IDの行が、この問診の人のものか（Issue #115）。
+ * 台帳への追加に失敗した番号が別の人の行になっていることがあるため、
+ * この問診から作った行か、氏名と生年月日が一致する場合だけ true。
+ */
+export function isCustomerOfQuestionnaire(
+  customer: Customer,
+  questionnaire: MatchSource & Pick<QuestionnaireData, 'submittedAt'>,
+): boolean {
+  const createdFromThis = Boolean(customer.registeredAt) && customer.registeredAt === questionnaire.submittedAt
+  return createdFromThis || isSamePerson(matchReasons(customer, questionnaire))
+}
+
+/** 記録した顧客IDが別の人の行だったときの、本人確認のメモ */
+export function takenCustomerIdNote(customerId: string): string {
+  return `記録していた顧客ID ${customerId} は別の方の情報のため、反映していません。本人確認後に反映先を選んでください。`
+}
+
 function isContactMatch(reasons: MatchReason[]): boolean {
   return reasons.includes('email') || reasons.includes('phone')
 }

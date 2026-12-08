@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, QuestionnaireFormData } from '@/types'
-import { nextCustomerId } from '@/lib/questionnaireUtils'
+import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { findReservationByQuestionnaireToken, getQrError } from '@/lib/questionnaireToken'
 import { isQuestionnaireReservationAllowed } from '@/lib/reservationStatus'
 import {
@@ -17,7 +17,9 @@ import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
 import {
   isReservationRepresentative,
+  isCustomerOfQuestionnaire,
   matchCustomer,
+  takenCustomerIdNote,
   profileChangeNote,
   reviewNote,
 } from '@/lib/customerMatching'
@@ -356,7 +358,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const customerId = match.kind === 'auto'
         ? match.customer.id
         : match.kind === 'new'
-          ? nextCustomerId(customers.map((customer) => customer.id))
+          ? nextUnusedCustomerId(customers, questionnaires)
           : undefined
       const needsReview = match.kind === 'review' || (match.kind === 'auto' && match.profileChanges.length > 0)
       const submittedAt = new Date().toISOString()
@@ -389,6 +391,17 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const linked = customers.find((customer) => customer.id === qData.customerId)
       if (!linked) {
         await store.addCustomer(newCustomerFromQuestionnaire(qData, qData.customerId))
+      } else if (
+        priorQuestionnaire?.submissionState !== 'complete' &&
+        qData.staffReviewStatus !== '確認済' &&
+        !isCustomerOfQuestionnaire(linked, qData)
+      ) {
+        // 途中で失敗した間に、記録した番号が別の人の行になっていた。その台帳は変えない（Issue #115）。
+        qData = await store.updateQuestionnaire(qData.id, {
+          customerId: '',
+          staffReviewStatus: '要対応',
+          staffReviewNotes: takenCustomerIdNote(linked.id),
+        })
       } else if (priorQuestionnaire?.submissionState !== 'complete') {
         // 初回の送信と、前回の処理が途中で止まった再送だけ台帳へ反映する。来店回数は受付時に加算する（docs/13）。
         // 完了済みの再送では台帳を変えない（スタッフが直した値を古い問診で戻さないため）。
