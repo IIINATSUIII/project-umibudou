@@ -111,9 +111,10 @@ describe('staffConfirmedCustomerUpdate（本人確認後の反映）', () => {
 })
 
 describe('同じ日の問診の新旧（Issue #119）', () => {
-  // fixture の問診は 2026-10-06T00:00:00.000Z（日本時間 9:00）に送信。同じ日の後の時刻に別の問診がある。
+  // fixture の問診は 2026-10-06T00:00:00.000Z（日本時間 9:00）に送信。同じ日（UTC・日本時間とも）の後の時刻に別の問診がある。
   const sameDayLater = { id: 'Q-LATER', customerId: 'C-0001', submittedAt: '2026-10-06T03:30:00.000Z' }
-  const sameDayEarlier = { id: 'Q-EARLIER', customerId: 'C-0001', submittedAt: '2026-10-05T23:59:59.000Z' }
+  // 同じ日の昼（日本時間 14:00）に送信された問診。sameDayLater（12:30）より後。
+  const afternoon = { ...questionnaire, submittedAt: '2026-10-06T05:00:00.000Z' }
 
   it.each([
     ['本人確認後の反映', staffConfirmedCustomerUpdate],
@@ -129,7 +130,7 @@ describe('同じ日の問診の新旧（Issue #119）', () => {
     ['本人確認後の反映', staffConfirmedCustomerUpdate],
     ['自動紐付け', autoLinkedCustomerUpdate],
   ] as const)('%s：同じ日でも、ほかの問診より後に送信された問診なら申告を反映する', (_label, update) => {
-    const delta = update(taroCustomer(), questionnaire, [sameDayEarlier])
+    const delta = update(taroCustomer(), afternoon, [sameDayLater])
     expect(delta).toMatchObject({ healthNotes: '心臓疾患', totalDives: 12, cCardType: 'OW' })
   })
 })
