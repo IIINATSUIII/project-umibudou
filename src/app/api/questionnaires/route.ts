@@ -16,6 +16,10 @@ import { isCustomerOfQuestionnaire, isReservationRepresentative, PENDING_NEW_CUS
 import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { recordCheckinVisitInLock } from '@/lib/visitCount'
+import {
+  hasQuestionnaireGuestSlot,
+  isActiveParticipantQuestionnaire,
+} from '@/lib/questionnaireCompletion'
 
 export const runtime = 'nodejs'
 
@@ -286,10 +290,66 @@ export async function PATCH(req: NextRequest) {
       }
       delta.staffCheckNote = body.staffCheckNote
     }
+    if (body.participantStatus !== undefined) {
+      if (!['active', 'cancelled', 'replaced'].includes(body.participantStatus)) {
+        return staffJson({ error: '参加者の状態が不正です' }, { status: 400 })
+      }
+      delta.participantStatus = body.participantStatus
+      delta.participantStatusUpdatedAt = new Date().toISOString()
+    }
+    if (body.participantStatusNote !== undefined) {
+      if (typeof body.participantStatusNote !== 'string' || body.participantStatusNote.length > 200) {
+        return staffJson({ error: '参加者状態のメモは200文字以内で入力してください' }, { status: 400 })
+      }
+      delta.participantStatusNote = body.participantStatusNote.trim()
+    }
+    if (body.checkinHoldReason !== undefined) {
+      if (typeof body.checkinHoldReason !== 'string' || body.checkinHoldReason.length > 200) {
+        return staffJson({ error: '保留理由は200文字以内で入力してください' }, { status: 400 })
+      }
+      const trimmed = body.checkinHoldReason.trim()
+      delta.checkinHoldReason = trimmed
+      delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
+    }
     try {
-      await store.updateQuestionnaire(body.id, delta)
-      return staffJson({ ok: true })
-    } catch {
+      if (delta.participantStatus !== undefined) {
+        return await withStoreWriteLock(async () => {
+          const existing = await store.getQuestionnaireById(body.id)
+          if (!existing) {
+            return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
+          }
+          if (existing.qrUsed && delta.participantStatus !== 'active') {
+            return staffJson(
+              { error: '受付済みの問診票は交代・一部キャンセルに変更できません' },
+              { status: 409 },
+            )
+          }
+          if (delta.participantStatus === 'active' && !isActiveParticipantQuestionnaire(existing)) {
+            const [reservations, allQuestionnaires] = await Promise.all([
+              store.getReservations(),
+              store.getQuestionnaires(),
+            ])
+            const reservation = reservations.find((r) => r.id === existing.reservationId)
+            if (reservation) {
+              const others = allQuestionnaires.filter((q) => q.id !== existing.id)
+              if (!hasQuestionnaireGuestSlot(reservation, others)) {
+                return staffJson(
+                  { error: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' },
+                  { status: 409 },
+                )
+              }
+            }
+          }
+          const updated = await store.updateQuestionnaire(body.id, delta)
+          return staffJson({ ok: true, questionnaire: updated })
+        })
+      }
+      const updated = await store.updateQuestionnaire(body.id, delta)
+      return staffJson({ ok: true, questionnaire: updated })
+    } catch (err) {
+      if (err instanceof StoreBusyError) {
+        return staffJson({ error: err.message }, { status: 503 })
+      }
       return staffJson({ error: '保存できませんでした' }, { status: 500 })
     }
   }

@@ -60,6 +60,7 @@ const RESERVATION_FIELDS: (keyof Reservation)[] = [
   'publicRequestKey',
   'cancellationPhase', 'cancelledAt', 'cancellationReason',
   'cancellationRequestStatus', 'cancellationRequestedAt', 'cancellationRequestNote', 'cancellationRequestResolvedAt',
+  'shopContactLogs',
 ]
 
 const RESERVATION_EMAIL_FIELDS: (keyof ReservationEmail)[] = [
@@ -84,6 +85,8 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'medicalCertificate', 'doctorClearance', 'staffCheckStatus', 'staffCheckNote', 'submissionState',
   'agreeRisk', 'agreeMedical', 'agreePhoto', 'consentAt', 'qrToken', 'qrExpiresAt', 'qrUsed',
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
+  'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
+  'checkinHoldReason', 'checkinHeldAt',
 ]
 
 export const CUSTOMER_FIELDS: (keyof Customer)[] = [
@@ -91,13 +94,13 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
   'visitCount', 'hasCCard', 'cCardType', 'totalDives', 'healthNotes', 'guideNotes', 'registeredAt',
   'updatedAt', 'birthDate', 'gender', 'postalCode', 'address', 'emergencyName', 'emergencyRelation',
   'emergencyPhone', 'cCardOrg', 'lastDiveDate', 'lastDivePeriod', 'dmConsent',
-  'mergedIntoCustomerId', 'mergedAt', 'mergedBy', 'visitCountReview',
+  'mergedIntoCustomerId', 'mergedAt', 'mergedBy', 'visitCountReview', 'privacyRequestLogs',
 ]
 
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt', 'checkinHeldAt',
 ])
 
 const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
@@ -266,6 +269,7 @@ function mapReservation(row: Row): Reservation {
     cancellationRequestedAt: dateTimeString(row, 'cancellation_requested_at'),
     cancellationRequestNote: optionalString(row, 'cancellation_request_note'),
     cancellationRequestResolvedAt: dateTimeString(row, 'cancellation_request_resolved_at'),
+    shopContactLogs: optionalString(row, 'shop_contact_logs'),
   }
 }
 
@@ -352,6 +356,11 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     staffCheckStatus: optionalString(row, 'staff_check_status') as QuestionnaireData['staffCheckStatus'],
     staffCheckNote: optionalString(row, 'staff_check_note'),
     submissionState: optionalString(row, 'submission_state') as QuestionnaireData['submissionState'],
+    participantStatus: (optionalString(row, 'participant_status') || undefined) as QuestionnaireData['participantStatus'],
+    participantStatusUpdatedAt: dateTimeString(row, 'participant_status_updated_at'),
+    participantStatusNote: optionalString(row, 'participant_status_note'),
+    checkinHoldReason: optionalString(row, 'checkin_hold_reason'),
+    checkinHeldAt: dateTimeString(row, 'checkin_held_at'),
   }
 }
 
@@ -389,6 +398,7 @@ function mapCustomer(row: Row): Customer {
     mergedAt: dateTimeString(row, 'merged_at'),
     mergedBy: optionalString(row, 'merged_by'),
     visitCountReview: optionalString(row, 'visit_count_review'),
+    privacyRequestLogs: optionalString(row, 'privacy_request_logs'),
   }
 }
 
@@ -1157,7 +1167,7 @@ async function submitQuestionnaire(
         ? Math.max(1, Math.floor(reservation.guestCount))
         : 1
       const countResult = await client.query(
-        'SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1',
+        "SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1 AND COALESCE(NULLIF(participant_status, ''), 'active') = 'active'",
         [reservation.id],
       )
       if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {

@@ -2,6 +2,7 @@ import { NextRequest, type NextResponse } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store } from '@/lib/dataStore'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
 
 import { getQrError } from '@/lib/questionnaireToken'
 import { RateLimitedError } from '@/lib/withRetry'
@@ -32,6 +33,18 @@ export async function GET(req: NextRequest) { const auth = await requirePermissi
       return staffJson(
         { error: 'MSG-11：該当する問診情報が見つかりません。' },
         { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
+    if (!isActiveParticipantQuestionnaire(questionnaire)) {
+      return staffJson(
+        { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' },
+        { status: 409, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
+    if (questionnaire.checkinHoldReason?.trim()) {
+      return staffJson(
+        { error: '受付保留中のためQR受付できません。保留を解除してから受付してください。' },
+        { status: 409, headers: { 'Cache-Control': 'no-store' } },
       )
     }
 
@@ -111,6 +124,20 @@ export async function POST(req: NextRequest) {
       const questionnaire = candidates.find((item) => item.qrToken === normalizedToken)
       if (!questionnaire) {
         response = staffJson({ error: '受付用QRコードが見つかりません。' }, { status: 404 })
+        return
+      }
+      if (!isActiveParticipantQuestionnaire(questionnaire)) {
+        response = staffJson(
+          { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' },
+          { status: 409 },
+        )
+        return
+      }
+      if (questionnaire.checkinHoldReason?.trim()) {
+        response = staffJson(
+          { error: '受付保留中のためQR受付できません。保留を解除してから受付してください。' },
+          { status: 409 },
+        )
         return
       }
 

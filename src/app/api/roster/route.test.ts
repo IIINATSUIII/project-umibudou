@@ -54,6 +54,8 @@ beforeEach(() => {
     emergencyRelation: '家族',
     emergencyPhone: '090-9876-5432',
     address: '沖縄県那覇市',
+    agreeRisk: true,
+    agreeMedical: true,
   } as QuestionnaireData
   memory.reservation = {
     id: 'R-0001',

@@ -4,6 +4,7 @@
  */
 import type { Customer, QuestionnaireData } from '@/types'
 import { countedReservationIds, normalizeVisitDate } from './customerLedger'
+import { mergePrivacyRequestLogs } from './privacyRequests'
 
 /** 統合済み（無効化済み）の顧客かどうか */
 export function isMergedCustomer(customer: Pick<Customer, 'mergedIntoCustomerId'>): boolean {
@@ -83,12 +84,17 @@ export function buildMergedCustomerUpdate(
   ].filter(Boolean)
   const lastVisit = visitDates.sort().pop() ?? ''
 
+  const mergedPrivacyLogs = mergePrivacyRequestLogs(
+    target.privacyRequestLogs,
+    source.privacyRequestLogs,
+  )
   const delta: Partial<Customer> = {
     visitCount,
     lastVisit,
     countedReservationIds: JSON.stringify(countedUnion),
     countedQuestionnaireIds: '[]',
     guideNotes: mergeGuideNotes(target.guideNotes, source.guideNotes, source.id),
+    ...(mergedPrivacyLogs !== undefined ? { privacyRequestLogs: mergedPrivacyLogs } : {}),
   }
 
   for (const field of COMPLEMENT_FIELDS) {

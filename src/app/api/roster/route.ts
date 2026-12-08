@@ -6,9 +6,19 @@ import { withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
 import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
+
+/** 通信断などで当日記録できなかった案件を翌日以降に復旧できる最大遡及日数（Issue #125）。 */
+const RECOVERY_MAX_DAYS = 30
+
+function daysBetweenYmd(olderYmd: string, newerYmd: string): number {
+  const older = new Date(`${olderYmd}T00:00:00Z`).getTime()
+  const newer = new Date(`${newerYmd}T00:00:00Z`).getTime()
+  return Math.floor((newer - older) / 86_400_000)
+}
 
 function ageAt(birthDate: string, date: string): number {
   const birth = new Date(`${birthDate}T00:00:00+09:00`)
@@ -35,12 +45,22 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response
 
   try {
-    const body = await req.json() as { questionnaireId?: string; qrToken?: string; method?: RosterEntry['checkInMethod'] }
+    const body = await req.json() as {
+      questionnaireId?: string
+      qrToken?: string
+      method?: RosterEntry['checkInMethod']
+      /** 通信断などで当日記録できなかった案件を翌日以降に手動復旧する場合のみ true（Issue #125） */
+      recovery?: boolean
+    }
     const questionnaireId = String(body.questionnaireId ?? '')
     if (body.method !== 'QR読取' && body.method !== '手動照合') {
       return staffJson({ error: '受付方法が不正です' }, { status: 400 })
     }
     const method = body.method
+    const recovery = body.recovery === true
+    if (recovery && method !== '手動照合') {
+      return staffJson({ error: '日付をまたぐ復旧受付は手動照合でのみ実行できます。' }, { status: 400 })
+    }
     const result = await withStoreWriteLock(async () => {
       const [questionnaires, reservations, roster] = await Promise.all([
         store.getQuestionnaires(), store.getReservations(), store.getRoster(),
@@ -52,6 +72,9 @@ export async function POST(req: NextRequest) {
         : recordCheckinVisitInLock(store, id, { questionnaires, reservations, roster: rosterAfter })
       const q = questionnaires.find((item) => item.id === questionnaireId) as QuestionnaireData | undefined
       if (!q) return { error: '問診情報が見つかりません' }
+      if (!isActiveParticipantQuestionnaire(q)) {
+        return { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' }
+      }
       const existing = roster.find((item) => item.questionnaireId === q.id)
       if (method === 'QR読取') {
         if (!body.qrToken || body.qrToken !== q.qrToken) return { error: 'QRコードが無効です' }
@@ -65,11 +88,26 @@ export async function POST(req: NextRequest) {
       if (!reservation) return { error: '予約情報が見つかりません' }
       if (!isReservationActive(reservation)) return { error: '予約情報が無効です' }
       const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
-      if (reservation.diveDate !== today) return { error: '本日の予約ではないため受付できません。' }
+      if (recovery) {
+        if (reservation.diveDate > today) {
+          return { error: '未来日の予約は復旧受付できません。' }
+        }
+        if (daysBetweenYmd(reservation.diveDate, today) > RECOVERY_MAX_DAYS) {
+          return { error: `復旧受付できる期間（過去${RECOVERY_MAX_DAYS}日以内）を超えています。` }
+        }
+      } else if (reservation.diveDate !== today) {
+        return { error: '本日の予約ではないため受付できません。' }
+      }
       if (existing) {
         if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
         // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
-        return { ok: true, entry: existing, alreadyExists: true, visit: await countVisit(q.id, roster) }
+        return { ok: true, entry: existing, alreadyExists: true, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, roster) }
+      }
+      if (q.checkinHoldReason?.trim()) {
+        return { error: '受付保留中のため名簿へ追加できません。保留を解除してから受付してください。' }
+      }
+      if (q.agreeRisk !== true || q.agreeMedical !== true) {
+        return { error: '必要な問診・同意が確認できないため受付できません。保留として対応してください。' }
       }
       // 氏名・電話の一致だけでは別人を紐付けるおそれがあるため、本人確認済みの顧客IDだけを使う。
       const customerId = hasConfirmedCustomer(q) ? q.customerId ?? '' : ''
@@ -79,18 +117,26 @@ export async function POST(req: NextRequest) {
         name: `${q.lastName} ${q.firstName}`, nameKana: `${q.lastNameKana} ${q.firstNameKana}`, birthDate: q.birthDate,
         age: ageAt(q.birthDate, reservation.diveDate), gender: q.gender, address: q.address, phone: q.phone,
         emergencyContact: `${q.emergencyName}（${q.emergencyRelation}）`, emergencyPhone: q.emergencyPhone,
-        course: reservation.courseName, staffName: reservation.staffName || '', checkedInAt: new Date().toISOString(), checkInMethod: method,
+        course: reservation.courseName, staffName: reservation.staffName || '', checkedInAt: new Date().toISOString(),
+        checkInMethod: recovery ? '手動復旧' : method,
       }
       const savedEntry = await store.addRoster(entry)
       // 手動照合でも名簿に追加された問診は再受付不可とする。
       if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
       const saved = savedEntry ?? entry
-      return { ok: true, entry: saved, visit: await countVisit(q.id, [...roster, saved]) }
+      return { ok: true, entry: saved, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, [...roster, saved]) }
     })
     if (result.error) {
       const errorMessage = result.error
-      const status = errorMessage.includes('MSG-22') || errorMessage.includes('本日の予約')
-        ? 409
+      const status =
+        errorMessage.includes('MSG-22') ||
+        errorMessage.includes('本日の予約') ||
+        errorMessage.includes('未来日の予約') ||
+        errorMessage.includes('復旧受付できる期間') ||
+        errorMessage.includes('受付保留中') ||
+        errorMessage.includes('必要な問診・同意') ||
+        errorMessage.includes('枠外となっているため受付できません')
+          ? 409
         : errorMessage.includes('問診情報') || errorMessage.includes('予約情報')
           ? 404
           : 400

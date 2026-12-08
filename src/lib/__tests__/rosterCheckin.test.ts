@@ -84,6 +84,8 @@ beforeEach(() => {
     qrToken,
     qrExpiresAt: '2026-10-06T15:00:00.000Z',
     qrUsed: false,
+    agreeRisk: true,
+    agreeMedical: true,
   } as QuestionnaireData]
   memory.reservations = [{
     id: 'R-1', diveDate: '2026-10-06', status: 'STS-03', courseName: '体験ダイビング', staffName: 'スタッフ',
