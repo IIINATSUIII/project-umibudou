@@ -92,7 +92,7 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   if (text.startsWith('SELECT customers.*') && text.includes('normalize(btrim(birth_date), NFKC)')) {
     if (!text.includes('FOR UPDATE')) throw new Error('candidate customers must be row-locked')
     // SQLの絞り込み条件（メール・電話番号の下9桁・生年月日）を同じ意味でなぞる。
-    for (const condition of ["lower(btrim(email)) = $1", "'[^0-9]', '', 'g'), 9) = right($2, 9)", String.raw`'\1-\2-\3'`]) {
+    for (const condition of [String.raw`lower(btrim(normalize(email, NFKC), E' \t\r\n\f')) = $1`, "'[^0-9]', '', 'g'), 9) = right($2, 9)", String.raw`'\1-\2-\3'`]) {
       if (!text.includes(condition)) throw new Error(`candidate SQL lost a condition: ${condition}`)
     }
     const [email, phone, birthDate] = values as string[]
@@ -103,7 +103,7 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
     }
     db.locks.push('customer')
     return result(db.customers.filter((row) =>
-      (email !== '' && String(row.email ?? '').trim().toLowerCase() === email) ||
+      (email !== '' && String(row.email ?? '').normalize('NFKC').replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '').toLowerCase() === email) ||
       (phone !== '' && digits(row.phone).slice(-9) === phone.slice(-9)) ||
       (birthDate !== '' && loose(row.birth_date) === birthDate)
     ).map(customerRow))
@@ -284,6 +284,19 @@ describe('PostgreSQL保存方式：公開問診の名寄せ', () => {
     expect(await registerQuestionnaireAsNewCustomer(questionnaire.id))
       .toEqual({ status: 'customer_conflict', customerId: 'C-0001' })
     expect(db.customers).toHaveLength(1)
+  })
+
+  it.each([
+    ['全角', 'ｔａｒｏ＠ｅｘａｍｐｌｅ．ｃｏｍ'],
+    ['全角の大文字と前後の全角空白', '　ＴＡＲＯ＠Ｅｘａｍｐｌｅ．ｃｏｍ　'],
+    ['末尾のタブと改行', 'taro@example.com\t\r\n'],
+  ])('台帳のメールの表記が違っても（%s）候補に残り、二重登録しない（Issue #118）', async (_, email) => {
+    // 電話番号は違い、生年月日は未登録。候補に残る手がかりはメールだけ
+    seed([taroCustomer({ email, phone: '08000000000', birthDate: '' })])
+    const { questionnaire } = await submitted()
+
+    expect(db.customers).toHaveLength(1)
+    expect(questionnaire.staffReviewNotes).toContain('C-0001')
   })
 
   it('台帳の生年月日が「1990/1/1」でも、メール・電話が変わったリピーターを候補として見つける', async () => {
