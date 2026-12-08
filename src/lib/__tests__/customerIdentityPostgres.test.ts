@@ -272,7 +272,18 @@ describe('PostgreSQL保存方式：公開問診の名寄せ', () => {
     expect((await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0009')).status).toBe('resolved')
     expect([customer('C-0001').visit_count, customer('C-0009').visit_count]).toEqual([3, 1])
     expect(db.reservations[0].customer_id).toBe('C-0009')
-    expect((await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0001')).status).toBe('customer_conflict')
+    expect(await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0001'))
+      .toEqual({ status: 'customer_conflict', customerId: 'C-0009' })
+  })
+
+  it('紐付け済みの問診を新規顧客にしようとすると、紐付け先の顧客IDを返す（Issue #112）', async () => {
+    seed([taroCustomer({ address: '沖縄県那覇市の旧住所' })])
+    const { questionnaire } = await submitted()
+    expect(questionnaire).toMatchObject({ customerId: 'C-0001', staffReviewStatus: '要対応' })
+
+    expect(await registerQuestionnaireAsNewCustomer(questionnaire.id))
+      .toEqual({ status: 'customer_conflict', customerId: 'C-0001' })
+    expect(db.customers).toHaveLength(1)
   })
 
   it('台帳の生年月日が「1990/1/1」でも、メール・電話が変わったリピーターを候補として見つける', async () => {

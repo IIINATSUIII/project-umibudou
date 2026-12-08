@@ -1171,7 +1171,9 @@ export async function resolveQuestionnaireForCustomer(
     const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
     if (!questionnaireResult.rows[0]) return { status: 'not_found' }
     const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
-    if (questionnaire.customerId && questionnaire.customerId !== customerId) return { status: 'customer_conflict' }
+    if (questionnaire.customerId && questionnaire.customerId !== customerId) {
+      return { status: 'customer_conflict', customerId: questionnaire.customerId }
+    }
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
       return { status: 'resolved', questionnaire }
     }
@@ -1221,7 +1223,7 @@ export async function registerQuestionnaireAsNewCustomer(
     if (!questionnaireResult.rows[0]) return { status: 'not_found' }
     const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
-    if (questionnaire.customerId) return { status: 'customer_conflict' }
+    if (questionnaire.customerId) return { status: 'customer_conflict', customerId: questionnaire.customerId }
 
     // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
     await lockReservationRow(client, questionnaire.reservationId)

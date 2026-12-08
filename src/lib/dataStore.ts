@@ -35,7 +35,8 @@ export type QuestionnaireResolutionResult =
   | { status: 'not_found' }
   | { status: 'not_pending' }
   | { status: 'customer_not_found' }
-  | { status: 'customer_conflict' }
+  /** customerId は、問診がすでに紐付いている顧客 */
+  | { status: 'customer_conflict'; customerId: string }
 
 export type QuestionnaireReassignTarget =
   | { customerId: string }

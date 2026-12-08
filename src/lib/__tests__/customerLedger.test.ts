@@ -44,6 +44,12 @@ describe('autoLinkedCustomerUpdate（自動紐付け）', () => {
     expect(delta).toMatchObject({ address: '沖縄県恩納村', emergencyRelation: '家族' })
   })
 
+  it('台帳の性別が「未入力」（undisclosed）なら問診の回答で補完し、入力済みなら上書きしない（Issue #112）', () => {
+    const answered = { ...questionnaire, gender: 'female' as const }
+    expect(autoLinkedCustomerUpdate(taroCustomer({ gender: 'undisclosed' }), answered)).toMatchObject({ gender: 'female' })
+    expect(autoLinkedCustomerUpdate(taroCustomer({ gender: 'male' }), answered)).not.toHaveProperty('gender')
+  })
+
   it('問診では来店回数・最終来店日・処理済み予約IDを変えない（受付時に加算。Issue #96）', () => {
     for (const delta of [
       autoLinkedCustomerUpdate(taroCustomer(), questionnaire),

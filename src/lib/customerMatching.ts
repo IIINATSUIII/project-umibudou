@@ -264,6 +264,16 @@ export function autoLinkNote(customerId: string): string {
 }
 
 /**
+ * 予約名の比べ方の候補：そのままの形と、末尾の敬称（様・さま・殿）を除いた形（Issue #112）。
+ * 敬称と同じ文字で終わる本名もあるため、そのままの形も残す。
+ */
+function guestNameVariants(guestName: unknown): string[] {
+  const name = text(guestName).normalize('NFKC')
+  const withoutHonorific = name.replace(/(様|さま|殿)$/, '')
+  return withoutHonorific === name ? [name] : [name, withoutHonorific]
+}
+
+/**
  * 問診の回答者が予約の代表者本人か（Issue #94）。
  * 予約の連絡先（メールか電話）と氏名（漢字かカナ）の両方が一致したときだけ代表者とみなす。
  */
@@ -275,9 +285,8 @@ export function isReservationRepresentative(
     sameNonEmpty(normalizeEmail(reservation.guestEmail), normalizeEmail(source.email)) ||
     sameNonEmpty(normalizePhoneNumber(reservation.guestPhone), normalizePhoneNumber(source.phone))
   if (!contact) return false
-  const guestName = normalizeName(reservation.guestName)
-  return (
-    sameNonEmpty(guestName, normalizeName(source.lastName, source.firstName)) ||
-    sameNonEmpty(normalizeKana(reservation.guestName), normalizeKana(source.lastNameKana, source.firstNameKana))
-  )
+  const name = normalizeName(source.lastName, source.firstName)
+  const kana = normalizeKana(source.lastNameKana, source.firstNameKana)
+  return guestNameVariants(reservation.guestName).some((guestName) =>
+    sameNonEmpty(normalizeName(guestName), name) || sameNonEmpty(normalizeKana(guestName), kana))
 }

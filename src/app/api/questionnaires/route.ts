@@ -344,7 +344,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
         return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
       }
       if (result.status === 'customer_conflict') {
-        return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+        return staffJson({ error: alreadyLinkedMessage(result.customerId) }, { status: 409 })
       }
       return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
     }
