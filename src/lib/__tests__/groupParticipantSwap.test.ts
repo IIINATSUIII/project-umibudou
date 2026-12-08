@@ -11,7 +11,12 @@ import { buildReservationProgress } from '../reservationProgress'
 const { storeMock, authMock } = vi.hoisted(() => ({
   storeMock: {
     getQuestionnaireById: vi.fn(),
+    getQuestionnaires: vi.fn(),
+    getReservations: vi.fn(),
+    getRoster: vi.fn(),
+    searchQuestionnaires: vi.fn(),
     updateQuestionnaire: vi.fn(),
+    addRoster: vi.fn(),
   },
   authMock: {
     requirePermission: vi.fn(),
@@ -30,6 +35,9 @@ vi.mock('@/lib/staffAuth', () => ({
 }))
 
 import { PATCH } from '@/app/api/questionnaires/route'
+import { GET as getCheckin, POST as postCheckin } from '@/app/api/questionnaires/checkin/route'
+import { POST as postRoster } from '@/app/api/roster/route'
+import { POST as postPublicCheckinQr } from '@/app/api/public/checkin-qr/route'
 
 function makeReservation(overrides: Partial<Reservation> = {}): Reservation {
   return {
@@ -196,5 +204,90 @@ describe('複数人予約の参加者交代・一部キャンセル (#122)', () 
     })
     const res = await PATCH(req)
     expect(res.status).toBe(400)
+  })
+
+  it('枠がいっぱい（2/2）の予約で枠外問診を active に戻そうとすると 409 で拒否される', async () => {
+    const reservation = makeReservation({ guestCount: 2 })
+    const q1 = makeQuestionnaire({ id: 'Q-1' })
+    const q2Replaced = makeQuestionnaire({ id: 'Q-2', participantStatus: 'replaced' })
+    const q3 = makeQuestionnaire({ id: 'Q-3' })
+    storeMock.getQuestionnaireById.mockResolvedValue(q2Replaced)
+    storeMock.getReservations.mockResolvedValue([reservation])
+    storeMock.getQuestionnaires.mockResolvedValue([q1, q2Replaced, q3])
+
+    const req = new NextRequest('http://localhost/api/questionnaires', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'Q-2', participantStatus: 'active' }),
+    })
+    const res = await PATCH(req)
+    expect(res.status).toBe(409)
+    expect(storeMock.updateQuestionnaire).not.toHaveBeenCalled()
+  })
+
+  it('枠外（cancelled / replaced）にした参加者の QR は checkin・名簿追加で 409 拒否され、公開QR一覧からも除外される', async () => {
+    const token = 'qr-token-excluded-participant-0001'
+    const resToken = 'reservation-token-for-group-swap-0001'
+    const reservation = makeReservation({
+      guestCount: 2,
+      status: 'STS-03',
+      questionnaireToken: resToken,
+      questionnaireTokenExpiresAt: '2099-12-31T00:00:00.000Z',
+    })
+    const qActive = makeQuestionnaire({
+      id: 'Q-1',
+      qrToken: 'qr-token-active-participant-0001',
+      qrExpiresAt: '2099-12-31T00:00:00.000Z',
+    })
+    const qCancelled = makeQuestionnaire({
+      id: 'Q-2',
+      lastName: '除外',
+      firstName: '二郎',
+      participantStatus: 'cancelled',
+      qrToken: token,
+      qrExpiresAt: '2099-12-31T00:00:00.000Z',
+    })
+
+    storeMock.searchQuestionnaires.mockResolvedValue([qCancelled])
+    storeMock.getReservations.mockResolvedValue([reservation])
+    storeMock.getQuestionnaires.mockResolvedValue([qActive, qCancelled])
+    storeMock.getRoster.mockResolvedValue([])
+
+    const checkinGet = await getCheckin(
+      new NextRequest(`http://localhost/api/questionnaires/checkin?token=${token}`),
+    )
+    expect(checkinGet.status).toBe(409)
+
+    const checkinPost = await postCheckin(
+      new NextRequest('http://localhost/api/questionnaires/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      }),
+    )
+    expect(checkinPost.status).toBe(409)
+
+    const rosterPost = await postRoster(
+      new NextRequest('http://localhost/api/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionnaireId: 'Q-2', method: '手動照合' }),
+      }),
+    )
+    expect(rosterPost.status).toBe(409)
+    expect(storeMock.addRoster).not.toHaveBeenCalled()
+
+    const publicQrRes = await postPublicCheckinQr(
+      new NextRequest('http://localhost/api/public/checkin-qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reservationId: reservation.id, reservationToken: resToken }),
+      }),
+    )
+    expect(publicQrRes.status).toBe(200)
+    const publicQrBody = await publicQrRes.json()
+    expect(publicQrBody.participants).toHaveLength(1)
+    expect(publicQrBody.participants[0].name).toBe('参加 一郎')
+    expect(publicQrBody.incompleteCount).toBe(1)
   })
 })

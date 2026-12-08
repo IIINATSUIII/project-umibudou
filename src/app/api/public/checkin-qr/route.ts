@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
 
 function matchesToken(provided: string, expected: string): boolean {
   const providedBytes = Buffer.from(provided)
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     }
 
     const questionnaires = (await store.getQuestionnaires())
-      .filter((item) => item.reservationId === reservation.id)
+      .filter((item) => item.reservationId === reservation.id && isActiveParticipantQuestionnaire(item))
     const participants = questionnaires.map((item) => {
       const expiresAt = item.qrExpiresAt
       const expiry = expiresAt ? new Date(expiresAt).getTime() : Number.NaN

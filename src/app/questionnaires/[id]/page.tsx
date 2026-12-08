@@ -91,10 +91,11 @@ function QuestionnaireDetail() {
     setParticipantSaving(true)
     setParticipantMessage('')
     try {
+      const noteToSend = nextStatus === 'active' ? '' : participantNote
       const updated = await updateQuestionnaireParticipantStatus(
         questionnaire.id,
         nextStatus,
-        participantNote,
+        noteToSend,
       )
       setQuestionnaire(updated)
       setParticipantNote(updated.participantStatusNote ?? '')
@@ -105,6 +106,32 @@ function QuestionnaireDetail() {
       )
     } catch (err) {
       setParticipantMessage(err instanceof ApiRequestError ? err.message : '参加者状態の更新に失敗しました。')
+    } finally {
+      setParticipantSaving(false)
+    }
+  }
+
+  async function handleSaveParticipantNoteOnly() {
+    if (!questionnaire) return
+    setParticipantSaving(true)
+    setParticipantMessage('')
+    try {
+      const res = await fetch('/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: questionnaire.id, participantStatusNote: participantNote }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new ApiRequestError(body?.error || 'メモの保存に失敗しました', res.status)
+      }
+      if (body.questionnaire) {
+        setQuestionnaire(body.questionnaire as QuestionnaireData)
+        setParticipantNote((body.questionnaire as QuestionnaireData).participantStatusNote ?? '')
+      }
+      setParticipantMessage('メモを保存しました。')
+    } catch (err) {
+      setParticipantMessage(err instanceof ApiRequestError ? err.message : 'メモの保存に失敗しました。')
     } finally {
       setParticipantSaving(false)
     }
@@ -168,14 +195,24 @@ function QuestionnaireDetail() {
                     <p className="text-xs text-gray-500">
                       提出済みの問診・同意記録を残したまま提出枠から外すと、同じ予約人数のまま交代者が問診を提出できます。
                     </p>
-                    <input
-                      type="text"
-                      value={participantNote}
-                      onChange={(e) => setParticipantNote(e.target.value)}
-                      maxLength={200}
-                      placeholder="メモ（例: 同伴者交代、1名のみキャンセル）"
-                      className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-ocean-500"
-                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={participantNote}
+                        onChange={(e) => setParticipantNote(e.target.value)}
+                        maxLength={200}
+                        placeholder="メモ（例: 同伴者交代、1名のみキャンセル）"
+                        className="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-ocean-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={participantSaving}
+                        onClick={() => void handleSaveParticipantNoteOnly()}
+                        className="text-xs px-2.5 py-1.5 rounded border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50 shrink-0"
+                      >
+                        メモ保存
+                      </button>
+                    </div>
                     {questionnaire.qrUsed ? (
                       <p className="text-xs text-gray-500">受付済みの問診票は交代・一部キャンセルに変更できません。</p>
                     ) : (

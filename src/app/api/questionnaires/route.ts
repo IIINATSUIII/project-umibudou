@@ -16,6 +16,10 @@ import { isCustomerOfQuestionnaire, isReservationRepresentative, PENDING_NEW_CUS
 import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { recordCheckinVisitInLock } from '@/lib/visitCount'
+import {
+  hasQuestionnaireGuestSlot,
+  isActiveParticipantQuestionnaire,
+} from '@/lib/questionnaireCompletion'
 
 export const runtime = 'nodejs'
 
@@ -290,16 +294,6 @@ export async function PATCH(req: NextRequest) {
       if (!['active', 'cancelled', 'replaced'].includes(body.participantStatus)) {
         return staffJson({ error: '参加者の状態が不正です' }, { status: 400 })
       }
-      const existing = await store.getQuestionnaireById(body.id)
-      if (!existing) {
-        return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
-      }
-      if (existing.qrUsed && body.participantStatus !== 'active') {
-        return staffJson(
-          { error: '受付済みの問診票は交代・一部キャンセルに変更できません' },
-          { status: 409 },
-        )
-      }
       delta.participantStatus = body.participantStatus
       delta.participantStatusUpdatedAt = new Date().toISOString()
     }
@@ -310,9 +304,44 @@ export async function PATCH(req: NextRequest) {
       delta.participantStatusNote = body.participantStatusNote.trim()
     }
     try {
+      if (delta.participantStatus !== undefined) {
+        return await withStoreWriteLock(async () => {
+          const existing = await store.getQuestionnaireById(body.id)
+          if (!existing) {
+            return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
+          }
+          if (existing.qrUsed && delta.participantStatus !== 'active') {
+            return staffJson(
+              { error: '受付済みの問診票は交代・一部キャンセルに変更できません' },
+              { status: 409 },
+            )
+          }
+          if (delta.participantStatus === 'active' && !isActiveParticipantQuestionnaire(existing)) {
+            const [reservations, allQuestionnaires] = await Promise.all([
+              store.getReservations(),
+              store.getQuestionnaires(),
+            ])
+            const reservation = reservations.find((r) => r.id === existing.reservationId)
+            if (reservation) {
+              const others = allQuestionnaires.filter((q) => q.id !== existing.id)
+              if (!hasQuestionnaireGuestSlot(reservation, others)) {
+                return staffJson(
+                  { error: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' },
+                  { status: 409 },
+                )
+              }
+            }
+          }
+          const updated = await store.updateQuestionnaire(body.id, delta)
+          return staffJson({ ok: true, questionnaire: updated })
+        })
+      }
       const updated = await store.updateQuestionnaire(body.id, delta)
       return staffJson({ ok: true, questionnaire: updated })
-    } catch {
+    } catch (err) {
+      if (err instanceof StoreBusyError) {
+        return staffJson({ error: err.message }, { status: 503 })
+      }
       return staffJson({ error: '保存できませんでした' }, { status: 500 })
     }
   }
