@@ -26,6 +26,7 @@ import {
   newCustomerFromQuestionnaire,
 } from '@/lib/customerLedger'
 import { nextUpdatedAt } from '@/lib/updateVersion'
+import { MAX_COMPLETED_SUBMISSIONS, SUBMISSION_IDS_HEADER } from '@/lib/questionnaireCompletedSubmission'
 
 export const runtime = 'nodejs'
 
@@ -42,6 +43,15 @@ const LAST_DIVE_OPTIONS = ['1ヶ月以内', '半年以内', '1年以内', '1年�
 const SUBMISSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export const dynamic = 'force-dynamic'
+
+/** Valid submission IDs from the request header, in the order the device sent them. */
+function submissionIdsFromHeader(req: NextRequest): string[] {
+  return (req.headers.get(SUBMISSION_IDS_HEADER) ?? '')
+    .split(',')
+    .slice(0, MAX_COMPLETED_SUBMISSIONS)
+    .map((value) => value.trim())
+    .filter((value) => SUBMISSION_ID_PATTERN.test(value))
+}
 
 function successPayload(questionnaire: QuestionnaireData) {
   return {
@@ -96,6 +106,8 @@ export async function POST(req: NextRequest) {
  * The access token is shared within a group, so it only reveals whether every guest
  * has submitted. The reception QR and name are returned only to the submitter who
  * presents the submission ID of their own completed questionnaire (Issue #111).
+ * Submission IDs are sent in a header, not the URL, so they stay out of access logs.
+ * A device may send several IDs (newest first); IDs of other reservations never match.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -112,20 +124,20 @@ export async function GET(req: NextRequest) {
     }
     const questionnaires = await store.getQuestionnaires()
     const submitted = hasAllGuestQuestionnaires(reservation, questionnaires)
-    const submissionId = req.nextUrl.searchParams.get('submissionId')?.trim() || ''
-    const ownQuestionnaire = SUBMISSION_ID_PATTERN.test(submissionId)
-      ? completedQuestionnairesForReservation(reservation, questionnaires)
-          .find((questionnaire) => questionnaire.submissionId === submissionId)
-      : undefined
+    const completed = completedQuestionnairesForReservation(reservation, questionnaires)
+    const ownQuestionnaire = submissionIdsFromHeader(req)
+      .map((submissionId) => completed.find((questionnaire) => questionnaire.submissionId === submissionId))
+      .find((questionnaire) => questionnaire !== undefined)
     if (ownQuestionnaire && getQrError(ownQuestionnaire)) {
       return NextResponse.json(
-        { error: '受付QRが使用済みまたは期限切れです' },
+        // 端末が使えなくなった送信IDだけを消せるよう、送られてきた送信IDを返す。
+        { error: '受付QRが使用済みまたは期限切れです', submissionId: ownQuestionnaire.submissionId },
         { status: 410, headers: { 'Cache-Control': 'no-store' } },
       )
     }
     return NextResponse.json(
       ownQuestionnaire
-        ? { ...successPayload(ownQuestionnaire), submitted }
+        ? { ...successPayload(ownQuestionnaire), submissionId: ownQuestionnaire.submissionId, submitted }
         : { submitted },
       { headers: { 'Cache-Control': 'no-store' } },
     )

@@ -1,16 +1,20 @@
 /**
  * 問診票の完了画面で、受付QRを再表示するための送信IDを端末に残す処理（Issue #111）。
- * 共有端末で次の参加者に前の参加者の受付QRを出さないことを確認する。
+ * 共有端末で次の参加者に前の参加者の受付QRを出さないこと、問診URLの再発行後も
+ * 送信IDが残ること、旧形式（問診URLごとの1件）から移行できることを確認する。
  */
 import { describe, expect, it } from 'vitest'
 import {
-  completedSubmissionKey,
-  readCompletedSubmission,
-  writeCompletedSubmission,
+  MAX_COMPLETED_SUBMISSIONS,
+  forgetCompletedSubmission,
+  legacyCompletedSubmissionKey,
+  readCompletedSubmissions,
+  rememberCompletedSubmission,
 } from '../questionnaireCompletedSubmission'
 
-const aliceId = '00000000-0000-4000-8000-00000000a11c'
-const bobId = '00000000-0000-4000-8000-000000000b0b'
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const aliceId = id(1)
+const bobId = id(2)
 
 function memoryStorage() {
   const values = new Map<string, string>()
@@ -27,64 +31,92 @@ const broken = () => {
 }
 
 describe('completed submission storage', () => {
-  it('keys the saved ID by the questionnaire access token', () => {
-    expect(completedSubmissionKey('token-a')).toBe('questionnaire-completed-submission:token-a')
-    expect(completedSubmissionKey('token-a')).not.toBe(completedSubmissionKey('token-b'))
-  })
-
   it('reads back the ID saved after a successful submission', () => {
     const { storage } = memoryStorage()
-    const key = completedSubmissionKey('token-a')
 
-    writeCompletedSubmission(key, aliceId, storage)
+    rememberCompletedSubmission(aliceId, storage)
 
-    expect(readCompletedSubmission(key, storage)).toBe(aliceId)
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([aliceId])
   })
 
-  it('removes the ID when an empty value is written', () => {
-    const { storage, values } = memoryStorage()
-    const key = completedSubmissionKey('token-a')
-    writeCompletedSubmission(key, aliceId, storage)
+  it('keeps the saved ID when the questionnaire URL is reissued', () => {
+    const { storage } = memoryStorage()
+    rememberCompletedSubmission(aliceId, storage)
 
-    writeCompletedSubmission(key, '', storage)
-
-    expect(values.has(key)).toBe(false)
-    expect(readCompletedSubmission(key, storage)).toBe('')
+    expect(readCompletedSubmissions('reissued-token', storage)).toEqual([aliceId])
   })
 
   it('does not show the previous participant QR on a shared device', () => {
     const { storage } = memoryStorage()
-    const key = completedSubmissionKey('token-a')
 
-    // 1人目の送信成功 → 次の参加者の入力開始 → 2人目の送信成功
-    writeCompletedSubmission(key, aliceId, storage)
-    writeCompletedSubmission(key, '', storage)
-    expect(readCompletedSubmission(key, storage)).toBe('')
-    writeCompletedSubmission(key, bobId, storage)
+    // 1人目の送信成功 → 次の参加者の入力開始（表示中の送信IDを消す） → 2人目の送信成功
+    rememberCompletedSubmission(aliceId, storage)
+    forgetCompletedSubmission(aliceId, storage)
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([])
+    rememberCompletedSubmission(bobId, storage)
 
-    expect(readCompletedSubmission(key, storage)).toBe(bobId)
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([bobId])
   })
 
-  it('keeps IDs for different questionnaire URLs apart', () => {
+  it('forgets only the given ID', () => {
     const { storage } = memoryStorage()
-    writeCompletedSubmission(completedSubmissionKey('token-a'), aliceId, storage)
+    rememberCompletedSubmission(aliceId, storage)
+    rememberCompletedSubmission(bobId, storage)
 
-    expect(readCompletedSubmission(completedSubmissionKey('token-b'), storage)).toBe('')
+    forgetCompletedSubmission(aliceId, storage)
+
+    expect(readCompletedSubmissions(undefined, storage)).toEqual([bobId])
   })
 
-  it.each(['', 'not-a-uuid', 'qr-reception-token', `${aliceId}x`])('ignores a saved value that is not a submission ID: %j', (saved) => {
-    const { storage, values } = memoryStorage()
-    const key = completedSubmissionKey('token-a')
-    values.set(key, saved)
+  it('keeps the newest IDs first without duplicates, up to the limit', () => {
+    const { storage } = memoryStorage()
+    for (let n = 1; n <= MAX_COMPLETED_SUBMISSIONS + 2; n += 1) rememberCompletedSubmission(id(n), storage)
+    rememberCompletedSubmission(id(MAX_COMPLETED_SUBMISSIONS), storage)
 
-    expect(readCompletedSubmission(key, storage)).toBe('')
+    const saved = readCompletedSubmissions(undefined, storage)
+
+    expect(saved).toHaveLength(MAX_COMPLETED_SUBMISSIONS)
+    expect(saved[0]).toBe(id(MAX_COMPLETED_SUBMISSIONS))
+    expect(new Set(saved).size).toBe(saved.length)
+    expect(saved).not.toContain(id(1))
+  })
+
+  it('moves the legacy per-URL ID into the device-wide list', () => {
+    const { storage, values } = memoryStorage()
+    rememberCompletedSubmission(bobId, storage)
+    values.set(legacyCompletedSubmissionKey('token-a'), aliceId)
+
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([bobId, aliceId])
+    expect(values.has(legacyCompletedSubmissionKey('token-a'))).toBe(false)
+    expect(readCompletedSubmissions('reissued-token', storage)).toEqual([bobId, aliceId])
+  })
+
+  it('drops a malformed legacy value', () => {
+    const { storage, values } = memoryStorage()
+    values.set(legacyCompletedSubmissionKey('token-a'), 'qr-reception-token')
+
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([])
+    expect(values.has(legacyCompletedSubmissionKey('token-a'))).toBe(false)
+  })
+
+  it.each(['not json', '{"id":1}', '["not-a-uuid", 3, null]'])('ignores a saved list that is not submission IDs: %j', (saved) => {
+    const { storage, values } = memoryStorage()
+    values.set('questionnaire-completed-submissions', saved)
+
+    expect(readCompletedSubmissions('token-a', storage)).toEqual([])
+  })
+
+  it('does not save a value that is not a submission ID', () => {
+    const { storage, values } = memoryStorage()
+
+    rememberCompletedSubmission('qr-reception-token', storage)
+
+    expect(values.size).toBe(0)
   })
 
   it('does not throw when browser storage is unavailable', () => {
-    const key = completedSubmissionKey('token-a')
-
-    expect(readCompletedSubmission(key, broken)).toBe('')
-    expect(() => writeCompletedSubmission(key, aliceId, broken)).not.toThrow()
-    expect(() => writeCompletedSubmission(key, '', broken)).not.toThrow()
+    expect(readCompletedSubmissions('token-a', broken)).toEqual([])
+    expect(() => rememberCompletedSubmission(aliceId, broken)).not.toThrow()
+    expect(() => forgetCompletedSubmission(aliceId, broken)).not.toThrow()
   })
 })

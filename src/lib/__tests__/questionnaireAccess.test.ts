@@ -80,9 +80,10 @@ const request = (body: unknown) => new NextRequest('http://localhost/api/public/
   body: JSON.stringify({ ...validForm, ...(body as Record<string, unknown>) }),
   headers: { 'Content-Type': 'application/json' },
 })
-const read = (value: string, ownSubmissionId?: string) => GET(new NextRequest(
-  'http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(value) +
-  (ownSubmissionId === undefined ? '' : '&submissionId=' + encodeURIComponent(ownSubmissionId)),
+/** 状態確認GET。送信IDは端末と同じくヘッダーで送る（カンマ区切り・新しい順）。 */
+const read = (value: string, ownSubmissionIds?: string) => GET(new NextRequest(
+  'http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(value),
+  ownSubmissionIds === undefined ? undefined : { headers: { 'x-submission-ids': ownSubmissionIds } },
 ))
 const staffRequest = (body: unknown) => new NextRequest('http://localhost/api/reservations/questionnaire-url', {
   method: 'POST', body: JSON.stringify(body),
@@ -283,8 +284,45 @@ describe('status GET with a group-shared questionnaire URL (Issue #111)', () => 
   it('returns 410 only to the submitter whose own QR is used or expired', async () => {
     memory.qs[0].qrUsed = true
 
-    expect((await read(token, aliceId)).status).toBe(410)
+    const expired = await read(token, aliceId)
+    expect(expired.status).toBe(410)
+    // 端末が使えなくなった送信IDだけを消せるよう、送られてきた送信IDを返す
+    expect(await expired.json()).toMatchObject({ submissionId: aliceId })
     expect(await (await read(token, bobId)).json()).toMatchObject({ qrToken: 'qr-M-2' })
+  })
+
+  it('echoes the matched submission ID so the device can forget it for the next participant', async () => {
+    expect(await (await read(token, aliceId)).json()).toMatchObject({ submissionId: aliceId, questionnaireId: 'M-1' })
+  })
+
+  it('does not accept the submission ID from the URL, keeping it out of access logs', async () => {
+    const response = await GET(new NextRequest(
+      'http://localhost/api/public/questionnaires?accessToken=' + encodeURIComponent(token) + '&submissionId=' + aliceId,
+    ))
+
+    expect(await response.json()).toEqual({ submitted: true })
+  })
+
+  it('matches the first own ID in device order and skips IDs of other reservations', async () => {
+    const otherReservationId = '00000000-0000-4000-8000-000000000c0c'
+    memory.qs.push({ ...complete('M-3', otherReservationId, '他予約', '2026-10-05T12:00:00.000Z'), reservationId: 'R-2' })
+
+    expect(await (await read(token, `${otherReservationId}, not-a-uuid ,${bobId},${aliceId}`)).json())
+      .toMatchObject({ questionnaireId: 'M-2', qrToken: 'qr-M-2' })
+  })
+
+  it('considers at most five submission IDs', async () => {
+    const unknown = Array.from({ length: 5 }, (_, n) => `00000000-0000-4000-8000-0000000ff${String(n).padStart(3, '0')}`)
+
+    expect(await (await read(token, [...unknown, aliceId].join(','))).json()).toEqual({ submitted: true })
+    expect(await (await read(token, [...unknown.slice(0, 4), aliceId].join(','))).json()).toMatchObject({ qrToken: 'qr-M-1' })
+  })
+
+  it('restores the own QR through a reissued questionnaire URL', async () => {
+    const result = await (await issue(staffRequest({ id: 'R-1', reissue: true }))).json()
+
+    expect((await read(token, aliceId)).status).toBe(404)
+    expect(await (await read(result.questionnaireToken, aliceId)).json()).toMatchObject({ questionnaireId: 'M-1', qrToken: 'qr-M-1' })
   })
 })
 it('reissue and revocation invalidate the old input credential without mutating consent or reception QR', async () => {

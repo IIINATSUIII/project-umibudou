@@ -23,9 +23,10 @@ import {
   validateQuestionnaireExperience,
 } from '@/lib/questionnaireExperience'
 import {
-  completedSubmissionKey,
-  readCompletedSubmission,
-  writeCompletedSubmission,
+  SUBMISSION_IDS_HEADER,
+  forgetCompletedSubmission,
+  readCompletedSubmissions,
+  rememberCompletedSubmission,
 } from '@/lib/questionnaireCompletedSubmission'
 
 type HealthKey =
@@ -159,7 +160,8 @@ export default function QuestionnairePage() {
   const initializedFor = useRef('')
   const submissionStorageKey = `questionnaire-submission:${id}`
   const pendingStorageKey = `questionnaire-pending-submissions:${id}`
-  const completedStorageKey = completedSubmissionKey(id)
+  // 完了画面に表示中の受付QRの送信ID。次の参加者の入力を始める時に端末から消す。
+  const [shownSubmissionId, setShownSubmissionId] = useState('')
   const [allSubmitted, setAllSubmitted] = useState(false)
   const [submissionId, setSubmissionId] = useState('')
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
@@ -280,12 +282,17 @@ export default function QuestionnairePage() {
     let active = true
     setCheckingAccess(true)
     setAccessError('')
-    const ownSubmissionId = readCompletedSubmission(completedStorageKey)
-    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id) +
-      (ownSubmissionId ? '&submissionId=' + encodeURIComponent(ownSubmissionId) : ''))
+    // 送信IDはURLに載せずヘッダーで送る。問診URLの再発行後も端末に残した送信IDで照合できる。
+    const ownSubmissionIds = readCompletedSubmissions(id)
+    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id), {
+      headers: ownSubmissionIds.length ? { [SUBMISSION_IDS_HEADER]: ownSubmissionIds.join(',') } : {},
+    })
       .then(async (r) => {
-        // 使用済み・期限切れの自分のQRは再表示できないため、次回は通常の画面に戻す。
-        if (r.status === 410) writeCompletedSubmission(completedStorageKey, '')
+        if (r.status === 410) {
+          // 使用済み・期限切れの自分のQRは再表示できないため、その送信IDだけ端末から消す。
+          const expired = await r.json().catch(() => null)
+          if (typeof expired?.submissionId === 'string') forgetCompletedSubmission(expired.submissionId)
+        }
         if (!r.ok) throw new Error(r.status === 410
           ? '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。'
           : r.status === 404 ? '問診URLが無効または期限切れです。スタッフにお問い合わせください。'
@@ -309,10 +316,8 @@ export default function QuestionnairePage() {
           setQId(data.questionnaireId)
           setQrToken(data.qrToken)
           setQrExpiresAt(data.qrExpiresAt)
+          setShownSubmissionId(typeof data.submissionId === 'string' ? data.submissionId : '')
           setStep('done')
-        } else if (ownSubmissionId) {
-          // 別の予約・未完了など、自分の受付QRとして確認できない送信IDは使わない。
-          writeCompletedSubmission(completedStorageKey, '')
         }
         setAllSubmitted(data.submitted)
       })
@@ -321,7 +326,7 @@ export default function QuestionnairePage() {
     return () => {
       active = false
     }
-  }, [id, completedStorageKey])
+  }, [id])
   function next() {
     if (
       (step === 'basic' ||
@@ -354,9 +359,25 @@ export default function QuestionnairePage() {
     window.scrollTo(0, 0)
   }
 
+  function refreshAllSubmitted() {
+    // 送信IDは送らず、予約人数分が提出済みかだけを確認し直す。
+    fetch('/api/public/questionnaires?accessToken=' + encodeURIComponent(id))
+      .then(async (r) => {
+        if (!r.ok) return
+        const data = await r.json()
+        if (typeof data.submitted === 'boolean') setAllSubmitted(data.submitted)
+      })
+      .catch(() => {
+        // 確認できない時は今の表示のまま。提出時に人数超過なら409で案内される。
+      })
+  }
+
   function startNextParticipant() {
     // 共有端末で次の参加者に前の参加者の受付QRを再表示しない。
-    writeCompletedSubmission(completedStorageKey, '')
+    forgetCompletedSubmission(shownSubmissionId)
+    setShownSubmissionId('')
+    // この端末で最後の1人を送信した後なら、入力画面ではなく提出済みの案内を出す。
+    refreshAllSubmitted()
     const nextId = window.crypto.randomUUID()
     try {
       window.sessionStorage.setItem(submissionStorageKey, nextId)
@@ -453,7 +474,8 @@ export default function QuestionnairePage() {
       } catch {
         // Saved questionnaire cleanup is best effort.
       }
-      writeCompletedSubmission(completedStorageKey, activeSubmissionId)
+      rememberCompletedSubmission(activeSubmissionId)
+      setShownSubmissionId(activeSubmissionId)
       setQrToken(data.qrToken)
       setQrExpiresAt(data.qrExpiresAt)
       setQId(data.questionnaireId)
