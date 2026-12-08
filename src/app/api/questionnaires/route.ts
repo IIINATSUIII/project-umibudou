@@ -344,7 +344,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
         return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
       }
       if (result.status === 'customer_conflict') {
-        return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+        return staffJson({ error: alreadyLinkedMessage(result.customerId) }, { status: 409 })
       }
       return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
     }
@@ -362,7 +362,12 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       return staffJson({ ok: true, questionnaire })
     }
     if (questionnaire.staffReviewStatus !== '要対応') {
-      return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
+      // ここで顧客IDがあれば、指定とは別の顧客。PostgreSQL と同じく紐付け先を示す。
+      return staffJson({
+        error: questionnaire.customerId
+          ? alreadyLinkedMessage(questionnaire.customerId)
+          : '本人確認が必要な問診票ではありません',
+      }, { status: 409 })
     }
     const customers = await store.getCustomers()
     // 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済みで、台帳に顧客がまだない）は、
