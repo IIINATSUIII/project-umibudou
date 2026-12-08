@@ -14,6 +14,8 @@ export { DataStoreError } from './dataStoreErrors'
 export interface PublicQuestionnaireSubmission {
   reservationId: string
   reservationToken: string
+  /** 参加者交代用の1回限り専用提出トークン（指定時は共有URL枠ではなく交代専用枠を消費・Issue #160） */
+  replacementToken?: string
   submissionId: string
   formData: QuestionnaireFormData
 }

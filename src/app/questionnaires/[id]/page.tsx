@@ -40,6 +40,7 @@ export default function QuestionnaireDetailPage() {
 function QuestionnaireDetail() {
   const user = useAuth()
   const canWriteQuestionnaires = usePermission('questionnaires.write')
+  const canWriteReservations = usePermission('reservations.write')
   const router = useRouter()
   const searchParams = useSearchParams()
   const { id } = useParams<{ id: string }>()
@@ -133,7 +134,9 @@ function QuestionnaireDetail() {
       setParticipantMessage(
         nextStatus === 'active'
           ? '参加者の状態を有効に戻しました。'
-          : '問診・同意の記録を残したまま提出枠から除外しました。交代者は同じ予約URLから問診を提出できます。',
+          : nextStatus === 'replaced'
+            ? '旧問診・同意を残したまま交代登録し、交代者専用の1回限り問診URLを発行しました。'
+            : '問診・同意の記録を残したまま提出枠から除外しました。',
       )
     } catch (err) {
       setParticipantMessage(err instanceof ApiRequestError ? err.message : '参加者状態の更新に失敗しました。')
@@ -263,14 +266,14 @@ function QuestionnaireDetail() {
                             有効な参加者に戻す
                           </button>
                         )}
-                        {participantStatus !== 'replaced' && (
+                        {participantStatus !== 'replaced' && canWriteReservations && (
                           <button
                             type="button"
                             disabled={participantSaving}
                             onClick={() => void handleParticipantStatusChange('replaced')}
                             className="text-xs px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                           >
-                            参加者交代として枠を空ける
+                            参加者交代として専用枠を発行
                           </button>
                         )}
                         {participantStatus !== 'cancelled' && (
@@ -287,6 +290,35 @@ function QuestionnaireDetail() {
                     )}
                     {participantMessage && (
                       <p role="status" className="text-xs text-gray-700">{participantMessage}</p>
+                    )}
+                    {participantStatus === 'replaced' && questionnaire.replacementToken && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 space-y-1.5 text-xs">
+                        <p className="font-medium text-amber-950">
+                          交代者専用の1回限り問診URL（共有URLからはこの枠を消費できません）
+                        </p>
+                        {questionnaire.replacementUsedByQuestionnaireId ? (
+                          <p className="text-green-800 font-medium">
+                            使用済み（交代者の問診ID: {questionnaire.replacementUsedByQuestionnaireId}）
+                          </p>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <code className="flex-1 truncate bg-white border border-amber-200 rounded px-2 py-1 text-[11px] text-gray-800">
+                              {`/questionnaire/${encodeURIComponent(questionnaire.replacementToken)}`}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = `${window.location.origin}/questionnaire/${encodeURIComponent(questionnaire.replacementToken!)}`
+                                void navigator.clipboard?.writeText(url)
+                                setParticipantMessage('交代者専用の問診URLをコピーしました。')
+                              }}
+                              className="px-2 py-1 rounded border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 shrink-0"
+                            >
+                              コピー
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

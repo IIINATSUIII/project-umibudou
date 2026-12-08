@@ -86,6 +86,7 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'agreeRisk', 'agreeMedical', 'agreePhoto', 'consentAt', 'qrToken', 'qrExpiresAt', 'qrUsed',
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
   'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
+  'replacementToken', 'replacementTokenExpiresAt', 'replacementUsedByQuestionnaireId',
   'checkinHoldReason', 'checkinHeldAt',
 ]
 
@@ -100,7 +101,7 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt', 'checkinHeldAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt', 'replacementTokenExpiresAt', 'checkinHeldAt',
 ])
 
 const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
@@ -359,6 +360,9 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     participantStatus: (optionalString(row, 'participant_status') || undefined) as QuestionnaireData['participantStatus'],
     participantStatusUpdatedAt: dateTimeString(row, 'participant_status_updated_at'),
     participantStatusNote: optionalString(row, 'participant_status_note'),
+    replacementToken: optionalString(row, 'replacement_token'),
+    replacementTokenExpiresAt: dateTimeString(row, 'replacement_token_expires_at'),
+    replacementUsedByQuestionnaireId: optionalString(row, 'replacement_used_by_questionnaire_id'),
     checkinHoldReason: optionalString(row, 'checkin_hold_reason'),
     checkinHeldAt: dateTimeString(row, 'checkin_held_at'),
   }
@@ -1142,8 +1146,10 @@ async function submitQuestionnaire(
     if (!isQuestionnaireReservationAllowed(reservation.status)) {
       throw new DataStoreError('reservation_not_found')
     }
+    const replacementToken = isPublicSubmission ? input.replacementToken?.trim() : undefined
     if (
       isPublicSubmission &&
+      !replacementToken &&
       (!reservation.questionnaireToken || reservation.questionnaireToken !== input.reservationToken)
     ) {
       throw new DataStoreError('reservation_not_found')
@@ -1157,7 +1163,25 @@ async function submitQuestionnaire(
         requiresStaffReview: prior.staffReviewStatus === '要対応',
       }
     }
-    if (isPublicSubmission) {
+    let replacementSourceId: string | null = null
+    if (isPublicSubmission && replacementToken) {
+      const sourceResult = await client.query(
+        "SELECT * FROM questionnaires WHERE reservation_id = $1 AND participant_status = 'replaced' AND replacement_token = $2 FOR UPDATE",
+        [reservation.id, replacementToken],
+      )
+      const source = sourceResult.rows[0] ? mapQuestionnaire(sourceResult.rows[0]) : undefined
+      if (!source) {
+        throw new DataStoreError('reservation_not_found')
+      }
+      if (source.replacementUsedByQuestionnaireId) {
+        throw new DataStoreError('questionnaire_expired')
+      }
+      const expiry = source.replacementTokenExpiresAt ? new Date(source.replacementTokenExpiresAt) : null
+      if (!expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
+        throw new DataStoreError('questionnaire_expired')
+      }
+      replacementSourceId = source.id
+    } else if (isPublicSubmission) {
       const expiry = reservation.questionnaireTokenExpiresAt ? new Date(reservation.questionnaireTokenExpiresAt) : null
       if (!expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
         throw new DataStoreError('questionnaire_expired')
@@ -1167,7 +1191,15 @@ async function submitQuestionnaire(
         ? Math.max(1, Math.floor(reservation.guestCount))
         : 1
       const countResult = await client.query(
-        "SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1 AND COALESCE(NULLIF(participant_status, ''), 'active') = 'active'",
+        `SELECT COUNT(*) AS count FROM questionnaires
+         WHERE reservation_id = $1 AND (
+           COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
+           OR (
+             participant_status = 'replaced'
+             AND COALESCE(replacement_token, '') <> ''
+             AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
+           )
+         )`,
         [reservation.id],
       )
       if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
@@ -1195,6 +1227,12 @@ async function submitQuestionnaire(
 
     // Insert the final questionnaire only after the customer has been created so its FK is valid.
     await insertEntity(client, 'questionnaires', 'questionnaire', questionnaire, QUESTIONNAIRE_FIELDS as readonly string[])
+    if (replacementSourceId) {
+      await client.query(
+        'UPDATE questionnaires SET replacement_used_by_questionnaire_id = $1 WHERE id = $2',
+        [questionnaire.id, replacementSourceId],
+      )
+    }
     await linkQuestionnaire(client, questionnaire)
     if (questionnaire.customerId) {
       await linkReservationRepresentative(client, questionnaire, questionnaire.customerId)

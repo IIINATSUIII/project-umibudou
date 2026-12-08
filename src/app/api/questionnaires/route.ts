@@ -7,7 +7,12 @@ import type { QuestionnaireData, QuestionnaireFormData, Reservation } from '@/ty
 import { saveSubmission, SubmissionValidationError, validateSubmission } from '@/lib/questionnaireSubmission'
 import { normalizeQuestionnaireExperience } from '@/lib/questionnaireExperience'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
-import { getQrError } from '@/lib/questionnaireToken'
+import {
+  generateQuestionnaireToken,
+  getQrError,
+  getQuestionnaireExpiry,
+  isReservationActive,
+} from '@/lib/questionnaireToken'
 import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
@@ -294,6 +299,12 @@ export async function PATCH(req: NextRequest) {
       if (!['active', 'cancelled', 'replaced'].includes(body.participantStatus)) {
         return staffJson({ error: '参加者の状態が不正です' }, { status: 400 })
       }
+      if (body.participantStatus === 'replaced' && !hasPermission(auth.session, 'reservations.write')) {
+        return staffJson(
+          { error: '参加者交代を登録する権限がありません', requiredPermission: 'reservations.write' },
+          { status: 403 },
+        )
+      }
       delta.participantStatus = body.participantStatus
       delta.participantStatusUpdatedAt = new Date().toISOString()
     }
@@ -324,6 +335,33 @@ export async function PATCH(req: NextRequest) {
               { status: 409 },
             )
           }
+          if (delta.participantStatus === 'replaced') {
+            if (existing.participantStatus === 'replaced') {
+              return staffJson(
+                { error: 'この問診票はすでに交代登録済みです' },
+                { status: 409 },
+              )
+            }
+            const [reservations, roster] = await Promise.all([
+              store.getReservations(),
+              store.getRoster(),
+            ])
+            if (roster.some((entry) => entry.questionnaireId === existing.id)) {
+              return staffJson(
+                { error: 'すでに名簿へ追加済みの参加者は交代登録できません' },
+                { status: 409 },
+              )
+            }
+            const reservation = reservations.find((r) => r.id === existing.reservationId)
+            if (!reservation || !isReservationActive(reservation)) {
+              return staffJson({ error: '有効な予約が見つかりません' }, { status: 409 })
+            }
+            const replacementToken = generateQuestionnaireToken()
+            const replacementTokenExpiresAt = getQuestionnaireExpiry(reservation.diveDate)
+            delta.replacementToken = replacementToken
+            delta.replacementTokenExpiresAt = replacementTokenExpiresAt
+            delta.replacementUsedByQuestionnaireId = ''
+          }
           if (delta.participantStatus === 'active' && !isActiveParticipantQuestionnaire(existing)) {
             const [reservations, allQuestionnaires] = await Promise.all([
               store.getReservations(),
@@ -339,9 +377,22 @@ export async function PATCH(req: NextRequest) {
                 )
               }
             }
+            // 有効に戻す場合は未消費の交代専用トークンを無効化する
+            delta.replacementToken = ''
+            delta.replacementTokenExpiresAt = ''
+            delta.replacementUsedByQuestionnaireId = ''
           }
           const updated = await store.updateQuestionnaire(body.id, delta)
-          return staffJson({ ok: true, questionnaire: updated })
+          return staffJson({
+            ok: true,
+            questionnaire: updated,
+            ...(updated.replacementToken
+              ? {
+                  replacementToken: updated.replacementToken,
+                  replacementUrl: `/questionnaire/${encodeURIComponent(updated.replacementToken)}`,
+                }
+              : {}),
+          })
         })
       }
       const updated = await store.updateQuestionnaire(body.id, delta)
