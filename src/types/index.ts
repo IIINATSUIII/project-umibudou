@@ -55,6 +55,8 @@ export interface Reservation {
   cancellationRequestNote?: string
   /** スタッフが申請を承認または却下した日時（ISO 8601）。 */
   cancellationRequestResolvedAt?: string
+  /** 店舗都合の中止・変更に関する顧客連絡履歴（JSON配列・Issue #123）。 */
+  shopContactLogs?: string
 }
 
 /** 旧 date/course/phone/notes 入力を許す移行期間中のAPI境界型。 */

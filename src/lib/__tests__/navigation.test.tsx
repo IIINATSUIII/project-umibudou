@@ -117,12 +117,15 @@ describe('メニューの表示（Navigation・AppShell）', () => {
     expect(currentHrefs(html)).toEqual([expected, expected])
   })
 
-  it('AppShell：閉じている左メニューは invisible にして、Tab キーで中のリンクに移動させない', () => {
+  it('AppShell：左メニューは閉じたダイアログとして描画し、開閉ボタンと関連づける', () => {
     auth.user = userWith([...preset('role_staff').permissions])
 
     const html = renderToStaticMarkup(<AppShell>本文</AppShell>)
-    const drawer = html.match(/<aside[^>]*id="app-navigation-drawer"[^>]*>/)?.[0] ?? ''
+    const drawer = html.match(/<dialog[^>]*id="app-navigation-drawer"[^>]*>/)?.[0] ?? ''
 
-    expect(drawer).toMatch(/class="[^"]*\binvisible\b/)
+    expect(drawer).toContain('id="app-navigation-drawer"')
+    expect(drawer).not.toMatch(/\sopen(?:[=>\s])/)
+    expect(html).toContain('aria-haspopup="dialog"')
+    expect(html).toContain('aria-controls="app-navigation-drawer"')
   })
 })

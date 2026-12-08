@@ -24,6 +24,7 @@ import {
   isCancellableReservationStatus,
 } from '@/lib/reservationStatus'
 import { cancellationReasonFromRequest, hasPendingCancellationRequest } from '@/lib/cancellationRequest'
+import { appendShopContactLog, ShopContactLogLimitError, validateShopContactLogInput } from '@/lib/shopContactLogs'
 import {
   generateQuestionnaireToken,
   getQuestionnaireExpiry,
@@ -189,7 +190,8 @@ export async function PATCH(req: NextRequest) {
     if (!expectedUpdatedAt) return staffJson({ error: '読込時の更新日時が必要です' }, { status: 400 })
     const allowed = ['status', 'staffId', 'staffNote', 'divePoint', 'diveDate', 'date', 'time', 'timeSlot', 'courseId', 'courseName', 'course', 'guestName', 'guestPhone', 'phone', 'guestEmail', 'guestCount', 'notes', 'cancellationReason', 'cancellationRequestStatus', 'customerId']
     const rawDelta = Object.fromEntries(Object.entries(values).filter(([key]) => allowed.includes(key)))
-    if (Object.keys(rawDelta).length === 0) {
+    const hasShopContactLog = values.shopContactLog !== undefined
+    if (Object.keys(rawDelta).length === 0 && !hasShopContactLog) {
       return staffJson({ error: '更新項目がありません' }, { status: 400 })
     }
     if (Object.entries(rawDelta).some(([key, value]) => key === 'guestCount'
@@ -198,6 +200,24 @@ export async function PATCH(req: NextRequest) {
       return staffJson({ error: '更新値が不正です' }, { status: 400 })
     }
     let delta = normalizeReservationPatch(rawDelta as ReservationInput)
+    if (hasShopContactLog) {
+      const validated = validateShopContactLogInput(values.shopContactLog)
+      if (!validated.ok) {
+        return staffJson({ error: validated.error }, { status: 400 })
+      }
+      const current = (await store.getReservations()).find((reservation) => reservation.id === id)
+      if (!current) return staffJson({ error: '予約が見つかりません' }, { status: 404 })
+      const staffLabel = auth.session.email || 'スタッフ'
+      try {
+        const appended = appendShopContactLog(current.shopContactLogs, validated.data, staffLabel)
+        delta = { ...delta, shopContactLogs: appended.serialized }
+      } catch (err) {
+        if (err instanceof ShopContactLogLimitError) {
+          return staffJson({ error: err.message }, { status: 409 })
+        }
+        throw err
+      }
+    }
     if (delta.customerId !== undefined) {
       const targetCustomerId = delta.customerId.trim()
       if (targetCustomerId) {
@@ -257,7 +277,11 @@ export async function PATCH(req: NextRequest) {
       }
     }
     const updatedAt = await patchReservation(id, delta, expectedUpdatedAt)
-    return staffJson({ ok: true, updatedAt })
+    return staffJson({
+      ok: true,
+      updatedAt,
+      ...(delta.shopContactLogs !== undefined ? { shopContactLogs: delta.shopContactLogs } : {}),
+    })
   } catch (err) {
     console.error('[PATCH /api/reservations]', err)
     if (err instanceof ReservationConflictError) {

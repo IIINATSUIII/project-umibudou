@@ -109,6 +109,31 @@ export async function patchReservation(
   return body.updatedAt
 }
 
+export async function addReservationShopContactLog(
+  id: string,
+  expectedUpdatedAt: string | undefined,
+  shopContactLog: {
+    decision: 'cancel' | 'reschedule' | 'notice'
+    channel: 'phone' | 'email' | 'ota' | 'sms_line' | 'in_person'
+    result: 'contacted' | 'no_answer' | 'send_failed' | 'pending'
+    nextAction?: string
+  },
+): Promise<{ updatedAt: string; shopContactLogs: string }> {
+  const res = await fetch('/api/reservations', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, expectedUpdatedAt, shopContactLog }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiRequestError(body.error || '連絡記録の保存に失敗しました', res.status)
+  }
+  if (typeof body.updatedAt !== 'string' || typeof body.shopContactLogs !== 'string') {
+    throw new Error('更新結果を確認できませんでした')
+  }
+  return { updatedAt: body.updatedAt, shopContactLogs: body.shopContactLogs }
+}
+
 /** OTA予約CSV取込の結果（サーバー src/lib/otaCsvImport.ts と同じ形） */
 export type OtaCsvRow = {
   line: number
@@ -394,12 +419,13 @@ export type VisitCountReviewResult =
 export async function reviewVisitCount(
   customerId: string,
   expectedUpdatedAt: string,
+  expectedRosterVersion: string,
   operation: VisitCountReviewAction,
 ): Promise<VisitCountReviewResult> {
   const r = await fetch('/api/customers/visit-review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customerId, expectedUpdatedAt, ...operation }),
+    body: JSON.stringify({ customerId, expectedUpdatedAt, expectedRosterVersion, ...operation }),
   })
   const body = await r.json().catch(() => ({}))
   if (r.status === 400 && body?.error === 'VALIDATION_ERROR') return { status: 'invalid', fields: body.fields ?? {} }

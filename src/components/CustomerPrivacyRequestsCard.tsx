@@ -20,6 +20,19 @@ interface Props {
   onUpdated: (customer: Customer) => void
 }
 
+function formatTokyoDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 export default function CustomerPrivacyRequestsCard({ customer, canWrite, onUpdated }: Props) {
   const logs = parsePrivacyRequestLogs(customer.privacyRequestLogs)
   const [open, setOpen] = useState(false)
@@ -109,7 +122,7 @@ export default function CustomerPrivacyRequestsCard({ customer, canWrite, onUpda
                   {PRIVACY_REQUEST_STATUS_LABELS[entry.status]}
                 </span>
                 <span className="text-gray-500">
-                  {entry.recordedAt.slice(0, 16).replace('T', ' ')} / {entry.recordedBy}
+                  {formatTokyoDateTime(entry.recordedAt)} / {entry.recordedBy}
                 </span>
               </div>
               <div className="text-gray-600">本人確認: {entry.verificationMethod}</div>

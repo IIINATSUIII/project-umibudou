@@ -9,6 +9,7 @@ import {
 } from '@/lib/customerValidation'
 import {
   appendPrivacyRequestLog,
+  PrivacyRequestLogLimitError,
   validatePrivacyRequestInput,
 } from '@/lib/privacyRequests'
 import { withStoreWriteLock, StoreBusyError } from '@/lib/storeLock'
@@ -204,12 +205,22 @@ export async function PATCH(req: NextRequest) {
             { status: 400 },
           )
         }
-        const appended = appendPrivacyRequestLog(
-          current.privacyRequestLogs,
-          validated.data,
-          auth.session.email || 'スタッフ',
-        )
-        delta.privacyRequestLogs = appended.serialized
+        try {
+          const appended = appendPrivacyRequestLog(
+            current.privacyRequestLogs,
+            validated.data,
+            auth.session.email || 'スタッフ',
+          )
+          delta.privacyRequestLogs = appended.serialized
+        } catch (err) {
+          if (err instanceof PrivacyRequestLogLimitError) {
+            return staffJson(
+              { error: 'PRIVACY_LOG_LIMIT', message: err.message },
+              { status: 409 },
+            )
+          }
+          throw err
+        }
       }
 
       const fields = validateCustomerUpdate(delta, current, all)

@@ -68,6 +68,13 @@ export const PRIVACY_TARGET_SCOPE_LABELS: Record<PrivacyTargetScope, string> = {
 
 const MAX_ENTRIES = 50
 
+export class PrivacyRequestLogLimitError extends Error {
+  constructor() {
+    super(`訂正・削除対応記録が上限（${MAX_ENTRIES}件）に達しているため追記できません。`)
+    this.name = 'PrivacyRequestLogLimitError'
+  }
+}
+
 function isValidEntry(value: unknown): value is PrivacyRequestEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
@@ -144,6 +151,9 @@ export function appendPrivacyRequestLog(
   now = new Date().toISOString(),
 ): { serialized: string; entry: PrivacyRequestEntry; logs: PrivacyRequestEntry[] } {
   const existing = parsePrivacyRequestLogs(raw)
+  if (existing.length >= MAX_ENTRIES) {
+    throw new PrivacyRequestLogLimitError()
+  }
   const entry: PrivacyRequestEntry = {
     id: `PR-${existing.length + 1}-${now}`,
     recordedAt: now,
@@ -154,8 +164,26 @@ export function appendPrivacyRequestLog(
     targetScopes: input.targetScopes,
     summary: input.summary,
   }
-  const logs = [...existing, entry].slice(-MAX_ENTRIES)
+  const logs = [...existing, entry]
   return { serialized: JSON.stringify(logs), entry, logs }
+}
+
+/** 顧客統合時に統合元・統合先の訂正/削除対応記録を時刻順で結合し、見落としを防ぐ。 */
+export function mergePrivacyRequestLogs(
+  targetRaw: string | undefined,
+  sourceRaw: string | undefined,
+): string | undefined {
+  const targetLogs = parsePrivacyRequestLogs(targetRaw)
+  const sourceLogs = parsePrivacyRequestLogs(sourceRaw)
+  if (targetLogs.length === 0 && sourceLogs.length === 0) return undefined
+  const byId = new Map<string, PrivacyRequestEntry>()
+  for (const entry of [...targetLogs, ...sourceLogs]) {
+    if (!byId.has(entry.id)) byId.set(entry.id, entry)
+  }
+  const merged = Array.from(byId.values()).sort((a, b) =>
+    a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id),
+  )
+  return JSON.stringify(merged)
 }
 
 export interface CustomerDataInventory {
@@ -163,22 +191,45 @@ export interface CustomerDataInventory {
   reservationIds: string[]
   questionnaireIds: string[]
   rosterIds: string[]
+  /** customerId 未設定だが氏名・連絡先等が一致し、削除・訂正時に手動照合が必要な問診ID */
+  unlinkedQuestionnaireIds: string[]
+  /** customerId 未設定だが氏名・連絡先等が一致し、削除・訂正時に手動照合が必要な名簿ID */
+  unlinkedRosterIds: string[]
   /** 削除・訂正時に確認が必要な複製・バックアップ対象 */
   replicaScopes: PrivacyTargetScope[]
 }
 
+function normalizeCompact(value: string | undefined): string {
+  return (value ?? '').normalize('NFKC').replace(/[\s・･.\-‐‑‒–—ー−]/g, '')
+}
+
 /**
- * 特定顧客の訂正・削除を受理した際に影響範囲（正本・関連記録・複製/バックアップ）を一覧化する。
- * 他顧客のデータは含めない。
+ * 特定顧客の訂正・削除を受理した際に影響範囲（正本・関連記録・未紐付け候補・複製/バックアップ）を一覧化する。
+ * 他顧客の確定済みデータは含めない。
  */
 export function buildCustomerDataInventory(
   customerId: string,
   records: {
     reservations: Pick<Reservation, 'id' | 'customerId'>[]
-    questionnaires: Pick<QuestionnaireData, 'id' | 'customerId'>[]
-    roster: Pick<RosterEntry, 'id' | 'customerId'>[]
+    questionnaires: (Pick<QuestionnaireData, 'id' | 'customerId'> &
+      Partial<Pick<QuestionnaireData, 'lastName' | 'firstName' | 'phone' | 'birthDate'>>)[]
+    roster: (Pick<RosterEntry, 'id' | 'customerId'> &
+      Partial<Pick<RosterEntry, 'name' | 'phone' | 'birthDate'>>)[]
   },
+  profile?: { lastName?: string; firstName?: string; phone?: string; birthDate?: string },
 ): CustomerDataInventory {
+  const targetName = normalizeCompact(`${profile?.lastName ?? ''}${profile?.firstName ?? ''}`)
+  const targetPhone = normalizeCompact(profile?.phone)
+  const targetBirth = normalizeCompact(profile?.birthDate)
+
+  const matchesUnlinked = (name: string, phone?: string, birthDate?: string): boolean => {
+    if (!targetName) return false
+    if (normalizeCompact(name) !== targetName) return false
+    if (targetBirth && birthDate) return normalizeCompact(birthDate) === targetBirth
+    if (targetPhone && phone) return normalizeCompact(phone) === targetPhone
+    return true
+  }
+
   return {
     customerId,
     reservationIds: records.reservations
@@ -189,6 +240,20 @@ export function buildCustomerDataInventory(
       .map((q) => q.id),
     rosterIds: records.roster
       .filter((entry) => entry.customerId === customerId)
+      .map((entry) => entry.id),
+    unlinkedQuestionnaireIds: records.questionnaires
+      .filter(
+        (q) =>
+          !q.customerId &&
+          matchesUnlinked(`${q.lastName ?? ''}${q.firstName ?? ''}`, q.phone, q.birthDate),
+      )
+      .map((q) => q.id),
+    unlinkedRosterIds: records.roster
+      .filter(
+        (entry) =>
+          !entry.customerId &&
+          matchesUnlinked(entry.name ?? '', entry.phone, entry.birthDate),
+      )
       .map((entry) => entry.id),
     replicaScopes: ['sheets_sync', 'backups'],
   }

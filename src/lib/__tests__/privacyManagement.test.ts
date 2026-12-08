@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import {
+  appendPrivacyRequestLog,
   buildCustomerDataInventory,
   parsePrivacyRequestLogs,
 } from '../privacyRequests'
+import { buildMergedCustomerUpdate } from '../customerMerge'
 
 const { storeMock, authMock } = vi.hoisted(() => ({
   storeMock: {
@@ -145,18 +147,108 @@ describe('個人情報・健康情報の管理運用 (#124)', () => {
       { id: 'RST-B1', customerId: 'C-0002' },
     ]
 
-    const inventory = buildCustomerDataInventory('C-0001', {
-      reservations,
-      questionnaires,
-      roster,
-    })
+    const inventory = buildCustomerDataInventory(
+      'C-0001',
+      {
+        reservations,
+        questionnaires: [
+          ...questionnaires,
+          { id: 'Q-unlinked', customerId: '', lastName: '架空', firstName: '太郎', phone: '090-1234-5678' },
+        ],
+        roster: [
+          ...roster,
+          { id: 'RST-unlinked', customerId: '', name: '架空 太郎', phone: '090-1234-5678' },
+        ],
+      },
+      { lastName: '架空', firstName: '太郎', phone: '090-1234-5678' },
+    )
     expect(inventory).toEqual({
       customerId: 'C-0001',
       reservationIds: ['R-A1'],
       questionnaireIds: ['Q-A1', 'Q-A2'],
       rosterIds: ['RST-A1'],
+      unlinkedQuestionnaireIds: ['Q-unlinked'],
+      unlinkedRosterIds: ['RST-unlinked'],
       replicaScopes: ['sheets_sync', 'backups'],
     })
+  })
+
+  it('顧客統合時に統合元の訂正・削除対応記録が時刻順で統合先へ引き継がれる', () => {
+    const targetLog = appendPrivacyRequestLog(
+      undefined,
+      {
+        requestType: 'correction',
+        status: 'completed',
+        verificationMethod: '電話確認',
+        targetScopes: ['customer_ledger'],
+        summary: '住所訂正',
+      },
+      'staff-a',
+      '2026-12-01T10:00:00.000Z',
+    ).serialized
+    const sourceLog = appendPrivacyRequestLog(
+      undefined,
+      {
+        requestType: 'deletion',
+        status: 'in_progress',
+        verificationMethod: '本人確認書類',
+        targetScopes: ['customer_ledger', 'sheets_sync', 'backups'],
+        summary: '削除依頼対応中',
+      },
+      'staff-b',
+      '2026-12-05T10:00:00.000Z',
+    ).serialized
+
+    const target = makeCustomer({ id: 'C-0001', privacyRequestLogs: targetLog })
+    const source = makeCustomer({ id: 'C-0002', privacyRequestLogs: sourceLog })
+
+    const { delta } = buildMergedCustomerUpdate(target, source, [])
+    const merged = parsePrivacyRequestLogs(delta.privacyRequestLogs)
+    expect(merged).toHaveLength(2)
+    expect(merged.map((entry) => entry.requestType)).toEqual(['correction', 'deletion'])
+    expect(merged[1].status).toBe('in_progress')
+  })
+
+  it('対応記録が50件上限に達している場合は古い記録を消さず 409 で拒否する', async () => {
+    authMock.requirePermission.mockResolvedValue({
+      ok: true,
+      session: { email: 'admin@example.test', role: 'owner', permissions: ['customers.write'] },
+    })
+    let raw: string | undefined
+    for (let i = 0; i < 50; i += 1) {
+      raw = appendPrivacyRequestLog(
+        raw,
+        {
+          requestType: 'correction',
+          status: 'completed',
+          verificationMethod: '電話確認',
+          targetScopes: ['customer_ledger'],
+          summary: `記録 ${i + 1}`,
+        },
+        'admin@example.test',
+        `2026-12-01T10:${String(i).padStart(2, '0')}:00.000Z`,
+      ).serialized
+    }
+    storeMock.getCustomers.mockResolvedValue([makeCustomer({ id: 'C-0001', privacyRequestLogs: raw })])
+
+    const req = new NextRequest('http://localhost/api/customers', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'C-0001',
+        expectedUpdatedAt: '2026-12-01T00:00:00.000Z',
+        privacyRequest: {
+          requestType: 'deletion',
+          status: 'received',
+          verificationMethod: '電話確認',
+          targetScopes: ['customer_ledger'],
+          summary: '51件目',
+        },
+      }),
+    })
+    const res = await patchCustomer(req)
+    expect(res.status).toBe(409)
+    expect(storeMock.updateCustomer).not.toHaveBeenCalled()
   })
 
   it('本人確認方法や対象範囲が欠けた対応記録は 400 で拒否する', async () => {
