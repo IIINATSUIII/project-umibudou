@@ -91,7 +91,7 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
   'visitCount', 'hasCCard', 'cCardType', 'totalDives', 'healthNotes', 'guideNotes', 'registeredAt',
   'updatedAt', 'birthDate', 'gender', 'postalCode', 'address', 'emergencyName', 'emergencyRelation',
   'emergencyPhone', 'cCardOrg', 'lastDiveDate', 'lastDivePeriod', 'dmConsent',
-  'mergedIntoCustomerId', 'mergedAt', 'mergedBy',
+  'mergedIntoCustomerId', 'mergedAt', 'mergedBy', 'visitCountReview',
 ]
 
 const DATE_TIME_FIELDS = new Set([
@@ -388,6 +388,7 @@ function mapCustomer(row: Row): Customer {
     mergedIntoCustomerId: optionalString(row, 'merged_into_customer_id'),
     mergedAt: dateTimeString(row, 'merged_at'),
     mergedBy: optionalString(row, 'merged_by'),
+    visitCountReview: optionalString(row, 'visit_count_review'),
   }
 }
 

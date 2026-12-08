@@ -53,6 +53,7 @@ export default function CustomersPage() {
 function CustomersView() {
   const user = useAuth()
   const canWriteCustomers = usePermission('customers.write')
+  const canReadRoster = usePermission('roster.read')
   const router = useRouter()
   const searchParams = useSearchParams()
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -149,6 +150,14 @@ function CustomersView() {
           <span className="text-sm text-gray-500">
             {isFiltered ? `${filtered.length}名 / 全${customers.length}名` : `${customers.length}名登録`}
           </span>
+          {canReadRoster && (
+            <Link
+              href="/customers/visit-review"
+              className="shrink-0 border border-ocean-600 text-ocean-700 text-sm font-medium px-3 py-1.5 rounded-lg hover:bg-ocean-50 transition-colors"
+            >
+              来店回数の見直し
+            </Link>
+          )}
           {canWriteCustomers && (
             <Link
               href="/customers/new"
