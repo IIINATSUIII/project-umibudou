@@ -61,7 +61,7 @@ function BookingField({ name, label, marker, hint, error, children }: {
       </label>
       {children}
       {hint && <p id={`${id}-hint`} className="text-[13px] text-[#465b74]">{hint}</p>}
-      {error && <p id={`${id}-error`} className="text-[13px] text-[#a32232]">{error}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="text-[13px] text-[#a32232]">{error}</p>}
     </div>
   )
 }
@@ -299,7 +299,7 @@ export default function BookingPage() {
               </fieldset>
 
               <div className="pb-6 pt-1">
-                {error && <p id="booking-error" tabIndex={-1} className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-[#a32232]">{error}</p>}
+                {error && <p id="booking-error" role="alert" tabIndex={-1} className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-[#a32232]">{error}</p>}
                 <Button type="submit" disabled={sending} className={PRIMARY}>{sending ? '送信中…' : '仮予約を申し込む'}</Button>
                 <span role="status" className="sr-only">{sending ? '仮予約を送信しています' : ''}</span>
               </div>

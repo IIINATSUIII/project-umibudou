@@ -223,6 +223,8 @@ it('classifies every exported API operation so a newly added route cannot silent
     'GET /api/auth/staff', 'PATCH /api/auth/staff', 'DELETE /api/auth/staff',
     'GET /api/auth/roles', 'POST /api/auth/roles', 'PATCH /api/auth/roles', 'DELETE /api/auth/roles',
     'POST /api/public/bookings', 'GET /api/public/questionnaires', 'POST /api/public/questionnaires',
+    // 公開問診の一時保存・復元・破棄（Issue #163）。予約の問診トークンと本人保持の再開コードの両方を照合する。
+    'POST /api/public/questionnaires/draft',
     'POST /api/public/checkin-qr',
     // お客様のキャンセル申請。予約番号と推測困難な確認コードの両方で本人確認し、申請だけではキャンセルを成立させない。
     'POST /api/public/cancellation-requests',
