@@ -94,6 +94,7 @@ export const HEADERS = {
     'cancellationRequestedAt',
     'cancellationRequestNote',
     'cancellationRequestResolvedAt',
+    'shopContactLogs',
   ],
   QUESTIONNAIRES: [
     ...LEGACY_QUESTIONNAIRE_HEADERS,
@@ -114,6 +115,11 @@ export const HEADERS = {
     'staffCheckStatus',
     'staffCheckNote',
     'submissionState',
+    'participantStatus',
+    'participantStatusUpdatedAt',
+    'participantStatusNote',
+    'checkinHoldReason',
+    'checkinHeldAt',
   ],
   CUSTOMERS: [
     'id',
@@ -148,6 +154,7 @@ export const HEADERS = {
     'mergedAt',
     'mergedBy',
     'visitCountReview',
+    'privacyRequestLogs',
   ],
   ROSTER: [
     'id',

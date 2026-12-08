@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import PermissionGuard from '@/components/PermissionGuard'
+import CustomerPrivacyRequestsCard from '@/components/CustomerPrivacyRequestsCard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers, fetchQuestionnaireReservationLinks, fetchReservations, mergeCustomers, patchCustomer } from '@/lib/api'
 import { matchesCustomer } from '@/lib/customerSearch'
@@ -1043,6 +1044,11 @@ function CustomerDetailContent() {
           )}
         </Card>
       )}
+      <CustomerPrivacyRequestsCard
+        customer={customer}
+        canWrite={canWriteCustomers}
+        onUpdated={setCustomer}
+      />
 
       {/* MSG-13 保存完了 */}
       {toast && (
