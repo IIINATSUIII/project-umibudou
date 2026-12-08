@@ -60,6 +60,7 @@ const RESERVATION_FIELDS: (keyof Reservation)[] = [
   'publicRequestKey',
   'cancellationPhase', 'cancelledAt', 'cancellationReason',
   'cancellationRequestStatus', 'cancellationRequestedAt', 'cancellationRequestNote', 'cancellationRequestResolvedAt',
+  'shopContactLogs',
 ]
 
 const RESERVATION_EMAIL_FIELDS: (keyof ReservationEmail)[] = [
@@ -266,6 +267,7 @@ function mapReservation(row: Row): Reservation {
     cancellationRequestedAt: dateTimeString(row, 'cancellation_requested_at'),
     cancellationRequestNote: optionalString(row, 'cancellation_request_note'),
     cancellationRequestResolvedAt: dateTimeString(row, 'cancellation_request_resolved_at'),
+    shopContactLogs: optionalString(row, 'shop_contact_logs'),
   }
 }
 
