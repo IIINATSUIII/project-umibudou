@@ -286,9 +286,17 @@ export async function PATCH(req: NextRequest) {
       }
       delta.staffCheckNote = body.staffCheckNote
     }
+    if (body.checkinHoldReason !== undefined) {
+      if (typeof body.checkinHoldReason !== 'string' || body.checkinHoldReason.length > 200) {
+        return staffJson({ error: '保留理由は200文字以内で入力してください' }, { status: 400 })
+      }
+      const trimmed = body.checkinHoldReason.trim()
+      delta.checkinHoldReason = trimmed
+      delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
+    }
     try {
-      await store.updateQuestionnaire(body.id, delta)
-      return staffJson({ ok: true })
+      const updated = await store.updateQuestionnaire(body.id, delta)
+      return staffJson({ ok: true, questionnaire: updated })
     } catch {
       return staffJson({ error: '保存できませんでした' }, { status: 500 })
     }

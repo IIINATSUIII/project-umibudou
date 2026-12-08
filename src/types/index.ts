@@ -184,6 +184,10 @@ export interface QuestionnaireData {
   staffCheckNote?: string
   qrIssuedAt?: string
   submissionState?: 'pending' | 'complete'
+  /** 問診・同意・本人確認が揃わず受付を保留している理由（空欄なら保留なし・Issue #125） */
+  checkinHoldReason?: string
+  /** 受付を保留にした日時（ISO 8601） */
+  checkinHeldAt?: string
 }
 
 /** 検索候補に表示し、健康情報を含めない一覧用データ */
@@ -233,6 +237,8 @@ export type QuestionnaireFormData = Omit<
   | 'staffCheckNote'
   | 'qrIssuedAt'
   | 'submissionState'
+  | 'checkinHoldReason'
+  | 'checkinHeldAt'
 >
 
 export interface Customer {
