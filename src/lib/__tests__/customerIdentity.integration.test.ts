@@ -13,8 +13,11 @@ import type { Customer } from '@/types'
 import { query } from '@/lib/db'
 import {
   addCustomer,
+  addRoster,
   getCustomers,
   getQuestionnaires,
+  getRoster,
+  recordCheckinVisit,
   registerQuestionnaireAsNewCustomer,
   resolveQuestionnaireForCustomer,
   submitPublicQuestionnaire,
@@ -163,6 +166,57 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
 
       expect(results.map((result) => result.status).sort()).toEqual(['not_pending', 'resolved'])
       expect(await customerIds()).toHaveLength(2)
+    })
+  })
+
+  describe('受付・本人確認の順序（Issue #116・#119・#120）', () => {
+    const duplicated = () => ledger({ email: 'taro@example.com', birthDate: '1990-01-01' })
+    const receive = async (questionnaireId: string, customerId = '') => {
+      await addRoster({
+        id: `L-${randomUUID()}`, diveDate: new Date().toISOString().slice(0, 10), reservationId: 'R-IT-1',
+        questionnaireId, customerId, name: '山田 太郎', nameKana: 'ヤマダ タロウ', birthDate: '1990-01-01', age: 36,
+        gender: 'male', address: '', phone: '', emergencyContact: '', emergencyPhone: '', course: '', staffName: '',
+        checkedInAt: new Date().toISOString(), checkInMethod: '手動照合',
+      })
+      await recordCheckinVisit(questionnaireId)
+    }
+    const customer = async (id: string) => (await getCustomers()).find((item) => item.id === id)!
+
+    it('本人確認の前に受付した名簿にも、決まった顧客IDが入る（#116）', async () => {
+      await addCustomer(duplicated())
+      await addCustomer({ ...duplicated(), id: 'C-0009' })
+      const { questionnaire } = await submit()
+      await receive(questionnaire.id)
+      expect((await getRoster())[0].customerId).toBeFalsy()
+
+      await resolveQuestionnaireForCustomer(questionnaire.id, 'C-0009')
+
+      expect((await getRoster())[0].customerId).toBe('C-0009')
+    })
+
+    it('同じ日の古い問診を後から本人確認しても、新しい申告を巻き戻さない（#119）', async () => {
+      await addCustomer(duplicated())
+      await addCustomer({ ...duplicated(), id: 'C-0009' })
+      const older = await submit({ totalDives: 3 })
+      const newer = await submit({ totalDives: 50 })
+
+      await resolveQuestionnaireForCustomer(newer.questionnaire.id, 'C-0001')
+      await resolveQuestionnaireForCustomer(older.questionnaire.id, 'C-0001')
+
+      expect((await customer('C-0001')).totalDives).toBe(50)
+    })
+
+    it('受付済みの予約へ新しい問診が届いたら、申告は反映し、来店は1回のまま（#120）', async () => {
+      await addCustomer(duplicated())
+      const first = await submit({ totalDives: 10 })
+      await receive(first.questionnaire.id, 'C-0001')
+      const visits = (await customer('C-0001')).visitCount
+
+      const second = await submit({ totalDives: 11 })
+      expect(await customer('C-0001')).toMatchObject({ totalDives: 11, visitCount: visits })
+
+      await receive(second.questionnaire.id, 'C-0001')
+      expect((await customer('C-0001')).visitCount).toBe(visits)
     })
   })
 
