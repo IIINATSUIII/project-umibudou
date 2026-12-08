@@ -3,8 +3,9 @@
  * 予約一覧で「問診 N/人数」「受付 N/人数」を出すための集計。画面に依存しない純粋関数にする。
  */
 import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
+import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
 
-type ProgressQuestionnaire = Pick<QuestionnaireData, 'id' | 'reservationId' | 'qrUsed' | 'submissionState'>
+type ProgressQuestionnaire = Pick<QuestionnaireData, 'id' | 'reservationId' | 'qrUsed' | 'submissionState' | 'participantStatus'>
 type ProgressRosterEntry = Pick<RosterEntry, 'id' | 'reservationId' | 'questionnaireId'>
 
 export interface ReservationProgress {
@@ -28,7 +29,7 @@ export function buildReservationProgress(
   const submitted = new Map<string, Set<string>>()
   const usedQr = new Map<string, Set<string>>()
   for (const q of questionnaires) {
-    if (!q.reservationId || q.submissionState === 'pending') continue
+    if (!q.reservationId || q.submissionState === 'pending' || !isActiveParticipantQuestionnaire(q)) continue
     addTo(submitted, q.reservationId, q.id)
     if (q.qrUsed) addTo(usedQr, q.reservationId, q.id)
   }

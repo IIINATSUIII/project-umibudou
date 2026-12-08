@@ -230,6 +230,27 @@ export async function reassignQuestionnaireCustomer(
   return body as ReassignQuestionnaireResult
 }
 
+export async function updateQuestionnaireParticipantStatus(
+  id: string,
+  participantStatus: 'active' | 'cancelled' | 'replaced',
+  participantStatusNote?: string,
+): Promise<QuestionnaireData> {
+  const res = await fetch('/api/questionnaires', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id,
+      participantStatus,
+      ...(participantStatusNote !== undefined ? { participantStatusNote } : {}),
+    }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiRequestError(body?.error || '参加者状態の更新に失敗しました', res.status)
+  }
+  return body.questionnaire as QuestionnaireData
+}
+
 // ─── 顧客台帳 ─────────────────────────────────────────────────
 
 export async function fetchCustomers(options: { includeMerged?: boolean } = {}): Promise<Customer[]> {

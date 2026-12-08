@@ -286,9 +286,32 @@ export async function PATCH(req: NextRequest) {
       }
       delta.staffCheckNote = body.staffCheckNote
     }
+    if (body.participantStatus !== undefined) {
+      if (!['active', 'cancelled', 'replaced'].includes(body.participantStatus)) {
+        return staffJson({ error: '参加者の状態が不正です' }, { status: 400 })
+      }
+      const existing = await store.getQuestionnaireById(body.id)
+      if (!existing) {
+        return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
+      }
+      if (existing.qrUsed && body.participantStatus !== 'active') {
+        return staffJson(
+          { error: '受付済みの問診票は交代・一部キャンセルに変更できません' },
+          { status: 409 },
+        )
+      }
+      delta.participantStatus = body.participantStatus
+      delta.participantStatusUpdatedAt = new Date().toISOString()
+    }
+    if (body.participantStatusNote !== undefined) {
+      if (typeof body.participantStatusNote !== 'string' || body.participantStatusNote.length > 200) {
+        return staffJson({ error: '参加者状態のメモは200文字以内で入力してください' }, { status: 400 })
+      }
+      delta.participantStatusNote = body.participantStatusNote.trim()
+    }
     try {
-      await store.updateQuestionnaire(body.id, delta)
-      return staffJson({ ok: true })
+      const updated = await store.updateQuestionnaire(body.id, delta)
+      return staffJson({ ok: true, questionnaire: updated })
     } catch {
       return staffJson({ error: '保存できませんでした' }, { status: 500 })
     }
