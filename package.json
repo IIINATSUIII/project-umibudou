@@ -15,6 +15,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:security": "node scripts/security-smoke.mjs",
+    "test:postgres": "node scripts/test-postgres.mjs",
     "setup": "bash scripts/setup.sh",
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:import-legacy": "node scripts/migrate-legacy-to-postgres.mjs",
