@@ -229,8 +229,11 @@ describe('JSON保存方式：新規顧客登録が途中で止まった問診の
     expect(await latestQuestionnaire()).toMatchObject({ customerId: 'C-0001', staffReviewStatus: '確認済' })
   })
 
-  it('仮IDの顧客がすでに台帳にあれば、別顧客への付け替えは拒否する', async () => {
-    const id = await seedPending([taroCustomer(), otherCustomer({ id: 'C-0050' })])
+  it('仮IDの顧客がこの問診の人として台帳にできていれば、別顧客への付け替えは拒否する', async () => {
+    const created = otherCustomer({
+      id: 'C-0050', lastName: '山田', firstName: '花子', lastNameKana: 'ヤマダ', firstNameKana: 'ハナコ', birthDate: '2015-04-04',
+    })
+    const id = await seedPending([taroCustomer(), created])
     const response = await staffResolve({ questionnaireId: id, customerId: 'C-0001' })
     expect(response.status).toBe(409)
     expect((await response.json()).error).toContain('顧客 C-0050 に紐付け済み')

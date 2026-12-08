@@ -3,6 +3,7 @@ import type { Customer } from '@/types'
 import {
   buildVisitCountReview,
   rosterAlignedVisitUpdate,
+  rosterSummaryOf,
   validateManualVisit,
   visitCountReviewMark,
 } from '../visitCountReview'
@@ -17,11 +18,15 @@ function customer(id: string, overrides: Partial<Customer> = {}): Customer {
   }
 }
 
+function acceptedQuestionnaire(reservationId: string, customerId = 'C-1') {
+  return { id: 'Q-' + reservationId, reservationId, customerId }
+}
+
 describe('buildVisitCountReview', () => {
   it('台帳の来店回数と名簿の受付数が同じ顧客は出さない', () => {
     const c = customer('C-1', { visitCount: 1, countedReservationIds: '["R-1"]' })
-    const roster = [{ customerId: 'C-1', reservationId: 'R-1', diveDate: '2026-10-01' }]
-    expect(buildVisitCountReview([c], roster)).toEqual([])
+    const roster = [{ customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01' }]
+    expect(buildVisitCountReview([c], roster, [acceptedQuestionnaire('R-1')])).toEqual([])
   })
 
   it('旧版で加算した未受診の分が残っている顧客を出す（名簿にない加算の数も）', () => {
@@ -29,12 +34,12 @@ describe('buildVisitCountReview', () => {
       visitCount: 3, countedReservationIds: '["R-1","R-cancelled"]', lastVisit: '2026/11/20',
     })
     const roster = [
-      { customerId: 'C-1', reservationId: 'R-1', diveDate: '2026-10-01', name: '山田 太郎', course: '体験ダイビング' },
+      { customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01', name: '山田 太郎', course: '体験ダイビング' },
       // 同じ予約が名簿に二重に入っていても1回
-      { customerId: 'C-1', reservationId: 'R-1', diveDate: '2026-10-01', name: '山田 太郎', course: '体験ダイビング' },
+      { customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01', name: '山田 太郎', course: '体験ダイビング' },
       { customerId: 'C-other', reservationId: 'R-9', diveDate: '2026-11-01' },
     ]
-    expect(buildVisitCountReview([c], roster)).toEqual([{
+    expect(buildVisitCountReview([c], roster, [acceptedQuestionnaire('R-1')])).toEqual([{
       customerId: 'C-1',
       name: '山田 太郎',
       nameKana: 'ヤマダ タロウ',
@@ -44,13 +49,17 @@ describe('buildVisitCountReview', () => {
       lastVisit: '2026-11-20',
       rosterLastVisit: '2026-10-01',
       rosterVisits: [{ reservationId: 'R-1', diveDate: '2026-10-01', course: '体験ダイビング', name: '山田 太郎' }],
+      rosterIdentityConflict: false,
+      confirmedRosterVisitCount: 1,
+      confirmedRosterLastVisit: '2026-10-01',
+      rosterVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       reviewed: false,
       updatedAt: '2026-12-01T00:00:00.000Z',
     }])
   })
 
   it('一覧には連絡先・健康情報を含めない', () => {
-    const rows = buildVisitCountReview([customer('C-1', { visitCount: 1 })], [])
+    const rows = buildVisitCountReview([customer('C-1', { visitCount: 1 })], [], [])
     expect(JSON.stringify(rows)).not.toContain('090-1111-2222')
     expect(JSON.stringify(rows)).not.toContain('高血圧')
   })
@@ -66,7 +75,7 @@ describe('buildVisitCountReview', () => {
       customer('C-1', { visitCount: 1 }),
       customer('C-2', { visitCount: 4 }),
       customer('C-3', { visitCount: 5, mergedIntoCustomerId: 'C-2' }),
-    ], [])
+    ], [], [])
     expect(rows.map((row) => row.customerId)).toEqual(['C-2', 'C-1'])
   })
 })
@@ -74,11 +83,11 @@ describe('buildVisitCountReview', () => {
 describe('rosterAlignedVisitUpdate', () => {
   it('来店回数・加算済み予約・最終来店日を名簿にそろえる', () => {
     const roster = [
-      { customerId: 'C-1', reservationId: 'R-2', diveDate: '2026-11-03' },
-      { customerId: 'C-1', reservationId: 'R-1', diveDate: '2026-10-01' },
+      { customerId: 'C-1', reservationId: 'R-2', questionnaireId: 'Q-R-2', diveDate: '2026-11-03' },
+      { customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01' },
       { customerId: 'C-2', reservationId: 'R-3', diveDate: '2026-12-01' },
     ]
-    expect(rosterAlignedVisitUpdate({ id: 'C-1' }, roster)).toEqual({
+    expect(rosterAlignedVisitUpdate(rosterSummaryOf({ id: 'C-1' }, roster, [acceptedQuestionnaire('R-1'), acceptedQuestionnaire('R-2')]))).toEqual({
       visitCount: 2,
       countedReservationIds: '["R-1","R-2"]',
       countedQuestionnaireIds: '[]',
@@ -88,29 +97,29 @@ describe('rosterAlignedVisitUpdate', () => {
   })
 
   it('名簿に受付がなければ 0回・最終来店日なしにする', () => {
-    expect(rosterAlignedVisitUpdate({ id: 'C-1' }, [])).toEqual({
+    expect(rosterAlignedVisitUpdate(rosterSummaryOf({ id: 'C-1' }, [], []))).toEqual({
       visitCount: 0, countedReservationIds: '[]', countedQuestionnaireIds: '[]', lastVisit: '', visitCountReview: '',
     })
   })
 })
 
 describe('「このままでよい」の確認済み', () => {
-  const roster = [{ customerId: 'C-1', reservationId: 'R-1', diveDate: '2026-10-01' }]
+  const roster = [{ customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01' }]
 
   it('確認したときと回数が同じなら確認済み', () => {
     const c = customer('C-1', { visitCount: 220, visitCountReview: visitCountReviewMark(220, 1, 'staff', 'T') })
-    expect(buildVisitCountReview([c], roster)[0].reviewed).toBe(true)
+    expect(buildVisitCountReview([c], roster, [acceptedQuestionnaire('R-1')])[0].reviewed).toBe(true)
   })
 
   it('台帳の回数か名簿の受付数が変わったら、もう一度見直しに出す', () => {
     const mark = visitCountReviewMark(220, 1, 'staff', 'T')
-    expect(buildVisitCountReview([customer('C-1', { visitCount: 221, visitCountReview: mark })], roster)[0].reviewed).toBe(false)
-    const moreRoster = [...roster, { customerId: 'C-1', reservationId: 'R-2', diveDate: '2026-12-01' }]
-    expect(buildVisitCountReview([customer('C-1', { visitCount: 220, visitCountReview: mark })], moreRoster)[0].reviewed).toBe(false)
+    expect(buildVisitCountReview([customer('C-1', { visitCount: 221, visitCountReview: mark })], roster, [acceptedQuestionnaire('R-1')])[0].reviewed).toBe(false)
+    const moreRoster = [...roster, { customerId: 'C-1', reservationId: 'R-2', questionnaireId: 'Q-R-2', diveDate: '2026-12-01' }]
+    expect(buildVisitCountReview([customer('C-1', { visitCount: 220, visitCountReview: mark })], moreRoster, [acceptedQuestionnaire('R-1'), acceptedQuestionnaire('R-2')])[0].reviewed).toBe(false)
   })
 
   it('壊れた記録は確認済みとみなさない', () => {
-    expect(buildVisitCountReview([customer('C-1', { visitCount: 5, visitCountReview: '{' })], roster)[0].reviewed).toBe(false)
+    expect(buildVisitCountReview([customer('C-1', { visitCount: 5, visitCountReview: '{' })], roster, [acceptedQuestionnaire('R-1')])[0].reviewed).toBe(false)
   })
 })
 
@@ -145,4 +154,33 @@ describe('validateManualVisit（回数を入力）', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors[field]).toBeDefined()
   })
+})
+
+it('同じ氏名でも名簿と問診票の顧客IDが異なれば、回数が一致する顧客も含めて両方を保留する', () => {
+  const customers = [customer('C-1', { visitCount: 1 }), customer('C-2')]
+  const roster = [{ customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01' }]
+  const rows = buildVisitCountReview(customers, roster, [acceptedQuestionnaire('R-1', 'C-2')])
+  expect(rows.map(({ customerId, rosterIdentityConflict }) => [customerId, rosterIdentityConflict]))
+    .toEqual([['C-1', true], ['C-2', true]])
+})
+
+it('問診票の欠落・本人未確認・予約ID不一致を名簿の照合エラーとして扱う', () => {
+  const roster = [{ customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-R-1', diveDate: '2026-10-01' }]
+  const accepted = acceptedQuestionnaire('R-1')
+  for (const questionnaires of [
+    [],
+    [{ ...accepted, staffReviewStatus: '要対応' as const }],
+    [{ ...accepted, reservationId: 'R-2' }],
+  ]) {
+    expect(rosterSummaryOf({ id: 'C-1' }, roster, questionnaires).rosterIdentityConflict).toBe(true)
+  }
+})
+
+it('問診票がない受付の旧加算記録を持つ顧客も自動補正を保留する', () => {
+  const customers = [customer('C-1'), customer('C-2', { visitCount: 1, countedQuestionnaireIds: '["Q-1"]' })]
+  const roster = [{ customerId: 'C-1', reservationId: 'R-1', questionnaireId: 'Q-1', diveDate: '2026-10-01' }]
+  const rows = buildVisitCountReview(customers, roster, [])
+  expect(rows.map(({ customerId, rosterIdentityConflict }) => [customerId, rosterIdentityConflict]))
+    .toEqual([['C-1', true], ['C-2', true]])
+  expect(rosterSummaryOf(customers[1], roster, []).rosterIdentityConflict).toBe(true)
 })

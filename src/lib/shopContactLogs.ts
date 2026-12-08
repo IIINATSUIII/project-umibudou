@@ -52,6 +52,13 @@ export const CONTACT_RESULT_LABELS: Record<ShopContactResult, string> = {
 
 const MAX_LOG_ENTRIES = 50
 
+export class ShopContactLogLimitError extends Error {
+  constructor() {
+    super(`連絡記録が上限（${MAX_LOG_ENTRIES}件）に達しているため追記できません。`)
+    this.name = 'ShopContactLogLimitError'
+  }
+}
+
 function isValidEntry(value: unknown): value is ShopContactLogEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
@@ -115,6 +122,9 @@ export function appendShopContactLog(
   now = new Date().toISOString(),
 ): { serialized: string; entry: ShopContactLogEntry; logs: ShopContactLogEntry[] } {
   const existing = parseShopContactLogs(raw)
+  if (existing.length >= MAX_LOG_ENTRIES) {
+    throw new ShopContactLogLimitError()
+  }
   const entry: ShopContactLogEntry = {
     id: `CL-${existing.length + 1}-${now}`,
     recordedAt: now,
@@ -124,7 +134,7 @@ export function appendShopContactLog(
     result: input.result,
     ...(input.nextAction ? { nextAction: input.nextAction.trim() } : {}),
   }
-  const logs = [...existing, entry].slice(-MAX_LOG_ENTRIES)
+  const logs = [...existing, entry]
   return { serialized: JSON.stringify(logs), entry, logs }
 }
 

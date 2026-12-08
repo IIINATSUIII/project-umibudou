@@ -24,7 +24,7 @@ import {
   isCancellableReservationStatus,
 } from '@/lib/reservationStatus'
 import { cancellationReasonFromRequest, hasPendingCancellationRequest } from '@/lib/cancellationRequest'
-import { appendShopContactLog, validateShopContactLogInput } from '@/lib/shopContactLogs'
+import { appendShopContactLog, ShopContactLogLimitError, validateShopContactLogInput } from '@/lib/shopContactLogs'
 import {
   generateQuestionnaireToken,
   getQuestionnaireExpiry,
@@ -208,8 +208,15 @@ export async function PATCH(req: NextRequest) {
       const current = (await store.getReservations()).find((reservation) => reservation.id === id)
       if (!current) return staffJson({ error: '予約が見つかりません' }, { status: 404 })
       const staffLabel = auth.session.email || 'スタッフ'
-      const appended = appendShopContactLog(current.shopContactLogs, validated.data, staffLabel)
-      delta = { ...delta, shopContactLogs: appended.serialized }
+      try {
+        const appended = appendShopContactLog(current.shopContactLogs, validated.data, staffLabel)
+        delta = { ...delta, shopContactLogs: appended.serialized }
+      } catch (err) {
+        if (err instanceof ShopContactLogLimitError) {
+          return staffJson({ error: err.message }, { status: 409 })
+        }
+        throw err
+      }
     }
     if (delta.customerId !== undefined) {
       const targetCustomerId = delta.customerId.trim()

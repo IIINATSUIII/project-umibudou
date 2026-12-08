@@ -159,3 +159,18 @@ it('完了済みの問診をスタッフが再保存しても、スタッフが�
   expect(memory.customers).toHaveLength(1)
   expect(memory.customers[0]).toMatchObject({healthNotes:'スタッフ確認済みのメモ',updatedAt:'2026-10-06T09:00:00.000Z'})
 })
+
+it('台帳への追加に失敗したあと、記録した顧客IDが別の人の行になっていたら、その台帳は変えず本人確認へ回す（Issue #115）', async () => {
+  memory.fail='addCustomer'
+  await expect(saveSubmission(memory.reservations[0],validAnswers)).rejects.toThrow()
+  const reserved = memory.qs[0].customerId!
+  memory.customers.push({id:reserved,lastName:'比嘉',firstName:'次郎',lastNameKana:'ヒガ',firstNameKana:'ジロウ',birthDate:'1985-05-05',healthNotes:'元の記録'} as Customer)
+
+  const q = await saveSubmission(memory.reservations[0],validAnswers)
+
+  expect(memory.customers).toHaveLength(1)
+  expect(memory.customers[0]).toMatchObject({firstName:'次郎',healthNotes:'元の記録'})
+  expect(q.customerId).toBeFalsy()
+  expect(memory.qs[0].staffReviewStatus).toBe('要対応')
+  expect(memory.reservations[0].customerId).toBeFalsy()
+})

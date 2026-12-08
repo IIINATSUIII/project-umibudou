@@ -177,4 +177,31 @@ describe('店舗都合の中止・変更と顧客連絡記録 (#123)', () => {
     expect(res.status).toBe(400)
     expect(storeMock.updateReservation).not.toHaveBeenCalled()
   })
+
+  it('連絡記録が50件上限に達している場合は古い記録を消さず 409 で拒否する', async () => {
+    let raw: string | undefined
+    for (let i = 0; i < 50; i += 1) {
+      raw = appendShopContactLog(
+        raw,
+        { decision: 'cancel', channel: 'phone', result: i === 0 ? 'contacted' : 'no_answer' },
+        'guide@example.com',
+        `2026-12-09T10:${String(i).padStart(2, '0')}:00.000Z`,
+      ).serialized
+    }
+    const target = makeReservation({ id: 'R-limit', shopContactLogs: raw })
+    storeMock.getReservations.mockResolvedValue([target])
+
+    const req = new NextRequest('http://localhost/api/reservations', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'R-limit',
+        expectedUpdatedAt: target.updatedAt,
+        shopContactLog: { decision: 'cancel', channel: 'phone', result: 'no_answer' },
+      }),
+    })
+    const res = await PATCH(req)
+    expect(res.status).toBe(409)
+    expect(storeMock.updateReservation).not.toHaveBeenCalled()
+  })
 })

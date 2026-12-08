@@ -419,12 +419,13 @@ export type VisitCountReviewResult =
 export async function reviewVisitCount(
   customerId: string,
   expectedUpdatedAt: string,
+  expectedRosterVersion: string,
   operation: VisitCountReviewAction,
 ): Promise<VisitCountReviewResult> {
   const r = await fetch('/api/customers/visit-review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customerId, expectedUpdatedAt, ...operation }),
+    body: JSON.stringify({ customerId, expectedUpdatedAt, expectedRosterVersion, ...operation }),
   })
   const body = await r.json().catch(() => ({}))
   if (r.status === 400 && body?.error === 'VALIDATION_ERROR') return { status: 'invalid', fields: body.fields ?? {} }
