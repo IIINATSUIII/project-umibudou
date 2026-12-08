@@ -3,6 +3,7 @@
  * サーバーの API ルートを fetch し、Google Sheets のデータを操作する。
  */
 
+import type { VisitCountReviewRow } from './visitCountReview'
 import type { VisitHistory } from './visitHistory'
 import type { CustomerFieldErrors } from './customerValidation'
 import type { NewCustomerFieldErrors, NewCustomerInput } from './customerCreation'
@@ -373,6 +374,24 @@ export async function fetchVisitHistory(
   if (r.status === 403) return { status: 'forbidden' }
   if (!r.ok) return null
   return r.json()
+}
+/** 来店回数の見直しリスト（Issue #147） */
+export async function fetchVisitCountReview(): Promise<VisitCountReviewRow[]> {
+  const r = await fetch('/api/customers/visit-review', { cache: 'no-store' })
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiRequestError(body?.error || '見直しリストを読み込めませんでした。', r.status)
+  return body.rows ?? []
+}
+/** 1人の顧客の来店回数・最終来店日を名簿に合わせる（Issue #147） */
+export async function alignVisitCountToRoster(customerId: string, expectedUpdatedAt: string) {
+  const r = await fetch('/api/customers/visit-review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ customerId, expectedUpdatedAt }),
+  })
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiRequestError(body?.message || body?.error || '来店回数を更新できませんでした。', r.status)
+  return body as { customerId: string; visitCount: number; lastVisit: string }
 }
 export async function addRoster(data: {
   questionnaireId: string

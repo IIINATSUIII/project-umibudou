@@ -40,6 +40,7 @@ vi.mock('@/lib/checkinHandoffStore', () => ({
 
 import * as customers from '@/app/api/customers/route'
 import * as customerMerge from '@/app/api/customers/merge/route'
+import * as visitReview from '@/app/api/customers/visit-review/route'
 import * as roster from '@/app/api/roster/route'
 import * as setup from '@/app/api/setup/route'
 import * as urls from '@/app/api/reservations/questionnaire-url/route'
@@ -59,6 +60,8 @@ const actions = [
   { path: '/api/customers', method: 'POST', handler: customers.POST, body: {}, status: 400 },
   { path: '/api/customers', method: 'PATCH', handler: customers.PATCH, body: { id: 'missing' }, status: 404 },
   { path: '/api/customers/merge', method: 'POST', handler: customerMerge.POST, body: {}, status: 400 },
+  { path: '/api/customers/visit-review', method: 'GET', handler: visitReview.GET, status: 200 },
+  { path: '/api/customers/visit-review', method: 'POST', handler: visitReview.POST, body: {}, status: 400 },
   { path: '/api/roster', method: 'GET', handler: roster.GET, status: 200 },
   { path: '/api/roster', method: 'POST', handler: roster.POST, body: { questionnaireId: 'missing', method: '手動照合' }, status: 404 },
   { path: '/api/setup', method: 'POST', handler: setup.POST, body: {}, status: 200 },
