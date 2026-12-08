@@ -221,8 +221,9 @@ npm run test:postgres
 3. `npm run lint` によるLint
 4. `npm run typecheck` による型チェック
 5. `npm test` による回帰テスト
-6. `npm run build` による本番ビルド確認
-7. `npm run test:security` による使い捨てJSONデータでのHTTP検証
+6. `npm run test:postgres` による PostgreSQL の統合テスト
+7. `npm run build` による本番ビルド確認
+8. `npm run test:security` による使い捨てJSONデータでのHTTP検証
 
 GitHubリポジトリの **Settings → Branches** で、`main`へのマージ条件にActionsのジョブ **Lint, typecheck, and build** を必須チェックとして追加すると、チェックに失敗した変更のマージを防止できます。
 
