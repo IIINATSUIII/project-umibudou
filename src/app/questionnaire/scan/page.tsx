@@ -14,6 +14,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
+import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth, usePermission } from '@/lib/authContext'
@@ -604,6 +605,15 @@ function ScanContent() {
                 <VisitHistoryLine history={visitHistory} />
                 <div className="p-4 space-y-2 text-sm">
                   <p>予約コース：{reservation?.courseName ?? '-'}</p>
+                  <p>
+                    ダイブレベル：
+                    <span className="font-medium text-slate-800">
+                      経験 {formatTotalDives(result.totalDives)}
+                    </span>
+                    {' ／ '}
+                    {formatCCardSummary(result)}
+                    {' ／ '}最終ダイブ：{formatLastDiveSummary(result)}
+                  </p>
                   <p>
                     同意：リスク {result.agreeRisk ? '✅' : '❌'} ／医療処置{' '}
                     {result.agreeMedical ? '✅' : '❌'} ／写真{' '}

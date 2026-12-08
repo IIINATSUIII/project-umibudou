@@ -27,6 +27,7 @@ import AppShell from '@/components/AppShell'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers } from '@/lib/api'
+import { formatTotalDives } from '@/lib/diveLevel'
 import { matchesCustomer } from '@/lib/customerSearch'
 import {
   C_CARD_FILTER_ALL,
@@ -61,14 +62,15 @@ const URL_SYNC_DELAY = 250
 const DEFAULT_SORT: CustomerSort = 'lastVisitDesc'
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const
 
-type ColumnKey = 'kana' | 'phone' | 'email' | 'cCard' | 'visitCount' | 'lastVisit'
+type ColumnKey = 'kana' | 'phone' | 'email' | 'cCard' | 'totalDives' | 'visitCount' | 'lastVisit'
 
 const COLUMN_LABELS: Record<ColumnKey, string> = {
   kana: 'ふりがな',
   phone: '電話番号',
   email: 'メール',
   cCard: 'Cカード',
-  visitCount: '来店回数',
+  totalDives: '経験本数（総本数）',
+  visitCount: '来店回数（当店）',
   lastVisit: '最終来店',
 }
 
@@ -120,6 +122,7 @@ function CustomersView() {
     phone: false,
     email: false,
     cCard: true,
+    totalDives: true,
     visitCount: true,
     lastVisit: true,
   })
@@ -461,6 +464,18 @@ function CustomersView() {
                     {visibleColumns.phone && <th className="px-3 py-2.5 font-medium">電話番号</th>}
                     {visibleColumns.email && <th className="px-3 py-2.5 font-medium">メール</th>}
                     {visibleColumns.cCard && <th className="px-3 py-2.5 font-medium">Cカード</th>}
+                    {visibleColumns.totalDives && (
+                      <th className="px-3 py-2.5 font-medium">
+                        <button
+                          type="button"
+                          onClick={() => setSort(sort === 'totalDivesDesc' ? 'totalDivesAsc' : 'totalDivesDesc')}
+                          className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-slate-200/60 hover:text-slate-900"
+                        >
+                          <span>経験本数</span>
+                          {renderSortIcon(sort === 'totalDivesAsc' ? 'totalDivesAsc' : 'totalDivesDesc')}
+                        </button>
+                      </th>
+                    )}
                     {visibleColumns.visitCount && (
                       <th className="px-3 py-2.5 font-medium">
                         <button
@@ -468,7 +483,7 @@ function CustomersView() {
                           onClick={() => setSort('visitCountDesc')}
                           className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-slate-200/60 hover:text-slate-900"
                         >
-                          <span>来店回数</span>
+                          <span>来店回数（当店）</span>
                           {renderSortIcon('visitCountDesc')}
                         </button>
                       </th>
@@ -529,6 +544,13 @@ function CustomersView() {
                               なし
                             </Badge>
                           )}
+                        </td>
+                      )}
+                      {visibleColumns.totalDives && (
+                        <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-700">
+                          <span className={c.totalDives == null ? 'text-slate-400' : 'font-semibold'}>
+                            {formatTotalDives(c.totalDives)}
+                          </span>
                         </td>
                       )}
                       {visibleColumns.visitCount && (
@@ -613,7 +635,8 @@ function CustomersView() {
                       </Badge>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                      <span>来店 {c.visitCount}回</span>
+                      <span>経験 {formatTotalDives(c.totalDives)}</span>
+                      <span>当店来店 {c.visitCount}回</span>
                       <span>{c.lastVisit ? `最終 ${c.lastVisit}（${formatLastVisitAgo(c.lastVisit)}）` : '来店実績なし'}</span>
                     </div>
                   </div>

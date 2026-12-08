@@ -28,6 +28,7 @@ import {
   type CustomerFieldErrors,
   type CustomerGender,
 } from '@/lib/customerValidation'
+import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import type { Customer, QuestionnaireReservationLink, Reservation } from '@/types'
 
 /** 編集フォームの入力値（数値もいったん文字列で保持する） */
@@ -788,21 +789,21 @@ function CustomerDetailContent() {
 
           <Card className="p-4">
             <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800">
-              <Award className="h-4 w-4 text-ocean-600" /> スキル・資格
+              <Award className="h-4 w-4 text-ocean-600" /> スキル・資格（ダイブレベル）
             </h2>
-            {customer.hasCCard ? (
-              <div className="flex items-center gap-2">
-                <Badge variant="teal">{customer.cCardType || 'Cカードあり'}</Badge>
-                <span className="text-sm text-gray-500">
-                  総本数{' '}
-                  {customer.totalDives == null
-                    ? '未回答'
-                    : `${customer.totalDives}本`}
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant={customer.hasCCard ? 'teal' : 'outline'}>
+                {formatCCardSummary(customer)}
+              </Badge>
+              <span className="text-sm text-gray-700 font-medium">
+                経験本数（総本数） {formatTotalDives(customer.totalDives)}
+              </span>
+              {(customer.lastDivePeriod || customer.lastDiveDate) && (
+                <span className="text-xs text-gray-500">
+                  最終ダイブ：{formatLastDiveSummary(customer)}
                 </span>
-              </div>
-            ) : (
-              <p className="text-sm text-gray-500">Cカードなし</p>
-            )}
+              )}
+            </div>
           </Card>
         </div>
 

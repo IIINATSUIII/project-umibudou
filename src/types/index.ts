@@ -338,4 +338,10 @@ export interface RosterEntry {
   staffName: string
   checkedInAt: string
   checkInMethod: 'QR読取' | '手動照合' | '手動復旧'
+  /** GET /api/roster で表示用に結合するダイブレベル情報（永続化列ではない・Issue #176） */
+  hasCCard?: boolean
+  cCardType?: string
+  cCardOrg?: string
+  totalDives?: number | null
+  lastDivePeriod?: string
 }

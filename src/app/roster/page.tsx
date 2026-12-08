@@ -16,6 +16,7 @@ import AppShell from '@/components/AppShell'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth } from '@/lib/authContext'
 import { fetchRoster } from '@/lib/api'
+import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import { toSafeCsvCell } from '@/lib/csv'
 import type { RosterEntry } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -41,6 +42,7 @@ const GENDER_LABELS: Record<string, string> = {
 
 type OptionalColumnKey =
   | 'nameKana'
+  | 'diveLevel'
   | 'birthDate'
   | 'age'
   | 'gender'
@@ -53,6 +55,7 @@ type OptionalColumnKey =
 
 const COLUMN_LABELS: Record<OptionalColumnKey, string> = {
   nameKana: 'カナ',
+  diveLevel: 'ダイブレベル（経験本数・Cカード）',
   birthDate: '生年月日',
   age: '年齢',
   gender: '性別',
@@ -123,6 +126,7 @@ function RosterContent() {
   const [courseFilter, setCourseFilter] = useState('')
   const [visibleColumns, setVisibleColumns] = useState<Record<OptionalColumnKey, boolean>>({
     nameKana: true,
+    diveLevel: true,
     birthDate: true,
     age: true,
     gender: true,
@@ -395,6 +399,9 @@ function RosterContent() {
                 </th>
                 <th className="whitespace-nowrap px-3 py-2.5 font-medium">ダイブ日</th>
                 <th className="whitespace-nowrap px-3 py-2.5 font-medium">コース</th>
+                <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium print:hidden', !visibleColumns.diveLevel && 'hidden')}>
+                  ダイブレベル
+                </th>
                 <th className={cn('whitespace-nowrap px-3 py-2.5 font-medium', !visibleColumns.staffName && 'hidden print:table-cell')}>
                   担当
                 </th>
@@ -438,6 +445,15 @@ function RosterContent() {
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-700">
                     {r.course}
+                  </td>
+                  <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-700 print:hidden', !visibleColumns.diveLevel && 'hidden')}>
+                    <div className="font-medium text-slate-800">
+                      経験 {formatTotalDives(r.totalDives)}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {formatCCardSummary(r)}
+                      {r.lastDivePeriod ? ` · 最終 ${formatLastDiveSummary(r)}` : ''}
+                    </div>
                   </td>
                   <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-600', !visibleColumns.staffName && 'hidden print:table-cell')}>
                     {r.staffName}
