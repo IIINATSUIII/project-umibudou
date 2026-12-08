@@ -548,7 +548,7 @@ async function matchCustomerForQuestionnaire(client: PoolClient, form: Questionn
     `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers
      WHERE merged_into_customer_id IS NULL
        AND (
-         ($1 <> '' AND lower(btrim(email)) = $1)
+         ($1 <> '' AND lower(btrim(normalize(email, NFKC), E' \\t\\r\\n\\f')) = $1)
          OR ($2 <> '' AND right(regexp_replace(normalize(phone, NFKC), '[^0-9]', '', 'g'), 9) = right($2, 9))
          OR ($3 <> '' AND regexp_replace(
                normalize(btrim(birth_date), NFKC),
