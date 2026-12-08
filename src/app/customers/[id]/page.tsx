@@ -29,6 +29,7 @@ import {
   type CustomerGender,
 } from '@/lib/customerValidation'
 import type { Customer, QuestionnaireReservationLink, Reservation } from '@/types'
+import { usePostalAddress } from '@/lib/usePostalAddress'
 
 /** 編集フォームの入力値（数値もいったん文字列で保持する） */
 interface ProfileForm {
@@ -152,6 +153,7 @@ function CustomerDetailContent() {
   // 編集状態
   const [editingProfile, setEditingProfile] = useState(false)
   const [form, setForm] = useState<ProfileForm | null>(null)
+  const fillAddress = usePostalAddress((update) => setForm((f) => (f ? { ...f, address: update(f.address) } : f)))
   const [editingNote, setEditingNote] = useState(false)
   const [guideNote, setGuideNote] = useState('')
 
@@ -588,7 +590,7 @@ function CustomerDetailContent() {
                     <input
                       disabled={saving}
                       value={form.postalCode}
-                      onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
+                      onChange={(e) => { setForm({ ...form, postalCode: e.target.value }); fillAddress(e.target.value) }}
                       inputMode="numeric"
                       className={INPUT_CLASS}
                       placeholder="900-0000"
