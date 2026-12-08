@@ -5,7 +5,7 @@
  */
 import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
-import { isCancelledReservationStatus } from './reservationStatus'
+import { isQuestionnaireReservationAllowed } from './reservationStatus'
 
 export type PendingHealthCheckStatus = '未確認' | '要対応'
 
@@ -61,7 +61,7 @@ export function buildPendingHealthChecks(params: {
   const reservationById = new Map<string, Pick<Reservation, 'id' | 'diveDate' | 'courseName' | 'status'>>()
   for (const reservation of reservations) {
     if (reservation.diveDate !== targetDate) continue
-    if (isCancelledReservationStatus(reservation.status)) continue
+    if (!isQuestionnaireReservationAllowed(reservation.status)) continue
     reservationById.set(reservation.id, reservation)
   }
 
@@ -96,7 +96,7 @@ export function buildPendingHealthChecks(params: {
     (a, b) =>
       Number(b.checkedIn) - Number(a.checkedIn) ||
       Number(b.staffCheckStatus === '要対応') - Number(a.staffCheckStatus === '要対応') ||
-      a.submittedAt.localeCompare(b.submittedAt) ||
+      (a.submittedAt ?? '').localeCompare(b.submittedAt ?? '') ||
       a.questionnaireId.localeCompare(b.questionnaireId),
   )
 }

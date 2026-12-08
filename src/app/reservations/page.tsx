@@ -408,7 +408,7 @@ function ReservationsContent() {
             要再連絡（{followUpContactCount}件）
           </button>
         )}
-        {canReadQuestionnaires && pendingHealthByReservation.size > 0 && (
+        {canReadQuestionnaires && (pendingHealthByReservation.size > 0 || onlyPendingHealthChecks) && (
           <button
             type="button"
             aria-pressed={onlyPendingHealthChecks}
@@ -496,7 +496,7 @@ function ReservationsContent() {
                                   className="text-xs px-2 py-0.5 rounded border bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
                                 >
                                   健康確認待ち {pendingHealth.total}名
-                                  {pendingHealth.checkedInPending > 0 ? `（受付済 ${pendingHealth.checkedInPending}名）` : ''}
+                                  {showCheckedIn && pendingHealth.checkedInPending > 0 ? `（受付済 ${pendingHealth.checkedInPending}名）` : ''}
                                 </Link>
                               )}
                             </>

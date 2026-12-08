@@ -172,4 +172,48 @@ describe('当日の健康確認待ち参加者の追跡 (#159)', () => {
       notCheckedInPending: 1,
     })
   })
+
+  it('roster=null 時は qrUsed で判定し、roster=[] 時は名簿を正とし、返金済(STS-06)・cancelled・空文字も正しく扱う', () => {
+    const todayRes = makeReservation({ id: 'R-TODAY', diveDate: '2026-12-08' })
+    const refundedRes = makeReservation({ id: 'R-REFUND', diveDate: '2026-12-08', status: 'STS-06' })
+
+    const qEmptyStatus = makeQuestionnaire({
+      id: 'Q-empty',
+      reservationId: 'R-TODAY',
+      staffCheckStatus: '' as unknown as QuestionnaireData['staffCheckStatus'],
+      qrUsed: true,
+    })
+    const qCancelled = makeQuestionnaire({
+      id: 'Q-cancelled',
+      reservationId: 'R-TODAY',
+      participantStatus: 'cancelled',
+    })
+    const qRefunded = makeQuestionnaire({
+      id: 'Q-refunded',
+      reservationId: 'R-REFUND',
+    })
+
+    // roster が null（権限なし）なら qrUsed: true を受付済みにする
+    const withNullRoster = buildPendingHealthChecks({
+      reservations: [todayRes, refundedRes],
+      questionnaires: [qEmptyStatus, qCancelled, qRefunded],
+      roster: null,
+      targetDate: '2026-12-08',
+    })
+    expect(withNullRoster).toHaveLength(1)
+    expect(withNullRoster[0]).toMatchObject({
+      questionnaireId: 'Q-empty',
+      staffCheckStatus: '未確認',
+      checkedIn: true,
+    })
+
+    // roster が []（名簿取得済み・未登録）なら qrUsed: true でも未受付扱い
+    const withEmptyRoster = buildPendingHealthChecks({
+      reservations: [todayRes, refundedRes],
+      questionnaires: [qEmptyStatus],
+      roster: [],
+      targetDate: '2026-12-08',
+    })
+    expect(withEmptyRoster[0].checkedIn).toBe(false)
+  })
 })
