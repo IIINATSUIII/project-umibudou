@@ -311,8 +311,8 @@ export async function upsertSheetProjection(
     registeredAt: 'createdAt',
     highBloodPressure: 'hypertension',
     doctorDivingPermit: 'doctorClearance',
-    staffReviewStatus: 'staffCheckStatus',
-    staffReviewNotes: 'staffCheckNote',
+    // staffReviewStatus / staffReviewNotes（本人確認）は健康確認の別名ではない。空欄のときに
+    // 健康確認の状態・メモで埋めると、Sheets の本人確認欄に健康のメモが載るため対応させない（Issue #117）。
   }
   for (const header of config.headers) {
     const key = canonicalHeader(config.sheetName, header)

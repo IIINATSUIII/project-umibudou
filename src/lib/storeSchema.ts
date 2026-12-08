@@ -216,10 +216,11 @@ const QUESTIONNAIRE_ALIAS_GROUPS = [
   ['lastDivePeriod', 'lastDiveExperience'],
   ['consentAt', 'consentedAt'],
   ['doctorClearance', 'doctorDivingPermit'],
-  ['staffCheckStatus', 'staffReviewStatus'],
-  ['staffCheckNote', 'staffReviewNotes'],
   ['cCardType', 'cCardStatus'],
 ]
+// staffReviewStatus / staffReviewNotes は健康確認の旧名だが、現行の問診では本人確認（名寄せ）の状態・メモで、
+// 健康確認（staffCheckStatus / staffCheckNote）と値が違って当然（Issue #117）。別名として突き合わせず、
+// 健康確認の列がない旧形式の行だけ normalizeQuestionnaire が旧名から読み替える（通常の読取と同じ規則）。
 
 const populatedValue = (value: unknown) =>
   value !== undefined && value !== null && text(value).trim() !== ''
