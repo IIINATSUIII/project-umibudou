@@ -6,6 +6,7 @@ import { withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
 import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
@@ -52,6 +53,9 @@ export async function POST(req: NextRequest) {
         : recordCheckinVisitInLock(store, id, { questionnaires, reservations, roster: rosterAfter })
       const q = questionnaires.find((item) => item.id === questionnaireId) as QuestionnaireData | undefined
       if (!q) return { error: '問診情報が見つかりません' }
+      if (!isActiveParticipantQuestionnaire(q)) {
+        return { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' }
+      }
       const existing = roster.find((item) => item.questionnaireId === q.id)
       if (method === 'QR読取') {
         if (!body.qrToken || body.qrToken !== q.qrToken) return { error: 'QRコードが無効です' }
@@ -89,8 +93,11 @@ export async function POST(req: NextRequest) {
     })
     if (result.error) {
       const errorMessage = result.error
-      const status = errorMessage.includes('MSG-22') || errorMessage.includes('本日の予約')
-        ? 409
+      const status =
+        errorMessage.includes('MSG-22') ||
+        errorMessage.includes('本日の予約') ||
+        errorMessage.includes('枠外となっているため受付できません')
+          ? 409
         : errorMessage.includes('問診情報') || errorMessage.includes('予約情報')
           ? 404
           : 400

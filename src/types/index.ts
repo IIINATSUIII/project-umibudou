@@ -186,6 +186,12 @@ export interface QuestionnaireData {
   staffCheckNote?: string
   qrIssuedAt?: string
   submissionState?: 'pending' | 'complete'
+  /** 複数人予約での参加者の状態（Issue #122）。cancelled / replaced は履歴を残したまま提出枠から除外する */
+  participantStatus?: 'active' | 'cancelled' | 'replaced'
+  /** 参加者の状態を更新した日時（ISO 8601） */
+  participantStatusUpdatedAt?: string
+  /** 交代・一部キャンセル時のスタッフメモ */
+  participantStatusNote?: string
 }
 
 /** 検索候補に表示し、健康情報を含めない一覧用データ */
@@ -235,6 +241,9 @@ export type QuestionnaireFormData = Omit<
   | 'staffCheckNote'
   | 'qrIssuedAt'
   | 'submissionState'
+  | 'participantStatus'
+  | 'participantStatusUpdatedAt'
+  | 'participantStatusNote'
 >
 
 export interface Customer {

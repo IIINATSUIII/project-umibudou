@@ -85,6 +85,7 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'medicalCertificate', 'doctorClearance', 'staffCheckStatus', 'staffCheckNote', 'submissionState',
   'agreeRisk', 'agreeMedical', 'agreePhoto', 'consentAt', 'qrToken', 'qrExpiresAt', 'qrUsed',
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
+  'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
 ]
 
 export const CUSTOMER_FIELDS: (keyof Customer)[] = [
@@ -98,7 +99,7 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt',
 ])
 
 const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
@@ -354,6 +355,9 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     staffCheckStatus: optionalString(row, 'staff_check_status') as QuestionnaireData['staffCheckStatus'],
     staffCheckNote: optionalString(row, 'staff_check_note'),
     submissionState: optionalString(row, 'submission_state') as QuestionnaireData['submissionState'],
+    participantStatus: (optionalString(row, 'participant_status') || undefined) as QuestionnaireData['participantStatus'],
+    participantStatusUpdatedAt: dateTimeString(row, 'participant_status_updated_at'),
+    participantStatusNote: optionalString(row, 'participant_status_note'),
   }
 }
 
@@ -1160,7 +1164,7 @@ async function submitQuestionnaire(
         ? Math.max(1, Math.floor(reservation.guestCount))
         : 1
       const countResult = await client.query(
-        'SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1',
+        "SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1 AND COALESCE(NULLIF(participant_status, ''), 'active') = 'active'",
         [reservation.id],
       )
       if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {

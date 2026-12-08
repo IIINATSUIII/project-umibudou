@@ -115,6 +115,9 @@ export const HEADERS = {
     'staffCheckStatus',
     'staffCheckNote',
     'submissionState',
+    'participantStatus',
+    'participantStatusUpdatedAt',
+    'participantStatusNote',
   ],
   CUSTOMERS: [
     'id',

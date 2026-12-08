@@ -10,8 +10,13 @@ import QuestionnaireAnswers from '@/components/QuestionnaireAnswers'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import QuestionnaireIdentityReview from '@/components/QuestionnaireIdentityReview'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
-import { useAuth } from '@/lib/authContext'
-import { fetchQuestionnaireById, fetchQuestionnaireListItems } from '@/lib/api'
+import { useAuth, usePermission } from '@/lib/authContext'
+import {
+  ApiRequestError,
+  fetchQuestionnaireById,
+  fetchQuestionnaireListItems,
+  updateQuestionnaireParticipantStatus,
+} from '@/lib/api'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { reservationStatusLabel } from '@/lib/reservationStatus'
 import { todayInTokyo } from '@/lib/questionnaireList'
@@ -34,6 +39,7 @@ export default function QuestionnaireDetailPage() {
 
 function QuestionnaireDetail() {
   const user = useAuth()
+  const canWriteQuestionnaires = usePermission('questionnaires.write')
   const router = useRouter()
   const searchParams = useSearchParams()
   const { id } = useParams<{ id: string }>()
@@ -42,6 +48,9 @@ function QuestionnaireDetail() {
   const [summary, setSummary] = useState<QuestionnaireListItem | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [participantNote, setParticipantNote] = useState('')
+  const [participantSaving, setParticipantSaving] = useState(false)
+  const [participantMessage, setParticipantMessage] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -50,6 +59,7 @@ function QuestionnaireDetail() {
         fetchQuestionnaireListItems({ id, fresh: true }),
       ])
       setQuestionnaire(detail)
+      setParticipantNote(detail.participantStatusNote ?? '')
       setSummary(items[0] ?? null)
       setError('')
     } catch {
@@ -74,6 +84,58 @@ function QuestionnaireDetail() {
     ? { href: `/questionnaire/scan?id=${encodeURIComponent(id)}`, label: '← QR受付へ戻る' }
     : { href: '/questionnaires', label: '← 問診票一覧へ' }
   const isToday = summary?.diveDate === todayInTokyo()
+  const participantStatus = questionnaire?.participantStatus ?? 'active'
+
+  async function handleParticipantStatusChange(nextStatus: 'active' | 'cancelled' | 'replaced') {
+    if (!questionnaire) return
+    setParticipantSaving(true)
+    setParticipantMessage('')
+    try {
+      const noteToSend = nextStatus === 'active' ? '' : participantNote
+      const updated = await updateQuestionnaireParticipantStatus(
+        questionnaire.id,
+        nextStatus,
+        noteToSend,
+      )
+      setQuestionnaire(updated)
+      setParticipantNote(updated.participantStatusNote ?? '')
+      setParticipantMessage(
+        nextStatus === 'active'
+          ? '参加者の状態を有効に戻しました。'
+          : '問診・同意の記録を残したまま提出枠から除外しました。交代者は同じ予約URLから問診を提出できます。',
+      )
+    } catch (err) {
+      setParticipantMessage(err instanceof ApiRequestError ? err.message : '参加者状態の更新に失敗しました。')
+    } finally {
+      setParticipantSaving(false)
+    }
+  }
+
+  async function handleSaveParticipantNoteOnly() {
+    if (!questionnaire) return
+    setParticipantSaving(true)
+    setParticipantMessage('')
+    try {
+      const res = await fetch('/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: questionnaire.id, participantStatusNote: participantNote }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new ApiRequestError(body?.error || 'メモの保存に失敗しました', res.status)
+      }
+      if (body.questionnaire) {
+        setQuestionnaire(body.questionnaire as QuestionnaireData)
+        setParticipantNote((body.questionnaire as QuestionnaireData).participantStatusNote ?? '')
+      }
+      setParticipantMessage('メモを保存しました。')
+    } catch (err) {
+      setParticipantMessage(err instanceof ApiRequestError ? err.message : 'メモの保存に失敗しました。')
+    } finally {
+      setParticipantSaving(false)
+    }
+  }
 
   return (
     <div className="min-h-screen">
@@ -105,6 +167,11 @@ function QuestionnaireDetail() {
                 {summary?.reservationStatus && ` ・ 予約 ${reservationStatusLabel(summary.reservationStatus)}`}
                 {' ・ '}
                 {questionnaire.qrUsed ? '受付済' : '未受付'}
+                {participantStatus !== 'active' && (
+                  <span className="ml-2 inline-block text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                    {participantStatus === 'replaced' ? '参加者交代（提出枠外）' : '一部キャンセル（提出枠外）'}
+                  </span>
+                )}
               </p>
             </div>
 
@@ -122,6 +189,71 @@ function QuestionnaireDetail() {
                   questionnaire={questionnaire}
                   onSaved={setQuestionnaire}
                 />
+                {canWriteQuestionnaires && (
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-2.5">
+                    <h2 className="text-sm font-semibold text-gray-800">参加者の変更・一部キャンセル（複数人予約）</h2>
+                    <p className="text-xs text-gray-500">
+                      提出済みの問診・同意記録を残したまま提出枠から外すと、同じ予約人数のまま交代者が問診を提出できます。
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={participantNote}
+                        onChange={(e) => setParticipantNote(e.target.value)}
+                        maxLength={200}
+                        placeholder="メモ（例: 同伴者交代、1名のみキャンセル）"
+                        className="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-ocean-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={participantSaving}
+                        onClick={() => void handleSaveParticipantNoteOnly()}
+                        className="text-xs px-2.5 py-1.5 rounded border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50 shrink-0"
+                      >
+                        メモ保存
+                      </button>
+                    </div>
+                    {questionnaire.qrUsed ? (
+                      <p className="text-xs text-gray-500">受付済みの問診票は交代・一部キャンセルに変更できません。</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {participantStatus !== 'active' && (
+                          <button
+                            type="button"
+                            disabled={participantSaving}
+                            onClick={() => void handleParticipantStatusChange('active')}
+                            className="text-xs px-2.5 py-1.5 rounded border border-ocean-300 text-ocean-700 hover:bg-ocean-50 disabled:opacity-50"
+                          >
+                            有効な参加者に戻す
+                          </button>
+                        )}
+                        {participantStatus !== 'replaced' && (
+                          <button
+                            type="button"
+                            disabled={participantSaving}
+                            onClick={() => void handleParticipantStatusChange('replaced')}
+                            className="text-xs px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                          >
+                            参加者交代として枠を空ける
+                          </button>
+                        )}
+                        {participantStatus !== 'cancelled' && (
+                          <button
+                            type="button"
+                            disabled={participantSaving}
+                            onClick={() => void handleParticipantStatusChange('cancelled')}
+                            className="text-xs px-2.5 py-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            一部キャンセルとして枠を空ける
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {participantMessage && (
+                      <p role="status" className="text-xs text-gray-700">{participantMessage}</p>
+                    )}
+                  </div>
+                )}
                 {!questionnaire.qrUsed && isToday && !fromScan && (
                   <Link
                     href={`/questionnaire/scan?id=${encodeURIComponent(questionnaire.id)}`}
