@@ -10,12 +10,17 @@
  * - 回数を入力：アプリ導入前の来店（紙の名簿など）を含めた正しい回数・最終来店日を入力する
  * - このままでよい：そのときの回数を確認済みとして記録し、どちらかの回数が変わるまで一覧に出さない
  */
+import { createHash } from 'node:crypto'
 import type { Customer, QuestionnaireData, RosterEntry } from '@/types'
 import { countedReservationIds, normalizeVisitDate } from './customerLedger'
 import { isMergedCustomer } from './customerMerge'
+import { hasConfirmedCustomer } from './visitCount'
 
 type ReviewRosterEntry = Pick<RosterEntry, 'customerId' | 'reservationId' | 'diveDate'> &
-  Partial<Pick<RosterEntry, 'name' | 'course'>>
+  Partial<Pick<RosterEntry, 'name' | 'course' | 'questionnaireId'>>
+
+type ReviewQuestionnaire = Pick<QuestionnaireData,
+  'id' | 'reservationId' | 'customerId' | 'staffReviewStatus' | 'staffReviewNotes'>
 
 /** 名簿で数える受付1件（スタッフが「本当にこの人の来店か」を確かめるために出す） */
 export interface RosterVisit {
@@ -45,6 +50,10 @@ export interface VisitCountReviewRow {
   rosterVisits: RosterVisit[]
   /** 「このままでよい」と確認済みで、そのときから回数が変わっていない */
   reviewed: boolean
+  rosterIdentityConflict: boolean
+  confirmedRosterVisitCount: number
+  confirmedRosterLastVisit: string
+  rosterVersion: string
   updatedAt: string
 }
 
@@ -56,25 +65,76 @@ export interface VisitCountReviewMark {
   reviewedBy: string
 }
 
-/** 顧客ごとの名簿の受付（予約IDごとに1件） */
-function rosterVisitsByCustomer(roster: ReviewRosterEntry[]): Map<string, Map<string, RosterVisit>> {
+/** 名簿の帰属に疑いがあれば、紐付け元と本来の反映先の両方で補正を止める。 */
+function indexRoster(roster: ReviewRosterEntry[], questionnaires: ReviewQuestionnaire[]) {
+  const questionnairesById = new Map(questionnaires.map((questionnaire) => [questionnaire.id, questionnaire]))
   const visits = new Map<string, Map<string, RosterVisit>>()
+  const confirmedVisits = new Map<string, Map<string, RosterVisit>>()
+  const conflicts = new Set<string>()
+  const missingQuestionnaireIds = new Set<string>()
   for (const entry of roster) {
-    if (!entry.customerId || !entry.reservationId) continue
-    const byReservation = visits.get(entry.customerId) ?? new Map<string, RosterVisit>()
-    const date = normalizeVisitDate(entry.diveDate)
-    const previous = byReservation.get(entry.reservationId)
-    if (!previous || date > previous.diveDate) {
-      byReservation.set(entry.reservationId, {
-        reservationId: entry.reservationId,
-        diveDate: date,
-        course: (entry.course ?? '').trim(),
-        name: (entry.name ?? '').trim(),
-      })
+    const questionnaire = questionnairesById.get(entry.questionnaireId ?? '')
+    const identityMatches = questionnaire && hasConfirmedCustomer(questionnaire) &&
+      entry.customerId === questionnaire.customerId && entry.reservationId === questionnaire.reservationId
+    if (!identityMatches) {
+      if (entry.customerId) conflicts.add(entry.customerId)
+      if (questionnaire?.customerId) conflicts.add(questionnaire.customerId)
     }
-    visits.set(entry.customerId, byReservation)
+    if (!questionnaire && entry.questionnaireId) missingQuestionnaireIds.add(entry.questionnaireId)
+    if (!entry.customerId || !entry.reservationId) continue
+
+    const visit = {
+      reservationId: entry.reservationId,
+      diveDate: normalizeVisitDate(entry.diveDate),
+      course: (entry.course ?? '').trim(),
+      name: (entry.name ?? '').trim(),
+    }
+    addRosterVisit(visits, entry.customerId, visit)
+    if (identityMatches) addRosterVisit(confirmedVisits, entry.customerId, visit)
   }
-  return visits
+  return { visits, confirmedVisits, conflicts, missingQuestionnaireIds }
+}
+
+function addRosterVisit(visits: Map<string, Map<string, RosterVisit>>, customerId: string, visit: RosterVisit) {
+  const byReservation = visits.get(customerId) ?? new Map<string, RosterVisit>()
+  const previous = byReservation.get(visit.reservationId)
+  if (!previous || visit.diveDate > previous.diveDate ||
+    (visit.diveDate === previous.diveDate && JSON.stringify(visit) > JSON.stringify(previous))) {
+    byReservation.set(visit.reservationId, visit)
+  }
+  visits.set(customerId, byReservation)
+}
+
+type ReviewCustomer = Pick<Customer, 'id' | 'countedQuestionnaireIds'>
+
+function hasRosterIdentityConflict(customer: ReviewCustomer, roster: ReturnType<typeof indexRoster>) {
+  return roster.conflicts.has(customer.id) ||
+    (roster.missingQuestionnaireIds.size > 0 &&
+      countedReservationIds({ countedQuestionnaireIds: customer.countedQuestionnaireIds })
+        .some((id) => roster.missingQuestionnaireIds.has(id)))
+}
+
+function sortedRosterVisits(customerId: string, visits: Map<string, Map<string, RosterVisit>>) {
+  return Array.from(visits.get(customerId)?.values() ?? [])
+    .sort((a, b) => b.diveDate.localeCompare(a.diveDate) || a.reservationId.localeCompare(b.reservationId))
+}
+
+function summarizeRoster(customer: ReviewCustomer, roster: ReturnType<typeof indexRoster>) {
+  const rosterVisits = sortedRosterVisits(customer.id, roster.visits)
+  const rosterIdentityConflict = hasRosterIdentityConflict(customer, roster)
+  const confirmedVisits = rosterIdentityConflict ? sortedRosterVisits(customer.id, roster.confirmedVisits) : rosterVisits
+  const rosterVersion = createHash('sha256')
+    .update(JSON.stringify([rosterIdentityConflict, rosterVisits, confirmedVisits]))
+    .digest('hex')
+  return {
+    rosterVisitCount: rosterVisits.length,
+    rosterLastVisit: latest(rosterVisits.map((visit) => visit.diveDate)),
+    rosterVisits,
+    rosterIdentityConflict,
+    confirmedRosterVisitCount: confirmedVisits.length,
+    confirmedRosterLastVisit: latest(confirmedVisits.map((visit) => visit.diveDate)),
+    rosterVersion,
+  }
 }
 
 function latest(dates: Iterable<string>): string {
@@ -106,31 +166,29 @@ export function parseVisitCountReviewMark(value?: string): VisitCountReviewMark 
 export function buildVisitCountReview(
   customers: Customer[],
   roster: ReviewRosterEntry[],
-  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[] = [],
+  questionnaires: ReviewQuestionnaire[],
 ): VisitCountReviewRow[] {
-  const visits = rosterVisitsByCustomer(roster)
+  const index = indexRoster(roster, questionnaires)
   const rows: VisitCountReviewRow[] = []
   for (const customer of customers) {
     if (isMergedCustomer(customer)) continue
-    const byReservation = visits.get(customer.id) ?? new Map<string, RosterVisit>()
+    const byReservation = index.visits.get(customer.id)
     const visitCount = visitCountOf(customer)
-    const rosterVisitCount = byReservation.size
-    if (visitCount === rosterVisitCount) continue
+    const rosterVisitCount = byReservation?.size ?? 0
+    if (visitCount === rosterVisitCount && !hasRosterIdentityConflict(customer, index)) continue
+    const summary = summarizeRoster(customer, index)
     const counted = countedReservationIds(customer, questionnaires)
     const mark = parseVisitCountReviewMark(customer.visitCountReview)
-    const rosterVisits = Array.from(byReservation.values())
-      .sort((a, b) => b.diveDate.localeCompare(a.diveDate) || a.reservationId.localeCompare(b.reservationId))
     rows.push({
       customerId: customer.id,
       name: `${customer.lastName ?? ''} ${customer.firstName ?? ''}`.trim(),
       nameKana: `${customer.lastNameKana ?? ''} ${customer.firstNameKana ?? ''}`.trim(),
       visitCount,
-      rosterVisitCount,
-      countedWithoutRoster: counted.filter((id) => !byReservation.has(id)).length,
+      ...summary,
+      countedWithoutRoster: counted.filter((id) => !byReservation?.has(id)).length,
       lastVisit: normalizeVisitDate(customer.lastVisit),
-      rosterLastVisit: latest(rosterVisits.map((visit) => visit.diveDate)),
-      rosterVisits,
-      reviewed: Boolean(mark && mark.visitCount === visitCount && mark.rosterVisitCount === rosterVisitCount),
+      reviewed: !summary.rosterIdentityConflict &&
+        Boolean(mark && mark.visitCount === visitCount && mark.rosterVisitCount === rosterVisitCount),
       updatedAt: customer.updatedAt ?? '',
     })
   }
@@ -139,30 +197,23 @@ export function buildVisitCountReview(
     a.customerId.localeCompare(b.customerId))
 }
 
-/** 顧客の名簿の受付数と最後のダイブ日 */
 export function rosterSummaryOf(
-  customer: Pick<Customer, 'id'>,
+  customer: ReviewCustomer,
   roster: ReviewRosterEntry[],
-): { rosterVisitCount: number; rosterLastVisit: string } {
-  const visits = Array.from(rosterVisitsByCustomer(roster).get(customer.id)?.values() ?? [])
-  return { rosterVisitCount: visits.length, rosterLastVisit: latest(visits.map((visit) => visit.diveDate)) }
+  questionnaires: ReviewQuestionnaire[],
+) {
+  return summarizeRoster(customer, indexRoster(roster, questionnaires))
 }
 
-/**
- * 「名簿に合わせる」ときの台帳の更新差分。
- * 来店回数・加算済み予約ID・最終来店日を、名簿で受付済みの予約にそろえる。
- */
+/** 台帳の加算済み予約・来店回数・最終来店日を、照合済みの集計結果にそろえる。 */
 export function rosterAlignedVisitUpdate(
-  customer: Pick<Customer, 'id'>,
-  roster: ReviewRosterEntry[],
+  summary: ReturnType<typeof rosterSummaryOf>,
 ): Pick<Customer, 'visitCount' | 'countedReservationIds' | 'countedQuestionnaireIds' | 'lastVisit' | 'visitCountReview'> {
-  const byReservation = rosterVisitsByCustomer(roster).get(customer.id) ?? new Map<string, RosterVisit>()
   return {
-    visitCount: byReservation.size,
-    countedReservationIds: JSON.stringify(Array.from(byReservation.keys()).sort()),
-    // 旧形式（問診ID）の記録は予約IDへ置き換えたので空にする
+    visitCount: summary.rosterVisitCount,
+    countedReservationIds: JSON.stringify(summary.rosterVisits.map((visit) => visit.reservationId).sort()),
     countedQuestionnaireIds: '[]',
-    lastVisit: latest(Array.from(byReservation.values()).map((visit) => visit.diveDate)),
+    lastVisit: summary.rosterLastVisit,
     visitCountReview: '',
   }
 }

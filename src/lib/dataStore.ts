@@ -89,6 +89,14 @@ export interface DataStore {
     findDuplicates: (customers: Customer[]) => T[]
   ): Promise<{ status: 'created' } | { status: 'duplicate'; candidates: T[] }>
   updateCustomer(id: string, data: Partial<Customer>, expectedUpdatedAt?: string): Promise<void>
+  /** PostgreSQL: 名簿・問診との照合と顧客の更新を同じトランザクションで行う。 */
+  updateVisitReview?<T>(
+    id: string,
+    decide: (current: Customer | undefined, roster: RosterEntry[], questionnaires: QuestionnaireData[]) => {
+      result: T
+      update?: Partial<Customer>
+    },
+  ): Promise<T>
   getRoster(): Promise<RosterEntry[]>
   addRoster(data: RosterEntry): Promise<void | RosterEntry>
   /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */

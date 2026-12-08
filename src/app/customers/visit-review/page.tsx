@@ -48,7 +48,7 @@ function VisitCountReviewContent() {
     setMessage('')
     setActionError('')
     try {
-      const result = await reviewVisitCount(row.customerId, row.updatedAt, operation)
+      const result = await reviewVisitCount(row.customerId, row.updatedAt, row.rosterVersion, operation)
       if (result.status === 'invalid') return result
       setMessage(`${row.name || row.customerId} さん：${done}`)
       // 一覧の再読込は短期キャッシュで古い値が返ることがあるので、先に画面から外す
@@ -153,7 +153,7 @@ function ReviewRow({
   const [editing, setEditing] = useState(false)
   const [visitCount, setVisitCount] = useState(String(row.visitCount))
   const [lastVisit, setLastVisit] = useState(
-    [row.lastVisit, row.rosterLastVisit].filter(Boolean).sort().pop() ?? '',
+    [row.lastVisit, row.confirmedRosterLastVisit].filter(Boolean).sort().pop() ?? '',
   )
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<'visitCount' | 'lastVisit', string>>>({})
   const otherNames = row.rosterVisits.filter((visit) => visit.name && visit.name.replace(/\s/g, '') !== row.name.replace(/\s/g, ''))
@@ -223,17 +223,25 @@ function ReviewRow({
         </details>
       )}
 
+      {row.rosterIdentityConflict && (
+        <p className="text-sm text-amber-800">
+          本人確認済みの問診票と照合できない受付があります。確認できた受付は{row.confirmedRosterVisitCount}回です。来店記録を確かめたうえで回数を入力できます。
+        </p>
+      )}
+
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={align}
-            className="text-xs border border-ocean-600 text-ocean-700 rounded-lg px-2 py-1 hover:bg-ocean-50 disabled:opacity-50">
-            {saving ? '更新中…' : '名簿に合わせる'}
-          </button>
+          {!row.rosterIdentityConflict && (
+            <button type="button" disabled={busy} onClick={align}
+              className="text-xs border border-ocean-600 text-ocean-700 rounded-lg px-2 py-1 hover:bg-ocean-50 disabled:opacity-50">
+              {saving ? '更新中…' : '名簿に合わせる'}
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={() => setEditing((value) => !value)} aria-expanded={editing}
             className="text-xs border border-gray-300 text-gray-700 rounded-lg px-2 py-1 hover:bg-gray-50 disabled:opacity-50">
             {editing ? '入力を閉じる' : '回数を入力'}
           </button>
-          {!row.reviewed && (
+          {!row.reviewed && !row.rosterIdentityConflict && (
             <button type="button" disabled={busy} onClick={keep}
               className="text-xs border border-gray-300 text-gray-700 rounded-lg px-2 py-1 hover:bg-gray-50 disabled:opacity-50">
               このままでよい
@@ -245,9 +253,9 @@ function ReviewRow({
       {canWrite && editing && (
         <form onSubmit={submit} className="flex flex-wrap items-start gap-3 bg-gray-50 border rounded-lg p-3 text-sm" noValidate>
           <label className="space-y-1">
-            <span className="block text-xs text-gray-600">来店回数（名簿の{row.rosterVisitCount}回以上）</span>
+            <span className="block text-xs text-gray-600">来店回数（照合済みの{row.confirmedRosterVisitCount}回以上）</span>
             <input
-              type="number" min={row.rosterVisitCount} step={1} inputMode="numeric"
+              type="number" min={row.confirmedRosterVisitCount} step={1} inputMode="numeric"
               value={visitCount} onChange={(e) => setVisitCount(e.target.value)}
               aria-invalid={Boolean(fieldErrors.visitCount)}
               className="w-28 border border-gray-300 rounded-lg px-2 py-1"

@@ -1036,6 +1036,18 @@ export async function addCustomerUnlessDuplicate<T>(
   })
 }
 
+async function updateLockedCustomer(client: PoolClient, existing: Customer, data: Partial<Customer>): Promise<void> {
+  const updatedAt = typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
+  const updated: Customer = { ...existing, ...data, updatedAt }
+  await updateEntity(client, 'customers', 'customer', existing.id, updated, CUSTOMER_FIELDS as readonly string[], {
+    ...data,
+    updatedAt,
+  }, updatedAt)
+  if (data.countedReservationIds !== undefined) {
+    await syncCustomerMarkers(client, existing.id, parseIdList(data.countedReservationIds))
+  }
+}
+
 export async function updateCustomer(
   id: string,
   data: Partial<Customer>,
@@ -1047,16 +1059,51 @@ export async function updateCustomer(
     if (expectedUpdatedAt !== undefined && (existing.updatedAt ?? '') !== expectedUpdatedAt) {
       throw new DataStoreConflictError()
     }
-    const updatedAt = typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
-    const updated: Customer = { ...existing, ...data, updatedAt }
-    await updateEntity(client, 'customers', 'customer', id, updated, CUSTOMER_FIELDS as readonly string[], {
-      ...data,
-      updatedAt,
-    }, updatedAt)
-    if (data.countedReservationIds !== undefined) {
-      await syncCustomerMarkers(client, id, parseIdList(data.countedReservationIds))
-    }
+    await updateLockedCustomer(client, existing, data)
   })
+}
+
+export async function updateVisitReview<T>(
+  id: string,
+  decide: (current: Customer | undefined, roster: RosterEntry[], questionnaires: QuestionnaireData[]) => {
+    result: T
+    update?: Partial<Customer>
+  },
+): Promise<T> {
+  try {
+    return await withTransaction(async (client) => {
+      // 行ロックだけでは、新規受付や別の顧客からの付け替えが照合後に割り込める。
+      // 先に問診・名簿の書き込みを止め、顧客との逆順ロックが長く待たないようにする。
+      await client.query('LOCK TABLE questionnaires, roster_entries IN SHARE MODE NOWAIT')
+      await client.query("SET LOCAL lock_timeout = '1s'")
+      const current = await readCustomer(client, id, true)
+      if (!current) return decide(undefined, [], []).result
+
+      const roster = await client.query(`
+        SELECT r.*
+        FROM roster_entries r
+        JOIN questionnaires q ON q.id = r.questionnaire_id
+        WHERE r.customer_id = $1 OR q.customer_id = $1
+        ORDER BY r.checked_in_at DESC, r.id
+      `, [id])
+      const questionnaires = await client.query(`
+        SELECT q.*
+        FROM questionnaires q
+        WHERE q.customer_id = $1 OR EXISTS (
+          SELECT 1 FROM roster_entries r WHERE r.questionnaire_id = q.id AND r.customer_id = $1
+        )
+      `, [id])
+      const { result, update } = decide(current, roster.rows.map(mapRosterEntry), questionnaires.rows.map(mapQuestionnaire))
+      if (update) await updateLockedCustomer(client, current, update)
+      return result
+    })
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error &&
+      (error.code === '55P03' || error.code === '40P01')) {
+      throw new DataStoreConflictError()
+    }
+    throw error
+  }
 }
 
 async function submitQuestionnaire(
