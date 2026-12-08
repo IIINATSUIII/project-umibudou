@@ -9,6 +9,7 @@ import {
   BASIC_FIELDS,
   HEALTH_FIELDS,
   calculateAge,
+  isMinorAtDive,
   todayInJapan,
   validateQuestionnaire,
   type FieldErrors,
@@ -989,6 +990,17 @@ export default function QuestionnairePage() {
             <p className="text-sm" aria-live="polite">
               年齢：{calculateAge(form.birthDate) ?? '—'} 歳
             </p>
+            {isMinorAtDive(form.birthDate) && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed"
+              >
+                <p className="font-semibold">未成年の方へ（保護者同意書のご案内）</p>
+                <p className="mt-0.5">
+                  18歳未満の参加には保護者の同意書が必要です。当日は保護者同伴でお越しいただくか、事前に同意書をご記入のうえご持参ください。
+                </p>
+              </div>
+            )}
             <F label="郵便番号 *" id="postalCode" error={errors.postalCode}>
               <input
                 id="postalCode"
@@ -1400,6 +1412,17 @@ export default function QuestionnairePage() {
                   ))}
                 </div>
               </fieldset>
+              {isMinorAtDive(form.birthDate) && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 leading-relaxed"
+                >
+                  <p className="font-semibold">未成年の方の保護者同意について</p>
+                  <p className="mt-1">
+                    参加日時点で18歳未満のため、保護者の同意書が必要です。当日は保護者同伴でご来店いただくか、事前に送付された同意書に保護者の方がご記入のうえご提出ください。
+                  </p>
+                </div>
+              )}
               {(!form.agreeRisk ||
                 !form.agreeMedical ||
                 form.agreePhoto === null) && (

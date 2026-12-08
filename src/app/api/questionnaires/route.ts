@@ -334,6 +334,12 @@ export async function PATCH(req: NextRequest) {
       delta.checkinHoldReason = trimmed
       delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
     }
+    if (body.guardianConsentStatus !== undefined) {
+      if (!['', '未確認', '同伴確認済', '事前同意書受領済'].includes(body.guardianConsentStatus)) {
+        return staffJson({ error: '保護者同意の確認状態が不正です' }, { status: 400 })
+      }
+      delta.guardianConsentStatus = body.guardianConsentStatus
+    }
     try {
       if (delta.participantStatus !== undefined) {
         if (USE_POSTGRES && store.updateQuestionnaireParticipantStatus) {

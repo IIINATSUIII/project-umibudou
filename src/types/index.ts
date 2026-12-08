@@ -202,6 +202,8 @@ export interface QuestionnaireData {
   checkinHoldReason?: string
   /** 受付を保留にした日時（ISO 8601） */
   checkinHeldAt?: string
+  /** 未成年参加者の保護者同意確認状態（Issue #175） */
+  guardianConsentStatus?: '' | '未確認' | '同伴確認済' | '事前同意書受領済'
 }
 
 /** 検索候補に表示し、健康情報を含めない一覧用データ */
@@ -216,13 +218,20 @@ export type QuestionnaireSummary = Pick<
  * 健康情報は要注意の件数だけを持ち、申告の中身・住所・緊急連絡先は含めない。
  */
 export type QuestionnaireListItem = QuestionnaireSummary &
-  Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus' | 'staffCheckStatus' | 'doctorClearance' | 'qrUsed'> & {
+  Pick<
+    QuestionnaireData,
+    'customerId' | 'staffReviewStatus' | 'staffCheckStatus' | 'doctorClearance' | 'qrUsed' | 'guardianConsentStatus'
+  > & {
     healthAlertCount: number
     /** 予約が見つからない場合は空文字 */
     diveDate: string
     courseName: string
     reservationStatus: string
     cancellationRequestPending: boolean
+    /** ダイブ日時点（未設定時は本日）で18歳未満か（Issue #175） */
+    isMinor?: boolean
+    /** ダイブ日時点の年齢（算出不可時は null） */
+    ageAtDive?: number | null
   }
 
 /** 顧客別ダイブ履歴の構築に必要な問診票の関連情報。 */

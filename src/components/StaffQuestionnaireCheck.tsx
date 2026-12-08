@@ -5,18 +5,33 @@ import { usePermission } from '@/lib/authContext'
 import { ClipboardCheck, Loader2, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import type { QuestionnaireData } from '@/types'
+import { isMinorAtDive } from '@/lib/questionnaireValidation'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, Textarea } from '@/components/ui/input'
 
 /** 書き込み権限がない役職向け。保存ボタンを出さず、今の確認内容だけを表示する */
-function StaffQuestionnaireCheckReadOnly({ questionnaire }: { questionnaire: QuestionnaireData }) {
+function StaffQuestionnaireCheckReadOnly({
+  questionnaire,
+  diveDate,
+}: {
+  questionnaire: QuestionnaireData
+  diveDate?: string
+}) {
+  const showGuardianConsent =
+    isMinorAtDive(questionnaire.birthDate, diveDate) || Boolean(questionnaire.guardianConsentStatus)
   return (
     <section className="bg-white rounded-xl border p-4 space-y-2 text-sm">
       <h3 className="font-semibold">スタッフ確認</h3>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-gray-500">医師許可書の持参確認</dt>
         <dd>{questionnaire.doctorClearance || '未確認'}</dd>
+        {showGuardianConsent && (
+          <>
+            <dt className="text-gray-500">保護者同意の確認</dt>
+            <dd>{questionnaire.guardianConsentStatus || '未確認'}</dd>
+          </>
+        )}
         <dt className="text-gray-500">確認状態</dt>
         <dd>{questionnaire.staffCheckStatus || '未確認'}</dd>
         <dt className="text-gray-500">スタッフメモ</dt>
@@ -29,24 +44,34 @@ function StaffQuestionnaireCheckReadOnly({ questionnaire }: { questionnaire: Que
 
 export default function StaffQuestionnaireCheck(props: {
   questionnaire: QuestionnaireData
+  diveDate?: string
   onSaved: (q: QuestionnaireData) => void
 }) {
   const canWriteQuestionnaires = usePermission('questionnaires.write')
-  if (!canWriteQuestionnaires) return <StaffQuestionnaireCheckReadOnly questionnaire={props.questionnaire} />
+  if (!canWriteQuestionnaires) {
+    return <StaffQuestionnaireCheckReadOnly questionnaire={props.questionnaire} diveDate={props.diveDate} />
+  }
   return <StaffQuestionnaireCheckForm {...props} />
 }
 
 function StaffQuestionnaireCheckForm({
   questionnaire,
+  diveDate,
   onSaved,
 }: {
   questionnaire: QuestionnaireData
+  diveDate?: string
   onSaved: (q: QuestionnaireData) => void
 }) {
   const formId = useId()
+  const showGuardianConsent =
+    isMinorAtDive(questionnaire.birthDate, diveDate) || Boolean(questionnaire.guardianConsentStatus)
   const [doctorClearance, setClearance] = useState<
     NonNullable<QuestionnaireData['doctorClearance']>
   >(questionnaire.doctorClearance || '')
+  const [guardianConsentStatus, setGuardianConsentStatus] = useState<
+    NonNullable<QuestionnaireData['guardianConsentStatus']>
+  >(questionnaire.guardianConsentStatus || '')
   const [staffCheckStatus, setStatus] = useState(questionnaire.staffCheckStatus || '未確認')
   const [staffCheckNote, setNote] = useState(questionnaire.staffCheckNote || '')
   const [saving, setSaving] = useState(false)
@@ -57,7 +82,12 @@ function StaffQuestionnaireCheckForm({
     setSaving(true)
     setMessage('')
     try {
-      const delta = { doctorClearance, staffCheckStatus, staffCheckNote }
+      const delta = {
+        doctorClearance,
+        staffCheckStatus,
+        staffCheckNote,
+        ...(showGuardianConsent ? { guardianConsentStatus } : {}),
+      }
       const response = await fetch('/api/questionnaires', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -119,6 +149,24 @@ function StaffQuestionnaireCheckForm({
               </Select>
             </div>
           </div>
+
+          {showGuardianConsent && (
+            <div>
+              <label htmlFor={formId + "-guardianConsentStatus"} className="mb-1 block text-xs font-medium text-slate-600">
+                保護者同意の確認（未成年）
+              </label>
+              <Select
+                id={formId + "-guardianConsentStatus"}
+                value={guardianConsentStatus}
+                onChange={(e) => setGuardianConsentStatus(e.target.value as typeof guardianConsentStatus)}
+                className="w-full"
+              >
+                <option value="">未確認</option>
+                <option value="同伴確認済">同伴確認済</option>
+                <option value="事前同意書受領済">事前同意書受領済</option>
+              </Select>
+            </div>
+          )}
 
           <div>
             <label htmlFor={formId + "-staffCheckNote"} className="mb-1 block text-xs font-medium text-slate-600">スタッフメモ</label>

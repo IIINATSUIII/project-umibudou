@@ -17,11 +17,30 @@ export function todayInJapan(): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 }
 
+export const GUARDIAN_CONSENT_STATUSES = ['', '未確認', '同伴確認済', '事前同意書受領済'] as const
+export type GuardianConsentStatus = (typeof GUARDIAN_CONSENT_STATUSES)[number]
+
+export function isGuardianConsentConfirmed(status?: string): boolean {
+  return status === '同伴確認済' || status === '事前同意書受領済'
+}
+
 export function calculateAge(birthDate: string, referenceDate = todayInJapan()): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || birthDate > referenceDate) return null
   const parsed = new Date(`${birthDate}T00:00:00Z`)
   if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== birthDate || birthDate.startsWith('0000')) return null
   return Number(referenceDate.slice(0, 4)) - Number(birthDate.slice(0, 4)) - (referenceDate.slice(5) < birthDate.slice(5) ? 1 : 0)
+}
+
+/** ダイブ日時点（不正・未指定時は日本時間の本日）の年齢を算出する（Issue #175） */
+export function calculateAgeAtDive(birthDate: string, diveDate?: string): number | null {
+  const reference = diveDate && /^\d{4}-\d{2}-\d{2}$/.test(diveDate) ? diveDate : todayInJapan()
+  return calculateAge(birthDate, reference)
+}
+
+/** ダイブ日時点で18歳未満（未成年）かどうかを判定する（Issue #175） */
+export function isMinorAtDive(birthDate: string, diveDate?: string): boolean {
+  const age = calculateAgeAtDive(birthDate, diveDate)
+  return age !== null && age < 18
 }
 
 export function validateQuestionnaire(input: unknown, section: 'basic' | 'health' | 'all' = 'all'): FieldErrors {

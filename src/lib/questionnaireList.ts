@@ -6,6 +6,7 @@
 import type { QuestionnaireData, QuestionnaireListItem, Reservation } from '@/types'
 import { getHealthAlerts } from './questionnaireHealth'
 import { matchesQuestionnaire } from './questionnaireUtils'
+import { calculateAgeAtDive, isGuardianConsentConfirmed } from './questionnaireValidation'
 
 /** 問診と予約から一覧の行を作る。送信途中（pending）の問診は提出済みではないため含めない。 */
 export function toQuestionnaireListItems(
@@ -17,6 +18,8 @@ export function toQuestionnaireListItems(
     .filter((questionnaire) => questionnaire.submissionState !== 'pending')
     .map((questionnaire) => {
       const reservation = reservationById.get(questionnaire.reservationId)
+      const diveDate = reservation?.diveDate ?? ''
+      const ageAtDive = calculateAgeAtDive(questionnaire.birthDate, diveDate)
       return {
         id: questionnaire.id,
         reservationId: questionnaire.reservationId,
@@ -30,12 +33,15 @@ export function toQuestionnaireListItems(
         staffReviewStatus: questionnaire.staffReviewStatus,
         staffCheckStatus: questionnaire.staffCheckStatus,
         doctorClearance: questionnaire.doctorClearance,
+        guardianConsentStatus: questionnaire.guardianConsentStatus,
         qrUsed: questionnaire.qrUsed,
         healthAlertCount: getHealthAlerts(questionnaire).length,
-        diveDate: reservation?.diveDate ?? '',
+        diveDate,
         courseName: reservation?.courseName ?? '',
         reservationStatus: reservation?.status ?? '',
         cancellationRequestPending: reservation?.cancellationRequestStatus === 'pending',
+        isMinor: ageAtDive !== null && ageAtDive < 18,
+        ageAtDive,
       }
     })
 }
@@ -67,9 +73,11 @@ export function healthCheckStatus(item: Pick<QuestionnaireListItem, 'staffCheckS
  */
 export function needsAttention(item: QuestionnaireListItem): boolean {
   const health = healthCheckStatus(item)
+  const needsGuardianConsent = Boolean(item.isMinor) && !isGuardianConsentConfirmed(item.guardianConsentStatus)
   return identityStatus(item) === 'needsReview' ||
     health === '要対応' ||
-    (item.healthAlertCount > 0 && health === '未確認')
+    (item.healthAlertCount > 0 && health === '未確認') ||
+    needsGuardianConsent
 }
 
 // ─── 絞り込み ─────────────────────────────────────────────────
