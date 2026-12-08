@@ -10,7 +10,9 @@ import {
 } from './questionnaireExperience'
 import { nextCustomerId } from './customerRegistration'
 import {
+  isCustomerOfQuestionnaire,
   isReservationRepresentative,
+  takenCustomerIdNote,
   matchCustomer,
   profileChangeNote,
   reviewNote,
@@ -146,11 +148,21 @@ export async function saveSubmission(
       q = { ...q, ...link }
     }
     // 本人確認待ち（顧客ID空欄）の問診は、スタッフが反映先を決めるまで台帳を変更しない。
-    const customerId = q.customerId
+    let customerId = q.customerId
     if (customerId) {
       const customer = customers.find((c) => c.id === customerId)
       if (!customer) {
         await store.addCustomer(newCustomerFromQuestionnaire(q, customerId))
+      } else if (!alreadyApplied && q.staffReviewStatus !== '確認済' && !isCustomerOfQuestionnaire(customer, q)) {
+        // 途中で失敗した間に、記録した番号が別の人の行になっていた。その台帳は変えない（Issue #115）。
+        const unlink: Partial<QuestionnaireData> = {
+          customerId: '',
+          staffReviewStatus: '要対応',
+          staffReviewNotes: takenCustomerIdNote(customer.id),
+        }
+        await store.updateQuestionnaire(q.id, unlink)
+        q = { ...q, ...unlink }
+        customerId = undefined
       } else if (!alreadyApplied) {
         await store.updateCustomer(customer.id, {
           ...autoLinkedCustomerUpdate(customer, q, all),

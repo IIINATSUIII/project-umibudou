@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
 import type { QuestionnaireData, QuestionnaireFormData } from '@/types'
-import { nextCustomerId } from '@/lib/questionnaireUtils'
+import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { findReservationByQuestionnaireToken, getQrError } from '@/lib/questionnaireToken'
 import { isQuestionnaireReservationAllowed } from '@/lib/reservationStatus'
 import {
@@ -17,7 +17,9 @@ import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
 import {
   isReservationRepresentative,
+  isCustomerOfQuestionnaire,
   matchCustomer,
+  takenCustomerIdNote,
   profileChangeNote,
   reviewNote,
 } from '@/lib/customerMatching'
@@ -26,6 +28,7 @@ import {
   newCustomerFromQuestionnaire,
 } from '@/lib/customerLedger'
 import { nextUpdatedAt } from '@/lib/updateVersion'
+import { MAX_COMPLETED_SUBMISSIONS, SUBMISSION_IDS_HEADER } from '@/lib/questionnaireCompletedSubmission'
 
 export const runtime = 'nodejs'
 
@@ -39,8 +42,18 @@ function isValidPhone(value: string): boolean {
 }
 
 const LAST_DIVE_OPTIONS = ['1ヶ月以内', '半年以内', '1年以内', '1年以上', '初めて']
+const SUBMISSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export const dynamic = 'force-dynamic'
+
+/** Valid submission IDs from the request header, in the order the device sent them. */
+function submissionIdsFromHeader(req: NextRequest): string[] {
+  return (req.headers.get(SUBMISSION_IDS_HEADER) ?? '')
+    .split(',')
+    .slice(0, MAX_COMPLETED_SUBMISSIONS)
+    .map((value) => value.trim())
+    .filter((value) => SUBMISSION_ID_PATTERN.test(value))
+}
 
 function successPayload(questionnaire: QuestionnaireData) {
   return {
@@ -90,7 +103,14 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Newer questionnaire pages use the opaque reservation access token. */
+/**
+ * Newer questionnaire pages use the opaque reservation access token.
+ * The access token is shared within a group, so it only reveals whether every guest
+ * has submitted. The reception QR and name are returned only to the submitter who
+ * presents the submission ID of their own completed questionnaire (Issue #111).
+ * Submission IDs are sent in a header, not the URL, so they stay out of access logs.
+ * A device may send several IDs (newest first); IDs of other reservations never match.
+ */
 export async function GET(req: NextRequest) {
   try {
     const token = req.nextUrl.searchParams.get('accessToken') || ''
@@ -105,20 +125,22 @@ export async function GET(req: NextRequest) {
       )
     }
     const questionnaires = await store.getQuestionnaires()
-    const completedQuestionnaires = completedQuestionnairesForReservation(reservation, questionnaires)
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
-    const questionnaire = completedQuestionnaires[0]
     const submitted = hasAllGuestQuestionnaires(reservation, questionnaires)
-    if (submitted && questionnaire && getQrError(questionnaire)) {
+    const completed = completedQuestionnairesForReservation(reservation, questionnaires)
+    const ownQuestionnaire = submissionIdsFromHeader(req)
+      .map((submissionId) => completed.find((questionnaire) => questionnaire.submissionId === submissionId))
+      .find((questionnaire) => questionnaire !== undefined)
+    if (ownQuestionnaire && getQrError(ownQuestionnaire)) {
       return NextResponse.json(
-        { error: '受付QRが使用済みまたは期限切れです' },
+        // 端末が使えなくなった送信IDだけを消せるよう、送られてきた送信IDを返す。
+        { error: '受付QRが使用済みまたは期限切れです', submissionId: ownQuestionnaire.submissionId },
         { status: 410, headers: { 'Cache-Control': 'no-store' } },
       )
     }
     return NextResponse.json(
-      submitted && questionnaire
-        ? { ...successPayload(questionnaire), submitted: true }
-        : { submitted: false },
+      ownQuestionnaire
+        ? { ...successPayload(ownQuestionnaire), submissionId: ownQuestionnaire.submissionId, submitted }
+        : { submitted },
       { headers: { 'Cache-Control': 'no-store' } },
     )
   } catch (err) {
@@ -164,7 +186,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     }
 
     const questionnaires = await store.getQuestionnaires()
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(submissionId)) {
+    if (!SUBMISSION_ID_PATTERN.test(submissionId)) {
       return NextResponse.json({ error: '送信IDが不正です。ページを再読み込みしてください' }, { status: 400 })
     }
     const priorQuestionnaire = questionnaires.find(
@@ -356,7 +378,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const customerId = match.kind === 'auto'
         ? match.customer.id
         : match.kind === 'new'
-          ? nextCustomerId(customers.map((customer) => customer.id))
+          ? nextUnusedCustomerId(customers, questionnaires)
           : undefined
       const needsReview = match.kind === 'review' || (match.kind === 'auto' && match.profileChanges.length > 0)
       const submittedAt = new Date().toISOString()
@@ -389,6 +411,17 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       const linked = customers.find((customer) => customer.id === qData.customerId)
       if (!linked) {
         await store.addCustomer(newCustomerFromQuestionnaire(qData, qData.customerId))
+      } else if (
+        priorQuestionnaire?.submissionState !== 'complete' &&
+        qData.staffReviewStatus !== '確認済' &&
+        !isCustomerOfQuestionnaire(linked, qData)
+      ) {
+        // 途中で失敗した間に、記録した番号が別の人の行になっていた。その台帳は変えない（Issue #115）。
+        qData = await store.updateQuestionnaire(qData.id, {
+          customerId: '',
+          staffReviewStatus: '要対応',
+          staffReviewNotes: takenCustomerIdNote(linked.id),
+        })
       } else if (priorQuestionnaire?.submissionState !== 'complete') {
         // 初回の送信と、前回の処理が途中で止まった再送だけ台帳へ反映する。来店回数は受付時に加算する（docs/13）。
         // 完了済みの再送では台帳を変えない（スタッフが直した値を古い問診で戻さないため）。

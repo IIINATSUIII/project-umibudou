@@ -202,6 +202,16 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 | `GOOGLE_SPREADSHEET_ID` | スプレッドシート ID |
 | `SHEETS_SYNC_ENABLED` | PostgreSQLからSheetsへ同期する場合だけ`true` |
 
+### PostgreSQL の統合テスト
+
+名寄せ・本人確認の SQL と同時実行は、実際の PostgreSQL で確かめます（Docker が必要）。
+
+```
+npm run test:postgres
+```
+
+使い捨ての Postgres 16 を起動してテストし、終わったら削除します。開発用のDBには触れません。詳しくは `docs/12_顧客照合と台帳更新ルール.md` の「6. テスト」を参照してください。
+
 ### GitHub Actions による自動チェック
 
 `.github/workflows/ci.yml` により、`main` 向けのPull Requestと`main`へのpushで、次の処理を自動実行します。
