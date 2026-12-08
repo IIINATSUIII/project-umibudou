@@ -205,3 +205,13 @@ it('retries count the visit when only the final visit update failed after the re
   expect((await call('C-1')).status).toBe(200)
   expect(memory.customers[0].visitCount).toBe(1)
 })
+
+it('本人確認が済んだ問診を別の顧客へ反映しようとすると、PostgreSQL と同じく紐付け先の顧客IDを示す（Issue #112）', async () => {
+  memory.questionnaires = [{ ...questionnaire(), customerId: 'C-1', staffReviewStatus: '確認済' } as QuestionnaireData]
+
+  const response = await call('C-2')
+
+  expect(response.status).toBe(409)
+  expect((await response.json()).error).toContain('この問診票は顧客 C-1 に紐付け済みです')
+  expect(memory.questionnaires[0].customerId).toBe('C-1')
+})
