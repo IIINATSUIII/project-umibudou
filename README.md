@@ -202,6 +202,16 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 | `GOOGLE_SPREADSHEET_ID` | スプレッドシート ID |
 | `SHEETS_SYNC_ENABLED` | PostgreSQLからSheetsへ同期する場合だけ`true` |
 
+### PostgreSQL の統合テスト
+
+名寄せ・本人確認の SQL と同時実行は、実際の PostgreSQL で確かめます（Docker が必要）。
+
+```
+npm run test:postgres
+```
+
+使い捨ての Postgres 16 を起動してテストし、終わったら削除します。開発用のDBには触れません。詳しくは `docs/12_顧客照合と台帳更新ルール.md` の「6. テスト」を参照してください。
+
 ### GitHub Actions による自動チェック
 
 `.github/workflows/ci.yml` により、`main` 向けのPull Requestと`main`へのpushで、次の処理を自動実行します。
@@ -211,8 +221,9 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 3. `npm run lint` によるLint
 4. `npm run typecheck` による型チェック
 5. `npm test` による回帰テスト
-6. `npm run build` による本番ビルド確認
-7. `npm run test:security` による使い捨てJSONデータでのHTTP検証
+6. `npm run test:postgres` による PostgreSQL の統合テスト
+7. `npm run build` による本番ビルド確認
+8. `npm run test:security` による使い捨てJSONデータでのHTTP検証
 
 GitHubリポジトリの **Settings → Branches** で、`main`へのマージ条件にActionsのジョブ **Lint, typecheck, and build** を必須チェックとして追加すると、チェックに失敗した変更のマージを防止できます。
 

@@ -60,6 +60,7 @@ const RESERVATION_FIELDS: (keyof Reservation)[] = [
   'publicRequestKey',
   'cancellationPhase', 'cancelledAt', 'cancellationReason',
   'cancellationRequestStatus', 'cancellationRequestedAt', 'cancellationRequestNote', 'cancellationRequestResolvedAt',
+  'shopContactLogs',
 ]
 
 const RESERVATION_EMAIL_FIELDS: (keyof ReservationEmail)[] = [
@@ -84,6 +85,7 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'medicalCertificate', 'doctorClearance', 'staffCheckStatus', 'staffCheckNote', 'submissionState',
   'agreeRisk', 'agreeMedical', 'agreePhoto', 'consentAt', 'qrToken', 'qrExpiresAt', 'qrUsed',
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
+  'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
   'checkinHoldReason', 'checkinHeldAt',
 ]
 
@@ -92,13 +94,13 @@ export const CUSTOMER_FIELDS: (keyof Customer)[] = [
   'visitCount', 'hasCCard', 'cCardType', 'totalDives', 'healthNotes', 'guideNotes', 'registeredAt',
   'updatedAt', 'birthDate', 'gender', 'postalCode', 'address', 'emergencyName', 'emergencyRelation',
   'emergencyPhone', 'cCardOrg', 'lastDiveDate', 'lastDivePeriod', 'dmConsent',
-  'mergedIntoCustomerId', 'mergedAt', 'mergedBy', 'visitCountReview',
+  'mergedIntoCustomerId', 'mergedAt', 'mergedBy', 'visitCountReview', 'privacyRequestLogs',
 ]
 
 const DATE_TIME_FIELDS = new Set([
   'createdAt', 'updatedAt', 'questionnaireTokenExpiresAt', 'submittedAt', 'consentAt', 'qrExpiresAt', 'registeredAt',
   'availableAt', 'lastAttemptAt', 'lockedUntil', 'sentAt', 'cancelledAt',
-  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'checkinHeldAt',
+  'cancellationRequestedAt', 'cancellationRequestResolvedAt', 'mergedAt', 'participantStatusUpdatedAt', 'checkinHeldAt',
 ])
 
 const NULLABLE_FK_FIELDS = new Set(['customerId', 'mergedIntoCustomerId'])
@@ -267,6 +269,7 @@ function mapReservation(row: Row): Reservation {
     cancellationRequestedAt: dateTimeString(row, 'cancellation_requested_at'),
     cancellationRequestNote: optionalString(row, 'cancellation_request_note'),
     cancellationRequestResolvedAt: dateTimeString(row, 'cancellation_request_resolved_at'),
+    shopContactLogs: optionalString(row, 'shop_contact_logs'),
   }
 }
 
@@ -353,6 +356,9 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     staffCheckStatus: optionalString(row, 'staff_check_status') as QuestionnaireData['staffCheckStatus'],
     staffCheckNote: optionalString(row, 'staff_check_note'),
     submissionState: optionalString(row, 'submission_state') as QuestionnaireData['submissionState'],
+    participantStatus: (optionalString(row, 'participant_status') || undefined) as QuestionnaireData['participantStatus'],
+    participantStatusUpdatedAt: dateTimeString(row, 'participant_status_updated_at'),
+    participantStatusNote: optionalString(row, 'participant_status_note'),
     checkinHoldReason: optionalString(row, 'checkin_hold_reason'),
     checkinHeldAt: dateTimeString(row, 'checkin_held_at'),
   }
@@ -392,6 +398,7 @@ function mapCustomer(row: Row): Customer {
     mergedAt: dateTimeString(row, 'merged_at'),
     mergedBy: optionalString(row, 'merged_by'),
     visitCountReview: optionalString(row, 'visit_count_review'),
+    privacyRequestLogs: optionalString(row, 'privacy_request_logs'),
   }
 }
 
@@ -551,7 +558,7 @@ async function matchCustomerForQuestionnaire(client: PoolClient, form: Questionn
     `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers
      WHERE merged_into_customer_id IS NULL
        AND (
-         ($1 <> '' AND lower(btrim(email)) = $1)
+         ($1 <> '' AND lower(btrim(normalize(email, NFKC), E' \\t\\r\\n\\f')) = $1)
          OR ($2 <> '' AND right(regexp_replace(normalize(phone, NFKC), '[^0-9]', '', 'g'), 9) = right($2, 9))
          OR ($3 <> '' AND regexp_replace(
                normalize(btrim(birth_date), NFKC),
@@ -1039,6 +1046,18 @@ export async function addCustomerUnlessDuplicate<T>(
   })
 }
 
+async function updateLockedCustomer(client: PoolClient, existing: Customer, data: Partial<Customer>): Promise<void> {
+  const updatedAt = typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
+  const updated: Customer = { ...existing, ...data, updatedAt }
+  await updateEntity(client, 'customers', 'customer', existing.id, updated, CUSTOMER_FIELDS as readonly string[], {
+    ...data,
+    updatedAt,
+  }, updatedAt)
+  if (data.countedReservationIds !== undefined) {
+    await syncCustomerMarkers(client, existing.id, parseIdList(data.countedReservationIds))
+  }
+}
+
 export async function updateCustomer(
   id: string,
   data: Partial<Customer>,
@@ -1050,16 +1069,51 @@ export async function updateCustomer(
     if (expectedUpdatedAt !== undefined && (existing.updatedAt ?? '') !== expectedUpdatedAt) {
       throw new DataStoreConflictError()
     }
-    const updatedAt = typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
-    const updated: Customer = { ...existing, ...data, updatedAt }
-    await updateEntity(client, 'customers', 'customer', id, updated, CUSTOMER_FIELDS as readonly string[], {
-      ...data,
-      updatedAt,
-    }, updatedAt)
-    if (data.countedReservationIds !== undefined) {
-      await syncCustomerMarkers(client, id, parseIdList(data.countedReservationIds))
-    }
+    await updateLockedCustomer(client, existing, data)
   })
+}
+
+export async function updateVisitReview<T>(
+  id: string,
+  decide: (current: Customer | undefined, roster: RosterEntry[], questionnaires: QuestionnaireData[]) => {
+    result: T
+    update?: Partial<Customer>
+  },
+): Promise<T> {
+  try {
+    return await withTransaction(async (client) => {
+      // 行ロックだけでは、新規受付や別の顧客からの付け替えが照合後に割り込める。
+      // 先に問診・名簿の書き込みを止め、顧客との逆順ロックが長く待たないようにする。
+      await client.query('LOCK TABLE questionnaires, roster_entries IN SHARE MODE NOWAIT')
+      await client.query("SET LOCAL lock_timeout = '1s'")
+      const current = await readCustomer(client, id, true)
+      if (!current) return decide(undefined, [], []).result
+
+      const roster = await client.query(`
+        SELECT r.*
+        FROM roster_entries r
+        JOIN questionnaires q ON q.id = r.questionnaire_id
+        WHERE r.customer_id = $1 OR q.customer_id = $1
+        ORDER BY r.checked_in_at DESC, r.id
+      `, [id])
+      const questionnaires = await client.query(`
+        SELECT q.*
+        FROM questionnaires q
+        WHERE q.customer_id = $1 OR EXISTS (
+          SELECT 1 FROM roster_entries r WHERE r.questionnaire_id = q.id AND r.customer_id = $1
+        )
+      `, [id])
+      const { result, update } = decide(current, roster.rows.map(mapRosterEntry), questionnaires.rows.map(mapQuestionnaire))
+      if (update) await updateLockedCustomer(client, current, update)
+      return result
+    })
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error &&
+      (error.code === '55P03' || error.code === '40P01')) {
+      throw new DataStoreConflictError()
+    }
+    throw error
+  }
 }
 
 async function submitQuestionnaire(
@@ -1113,7 +1167,7 @@ async function submitQuestionnaire(
         ? Math.max(1, Math.floor(reservation.guestCount))
         : 1
       const countResult = await client.query(
-        'SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1',
+        "SELECT COUNT(*) AS count FROM questionnaires WHERE reservation_id = $1 AND COALESCE(NULLIF(participant_status, ''), 'active') = 'active'",
         [reservation.id],
       )
       if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
@@ -1174,7 +1228,9 @@ export async function resolveQuestionnaireForCustomer(
     const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
     if (!questionnaireResult.rows[0]) return { status: 'not_found' }
     const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
-    if (questionnaire.customerId && questionnaire.customerId !== customerId) return { status: 'customer_conflict' }
+    if (questionnaire.customerId && questionnaire.customerId !== customerId) {
+      return { status: 'customer_conflict', customerId: questionnaire.customerId }
+    }
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
       return { status: 'resolved', questionnaire }
     }
@@ -1224,7 +1280,7 @@ export async function registerQuestionnaireAsNewCustomer(
     if (!questionnaireResult.rows[0]) return { status: 'not_found' }
     const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
-    if (questionnaire.customerId) return { status: 'customer_conflict' }
+    if (questionnaire.customerId) return { status: 'customer_conflict', customerId: questionnaire.customerId }
 
     // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
     await lockReservationRow(client, questionnaire.reservationId)

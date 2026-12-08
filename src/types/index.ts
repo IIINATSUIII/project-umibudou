@@ -55,6 +55,8 @@ export interface Reservation {
   cancellationRequestNote?: string
   /** スタッフが申請を承認または却下した日時（ISO 8601）。 */
   cancellationRequestResolvedAt?: string
+  /** 店舗都合の中止・変更に関する顧客連絡履歴（JSON配列・Issue #123）。 */
+  shopContactLogs?: string
 }
 
 /** 旧 date/course/phone/notes 入力を許す移行期間中のAPI境界型。 */
@@ -184,6 +186,12 @@ export interface QuestionnaireData {
   staffCheckNote?: string
   qrIssuedAt?: string
   submissionState?: 'pending' | 'complete'
+  /** 複数人予約での参加者の状態（Issue #122）。cancelled / replaced は履歴を残したまま提出枠から除外する */
+  participantStatus?: 'active' | 'cancelled' | 'replaced'
+  /** 参加者の状態を更新した日時（ISO 8601） */
+  participantStatusUpdatedAt?: string
+  /** 交代・一部キャンセル時のスタッフメモ */
+  participantStatusNote?: string
   /** 問診・同意・本人確認が揃わず受付を保留している理由（空欄なら保留なし・Issue #125） */
   checkinHoldReason?: string
   /** 受付を保留にした日時（ISO 8601） */
@@ -237,6 +245,9 @@ export type QuestionnaireFormData = Omit<
   | 'staffCheckNote'
   | 'qrIssuedAt'
   | 'submissionState'
+  | 'participantStatus'
+  | 'participantStatusUpdatedAt'
+  | 'participantStatusNote'
   | 'checkinHoldReason'
   | 'checkinHeldAt'
 >
@@ -285,6 +296,8 @@ export interface Customer {
    * JSON：{ visitCount, rosterVisitCount, reviewedAt, reviewedBy }。どちらかの回数が変わるまで見直しリストに出さない
    */
   visitCountReview?: string
+  /** 本人からの訂正・削除・開示依頼の対応記録（JSON配列・Issue #124） */
+  privacyRequestLogs?: string
 }
 
 export interface WeatherDay {
@@ -315,5 +328,5 @@ export interface RosterEntry {
   course: string
   staffName: string
   checkedInAt: string
-  checkInMethod: 'QR読取' | '手動照合'
+  checkInMethod: 'QR読取' | '手動照合' | '手動復旧'
 }

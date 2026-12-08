@@ -65,6 +65,12 @@ jobs:
       - name: Run regression tests
         run: npm test
 
+      # 上の Postgres サービス（oki_dive_test）を使う。テーブルを空にするテストなので、CI 専用のDBだけを指定する
+      - name: Run PostgreSQL integration tests
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:ci-only-password@localhost:5432/oki_dive_test
+        run: npm run test:postgres
+
       - name: Create production build
         run: npm run build
 

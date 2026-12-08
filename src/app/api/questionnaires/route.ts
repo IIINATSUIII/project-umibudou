@@ -12,10 +12,14 @@ import { getQuestionnairesForList } from '@/lib/listReads'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
 import { newCustomerFromQuestionnaire, staffConfirmedCustomerUpdate } from '@/lib/customerLedger'
-import { isReservationRepresentative, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
-import { nextCustomerId } from '@/lib/questionnaireUtils'
+import { isCustomerOfQuestionnaire, isReservationRepresentative, PENDING_NEW_CUSTOMER_NOTE } from '@/lib/customerMatching'
+import { nextUnusedCustomerId } from '@/lib/questionnaireUtils'
 import { nextUpdatedAt } from '@/lib/updateVersion'
 import { recordCheckinVisitInLock } from '@/lib/visitCount'
+import {
+  hasQuestionnaireGuestSlot,
+  isActiveParticipantQuestionnaire,
+} from '@/lib/questionnaireCompletion'
 
 export const runtime = 'nodejs'
 
@@ -286,6 +290,19 @@ export async function PATCH(req: NextRequest) {
       }
       delta.staffCheckNote = body.staffCheckNote
     }
+    if (body.participantStatus !== undefined) {
+      if (!['active', 'cancelled', 'replaced'].includes(body.participantStatus)) {
+        return staffJson({ error: '参加者の状態が不正です' }, { status: 400 })
+      }
+      delta.participantStatus = body.participantStatus
+      delta.participantStatusUpdatedAt = new Date().toISOString()
+    }
+    if (body.participantStatusNote !== undefined) {
+      if (typeof body.participantStatusNote !== 'string' || body.participantStatusNote.length > 200) {
+        return staffJson({ error: '参加者状態のメモは200文字以内で入力してください' }, { status: 400 })
+      }
+      delta.participantStatusNote = body.participantStatusNote.trim()
+    }
     if (body.checkinHoldReason !== undefined) {
       if (typeof body.checkinHoldReason !== 'string' || body.checkinHoldReason.length > 200) {
         return staffJson({ error: '保留理由は200文字以内で入力してください' }, { status: 400 })
@@ -295,9 +312,44 @@ export async function PATCH(req: NextRequest) {
       delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
     }
     try {
+      if (delta.participantStatus !== undefined) {
+        return await withStoreWriteLock(async () => {
+          const existing = await store.getQuestionnaireById(body.id)
+          if (!existing) {
+            return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
+          }
+          if (existing.qrUsed && delta.participantStatus !== 'active') {
+            return staffJson(
+              { error: '受付済みの問診票は交代・一部キャンセルに変更できません' },
+              { status: 409 },
+            )
+          }
+          if (delta.participantStatus === 'active' && !isActiveParticipantQuestionnaire(existing)) {
+            const [reservations, allQuestionnaires] = await Promise.all([
+              store.getReservations(),
+              store.getQuestionnaires(),
+            ])
+            const reservation = reservations.find((r) => r.id === existing.reservationId)
+            if (reservation) {
+              const others = allQuestionnaires.filter((q) => q.id !== existing.id)
+              if (!hasQuestionnaireGuestSlot(reservation, others)) {
+                return staffJson(
+                  { error: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' },
+                  { status: 409 },
+                )
+              }
+            }
+          }
+          const updated = await store.updateQuestionnaire(body.id, delta)
+          return staffJson({ ok: true, questionnaire: updated })
+        })
+      }
       const updated = await store.updateQuestionnaire(body.id, delta)
       return staffJson({ ok: true, questionnaire: updated })
-    } catch {
+    } catch (err) {
+      if (err instanceof StoreBusyError) {
+        return staffJson({ error: err.message }, { status: 503 })
+      }
       return staffJson({ error: '保存できませんでした' }, { status: 500 })
     }
   }
@@ -352,7 +404,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
         return staffJson({ error: '顧客が見つかりません' }, { status: 404 })
       }
       if (result.status === 'customer_conflict') {
-        return staffJson({ error: 'この問診票は別の顧客IDに紐付け済みです' }, { status: 409 })
+        return staffJson({ error: alreadyLinkedMessage(result.customerId) }, { status: 409 })
       }
       return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
     }
@@ -362,7 +414,7 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
     if (!questionnaire) {
       return staffJson({ error: '問診票が見つかりません' }, { status: 404 })
     }
-    if (createCustomer) return registerAsNewCustomer(questionnaire)
+    if (createCustomer) return registerAsNewCustomer(questionnaire, questionnaires)
 
     if (questionnaire.customerId === customerId && questionnaire.staffReviewStatus !== '要対応') {
       // 反映済みの再操作。前回、最後の来店加算だけ失敗していた場合もここで1回だけ加算して収束させる。
@@ -370,15 +422,20 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
       return staffJson({ ok: true, questionnaire })
     }
     if (questionnaire.staffReviewStatus !== '要対応') {
-      return staffJson({ error: '本人確認が必要な問診票ではありません' }, { status: 409 })
+      // ここで顧客IDがあれば、指定とは別の顧客。PostgreSQL と同じく紐付け先を示す。
+      return staffJson({
+        error: questionnaire.customerId
+          ? alreadyLinkedMessage(questionnaire.customerId)
+          : '本人確認が必要な問診票ではありません',
+      }, { status: 409 })
     }
     const customers = await store.getCustomers()
-    // 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済みで、台帳に顧客がまだない）は、
-    // 既存顧客への反映に切り替えられる。台帳に顧客ができていれば別顧客への付け替えは拒否する。
+    // 新規顧客の登録が途中で止まった問診（仮の顧客IDだけ記録済みで、この人の顧客がまだない）は、
+    // 既存顧客への反映に切り替えられる。この人の顧客ができていれば別顧客への付け替えは拒否する。
     const abandonedNewCustomer = Boolean(
       questionnaire.customerId &&
       isPendingNewCustomer(questionnaire) &&
-      !customers.some((item) => item.id === questionnaire.customerId),
+      !customers.some((item) => item.id === questionnaire.customerId && isCustomerOfQuestionnaire(item, questionnaire)),
     )
     if (questionnaire.customerId && questionnaire.customerId !== customerId && !abandonedNewCustomer) {
       return staffJson({ error: alreadyLinkedMessage(questionnaire.customerId) }, { status: 409 })
@@ -423,7 +480,10 @@ async function resolveExistingCustomer(body: unknown): Promise<NextResponse> {
  * 本人確認の結果「既存顧客とは別人」と判断した問診を新規顧客として登録する（JSON / Sheets）。
  * 採番した顧客IDを先に問診票へ記録し、途中で失敗して再試行しても同じIDで登録を再開する。
  */
-async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<NextResponse> {
+async function registerAsNewCustomer(
+  questionnaire: QuestionnaireData,
+  questionnaires: QuestionnaireData[],
+): Promise<NextResponse> {
   if (questionnaire.staffReviewStatus !== '要対応') {
     // 新規登録まで済んだ問診の再操作。前回、最後の来店加算だけ失敗していた場合もここで収束させる。
     if (questionnaire.customerId && questionnaire.staffReviewNotes === newCustomerRegisteredNote(questionnaire.customerId)) {
@@ -437,9 +497,11 @@ async function registerAsNewCustomer(questionnaire: QuestionnaireData): Promise<
   if (customerId && !isPendingNewCustomer(questionnaire)) {
     return staffJson({ error: alreadyLinkedMessage(customerId) }, { status: 409 })
   }
-  if (!customerId) {
+  // 記録済みの仮IDが別の人の行になっていたら、番号を取り直す（Issue #115）。
+  const taken = customers.find((customer) => customer.id === customerId)
+  if (!customerId || (taken && !isCustomerOfQuestionnaire(taken, questionnaire))) {
     // 公開問診・PostgreSQLの新規登録と同じ連番で採番する
-    customerId = nextCustomerId(customers.map((customer) => customer.id))
+    customerId = nextUnusedCustomerId(customers, questionnaires)
     await store.updateQuestionnaire(questionnaire.id, {
       customerId,
       staffReviewNotes: `${PENDING_NEW_CUSTOMER_NOTE}（${customerId}）。完了していない場合はもう一度「新規顧客として登録」を押してください。`,

@@ -8,6 +8,7 @@ const { storeMock, authMock } = vi.hoisted(() => ({
     getReservations: vi.fn(),
     getRoster: vi.fn(),
     getCustomers: vi.fn(),
+    searchQuestionnaires: vi.fn(),
     addRoster: vi.fn(),
     updateRoster: vi.fn(),
     updateQuestionnaire: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('@/lib/staffAuth', () => ({
 
 import { POST as postRoster } from '@/app/api/roster/route'
 import { PATCH as patchQuestionnaire } from '@/app/api/questionnaires/route'
+import { GET as getCheckin, POST as postCheckin } from '@/app/api/questionnaires/checkin/route'
 
 function todayInTokyo(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
@@ -135,27 +137,37 @@ describe('問診・QRを利用できない場合の代替受付・保留・復�
     })
   })
 
-  it('同意（リスク説明または健康申告）が未確認の問診は名簿追加を 409 でブロックする', async () => {
-    storeMock.getQuestionnaires.mockResolvedValue([makeQuestionnaire({ agreeMedical: false })])
-    storeMock.getReservations.mockResolvedValue([makeReservation()])
-    storeMock.getRoster.mockResolvedValue([])
+  it('同意（リスク説明または健康申告）が未確認・空欄（false / undefined / 空文字）の問診は名簿追加を 409 でブロックする', async () => {
+    for (const badConsent of [
+      { agreeMedical: false },
+      { agreeRisk: undefined as unknown as boolean },
+      { agreeMedical: '' as unknown as boolean },
+    ]) {
+      storeMock.getQuestionnaires.mockResolvedValue([makeQuestionnaire(badConsent)])
+      storeMock.getReservations.mockResolvedValue([makeReservation()])
+      storeMock.getRoster.mockResolvedValue([])
 
-    const res = await postRoster(
-      new NextRequest('http://localhost/api/roster', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionnaireId: 'Q-1', method: '手動照合' }),
-      }),
-    )
-    expect(res.status).toBe(409)
+      const res = await postRoster(
+        new NextRequest('http://localhost/api/roster', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questionnaireId: 'Q-1', method: '手動照合' }),
+        }),
+      )
+      expect(res.status).toBe(409)
+    }
     expect(storeMock.addRoster).not.toHaveBeenCalled()
   })
 
-  it('受付保留中（checkinHoldReason あり）の問診は名簿追加を 409 でブロックする', async () => {
-    storeMock.getQuestionnaires.mockResolvedValue([
-      makeQuestionnaire({ checkinHoldReason: '医師許可書を確認待ち' }),
-    ])
-    storeMock.getReservations.mockResolvedValue([makeReservation()])
+  it('受付保留中（checkinHoldReason あり）の問診は名簿追加も QR 受付 API も 409 でブロックする', async () => {
+    const heldToken = 'qr-token-held-questionnaire-0001'
+    const heldQ = makeQuestionnaire({
+      checkinHoldReason: '医師許可書を確認待ち',
+      qrToken: heldToken,
+    })
+    storeMock.getQuestionnaires.mockResolvedValue([heldQ])
+    storeMock.searchQuestionnaires.mockResolvedValue([heldQ])
+    storeMock.getReservations.mockResolvedValue([makeReservation({ status: 'STS-03' })])
     storeMock.getRoster.mockResolvedValue([])
 
     const res = await postRoster(
@@ -167,6 +179,20 @@ describe('問診・QRを利用できない場合の代替受付・保留・復�
     )
     expect(res.status).toBe(409)
     expect(storeMock.addRoster).not.toHaveBeenCalled()
+
+    const checkinGet = await getCheckin(
+      new NextRequest(`http://localhost/api/questionnaires/checkin?token=${heldToken}`),
+    )
+    expect(checkinGet.status).toBe(409)
+
+    const checkinPost = await postCheckin(
+      new NextRequest('http://localhost/api/questionnaires/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: heldToken }),
+      }),
+    )
+    expect(checkinPost.status).toBe(409)
   })
 
   it('PATCH /api/questionnaires で保留理由の設定と解除ができる', async () => {
@@ -266,7 +292,7 @@ describe('問診・QRを利用できない場合の代替受付・保留・復�
     )
     expect(normalRes.status).toBe(409)
 
-    // 2. recovery: true + 手動照合なら過去日の復旧受付が成功する
+    // 2. recovery: true + 手動照合なら過去30日以内の復旧受付が「手動復旧」として成功する
     storeMock.addRoster.mockImplementation(async (entry) => entry)
     storeMock.updateQuestionnaire.mockResolvedValue(makeQuestionnaire({ id: 'Q-y', qrUsed: true }))
     storeMock.getCustomers.mockResolvedValue([makeCustomer()])
@@ -281,6 +307,19 @@ describe('問診・QRを利用できない場合の代替受付・保留・復�
     const recoveryBody = await recoveryRes.json()
     expect(recoveryBody.recovered).toBe(true)
     expect(storeMock.addRoster).toHaveBeenCalledTimes(1)
+    expect(storeMock.addRoster.mock.calls[0][0].checkInMethod).toBe('手動復旧')
+
+    // 2.5. 過去30日を超える古い予約は recovery: true でも 409 で拒否
+    const tooOld = shiftDate(todayInTokyo(), -31)
+    storeMock.getReservations.mockResolvedValue([makeReservation({ id: 'R-Y', diveDate: tooOld })])
+    const oldRes = await postRoster(
+      new NextRequest('http://localhost/api/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionnaireId: 'Q-y', method: '手動照合', recovery: true }),
+      }),
+    )
+    expect(oldRes.status).toBe(409)
 
     // 3. 未来日は recovery: true でも 409 で拒否
     storeMock.getReservations.mockResolvedValue([makeReservation({ id: 'R-Y', diveDate: tomorrow })])
