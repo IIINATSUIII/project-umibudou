@@ -105,7 +105,7 @@ describe('複数人予約の参加者交代・一部キャンセル (#122)', () 
     vi.clearAllMocks()
     authMock.requirePermission.mockResolvedValue({
       ok: true,
-      session: { email: 'staff@example.com', role: 'owner', permissions: ['questionnaires.write'] },
+      session: { email: 'staff@example.com', role: 'owner', permissions: ['questionnaires.write', 'reservations.write'] },
     })
   })
 
@@ -163,6 +163,8 @@ describe('複数人予約の参加者交代・一部キャンセル (#122)', () 
   it('PATCH /api/questionnaires で未受付の問診を replaced に更新できる', async () => {
     const existing = makeQuestionnaire({ id: 'Q-1', qrUsed: false })
     storeMock.getQuestionnaireById.mockResolvedValue(existing)
+    storeMock.getReservations.mockResolvedValue([makeReservation()])
+    storeMock.getRoster.mockResolvedValue([])
     storeMock.updateQuestionnaire.mockImplementation(async (_id, delta) => ({ ...existing, ...delta }))
 
     const req = new NextRequest('http://localhost/api/questionnaires', {

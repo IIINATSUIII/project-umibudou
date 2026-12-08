@@ -39,6 +39,10 @@ import OtaCsvImport from '@/components/OtaCsvImport'
 import { buildReservationProgress, isProgressComplete, isProgressOver } from '@/lib/reservationProgress'
 import { isValidYmdDate } from '@/lib/scanFallbackGuidance'
 import {
+  buildPendingHealthChecks,
+  groupPendingHealthChecksByReservation,
+} from '@/lib/pendingHealthChecks'
+import {
   DUPLICATE_KIND_LABELS,
   DUPLICATE_REASON_LABELS,
   findDuplicateReservationCandidates,
@@ -141,6 +145,7 @@ function ReservationsContent() {
   const [repSaving, setRepSaving] = useState(false)
   const [onlyDuplicates, setOnlyDuplicates] = useState(false)
   const [onlyFollowUpContacts, setOnlyFollowUpContacts] = useState(false)
+  const [onlyPendingHealthChecks, setOnlyPendingHealthChecks] = useState(false)
   const [expandedDuplicateId, setExpandedDuplicateId] = useState<string | null>(null)
   const [contactLogReservationId, setContactLogReservationId] = useState<string | null>(null)
   const [contactDecision, setContactDecision] = useState<ShopContactDecision>('cancel')
@@ -188,6 +193,16 @@ function ReservationsContent() {
   // 名簿を読める人は名簿で数える。まだ読めていない（読込失敗）ときは、QRを読んだだけの人を数えないよう受付を出さない
   const showCheckedIn = !canReadRoster || roster !== null
   const today = todayInJapan()
+  const pendingHealthByReservation = canReadQuestionnaires
+    ? groupPendingHealthChecksByReservation(
+        buildPendingHealthChecks({
+          reservations,
+          questionnaires,
+          roster: showCheckedIn ? roster : null,
+          targetDate: today,
+        }),
+      )
+    : new Map()
 
   function questionnaireIdFor(reservationId: string): string | undefined {
     return questionnaires.find((q) => q.reservationId === reservationId)?.id
@@ -198,7 +213,8 @@ function ReservationsContent() {
       (!dateFilter || r.diveDate === dateFilter) &&
       reservationMatchesCategory(r, category) &&
       (!onlyDuplicates || duplicateCandidates.has(r.id)) &&
-      (!onlyFollowUpContacts || needsShopContactFollowUp(r)),
+      (!onlyFollowUpContacts || needsShopContactFollowUp(r)) &&
+      (!onlyPendingHealthChecks || pendingHealthByReservation.has(r.id)),
     )
     .sort((a, b) => a.diveDate.localeCompare(b.diveDate) ||
       TIME_SLOT_ORDER[a.timeSlot] - TIME_SLOT_ORDER[b.timeSlot] ||
@@ -397,6 +413,18 @@ function ReservationsContent() {
             要再連絡（{followUpContactCount}件）
           </button>
         )}
+        {canReadQuestionnaires && (pendingHealthByReservation.size > 0 || onlyPendingHealthChecks) && (
+          <button
+            type="button"
+            aria-pressed={onlyPendingHealthChecks}
+            onClick={() => setOnlyPendingHealthChecks((prev) => !prev)}
+            className={`border-b-2 px-1 py-2.5 text-sm focus-visible:outline-ocean-600 ${onlyPendingHealthChecks
+              ? 'border-rose-600 font-semibold text-rose-800'
+              : 'border-transparent text-rose-700 hover:text-rose-900'}`}
+          >
+            当日・健康確認待ち（{pendingHealthByReservation.size}件）
+          </button>
+        )}
       </div>
 
       {successMessage && (
@@ -419,6 +447,7 @@ function ReservationsContent() {
               const contactLogs = parseShopContactLogs(r.shopContactLogs)
               const latestContact = latestShopContactLog(r)
               const followUpNeeded = needsShopContactFollowUp(r)
+              const pendingHealth = canReadQuestionnaires ? pendingHealthByReservation.get(r.id) : undefined
               return (
                 <div key={r.id} className="px-4 py-4">
                   <div className="grid min-w-0 grid-cols-[3.5rem_minmax(0,1fr)] items-start gap-3 md:grid-cols-[5rem_minmax(0,1fr)_auto]">
@@ -465,6 +494,15 @@ function ReservationsContent() {
                               {/* 受付は当日に行うので、当日と過去の予約にだけ出す */}
                               {r.diveDate <= today && showCheckedIn && (
                                 <ProgressBadge label="受付" count={p.checkedIn} guestCount={p.guestCount} />
+                              )}
+                              {pendingHealth && (
+                                <Link
+                                  href={`/questionnaires/${encodeURIComponent(pendingHealth.items[0].questionnaireId)}`}
+                                  className="text-xs px-2 py-0.5 rounded border bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
+                                >
+                                  健康確認待ち {pendingHealth.total}名
+                                  {showCheckedIn && pendingHealth.checkedInPending > 0 ? `（受付済 ${pendingHealth.checkedInPending}名）` : ''}
+                                </Link>
                               )}
                             </>
                           )

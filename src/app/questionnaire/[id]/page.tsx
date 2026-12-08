@@ -149,6 +149,18 @@ const BLANK: FormData = {
   agreePhoto: null,
 }
 
+type SavedDraftNotice = {
+  resumeCode: string
+  expiresAt: string
+  rotated?: boolean
+}
+
+const DRAFT_STEPS: readonly Step[] = ['basic', 'health', 'today', 'experience', 'agree']
+
+function isDraftStep(value: unknown): value is Exclude<Step, 'intro' | 'done'> {
+  return typeof value === 'string' && DRAFT_STEPS.includes(value as Step)
+}
+
 export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
   const [step, setStep] = useState<Step>('intro')
@@ -163,6 +175,7 @@ export default function QuestionnairePage() {
   // 完了画面に表示中の受付QRの送信ID。次の参加者の入力を始める時に端末から消す。
   const [shownSubmissionId, setShownSubmissionId] = useState('')
   const [allSubmitted, setAllSubmitted] = useState(false)
+  const [isReplacementUrl, setIsReplacementUrl] = useState(false)
   const [submissionId, setSubmissionId] = useState('')
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
   const payload = {
@@ -181,6 +194,16 @@ export default function QuestionnairePage() {
   const [submitError, setSubmitError] = useState('')
   const [checkingAccess, setCheckingAccess] = useState(true)
   const [accessError, setAccessError] = useState('')
+  // 一時保存の再開コードは端末ストレージへ書かず、この画面のメモリ内だけで保持する（Issue #163）。
+  const [activeDraftCode, setActiveDraftCode] = useState('')
+  const [resumeCodeInput, setResumeCodeInput] = useState('')
+  const [savedDraft, setSavedDraft] = useState<SavedDraftNotice | null>(null)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [restoringDraft, setRestoringDraft] = useState(false)
+  const [discardingDraft, setDiscardingDraft] = useState(false)
+  const [draftError, setDraftError] = useState('')
+  const [draftStatus, setDraftStatus] = useState('')
+  const [copiedDraftCode, setCopiedDraftCode] = useState(false)
   useEffect(() => {
     if (initializedFor.current !== submissionStorageKey) {
       initializedFor.current = submissionStorageKey
@@ -265,6 +288,7 @@ export default function QuestionnairePage() {
     return false
   }
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    if (draftStatus) setDraftStatus('')
     if (submitError) {
       const nextId = window.crypto.randomUUID()
       try {
@@ -288,13 +312,15 @@ export default function QuestionnairePage() {
       headers: ownSubmissionIds.length ? { [SUBMISSION_IDS_HEADER]: ownSubmissionIds.join(',') } : {},
     })
       .then(async (r) => {
+        let expiredError = ''
         if (r.status === 410) {
           // 使用済み・期限切れの自分のQRは再表示できないため、その送信IDだけ端末から消す。
           const expired = await r.json().catch(() => null)
           if (typeof expired?.submissionId === 'string') forgetCompletedSubmission(expired.submissionId)
+          if (typeof expired?.error === 'string' && expired.error) expiredError = expired.error
         }
         if (!r.ok) throw new Error(r.status === 410
-          ? '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。'
+          ? (expiredError || '受付QRが使用済みまたは期限切れです。スタッフにお問い合わせください。')
           : r.status === 404 ? '問診URLが無効または期限切れです。スタッフにお問い合わせください。'
             : '送信状態を確認できませんでした。再読み込みしてください。')
         const data = await r.json()
@@ -305,6 +331,7 @@ export default function QuestionnairePage() {
            !Number.isFinite(Date.parse(data.qrExpiresAt)) || Date.parse(data.qrExpiresAt) <= Date.now())))
           throw new Error('送信状態を確認できませんでした。再読み込みしてください。')
         if (!active) return
+        setIsReplacementUrl(data.isReplacement === true)
         if (data.ok === true) {
           setForm((prev) => ({
             ...prev,
@@ -336,11 +363,13 @@ export default function QuestionnairePage() {
       !check(step)
     )
       return
+    if (draftStatus) setDraftStatus('')
     const idx = STEPS.indexOf(step)
     setStep(STEPS[idx + 1])
     window.scrollTo(0, 0)
   }
   function prev() {
+    if (draftStatus) setDraftStatus('')
     const idx = STEPS.indexOf(step)
     if (idx > 0) setStep(STEPS[idx - 1])
   }
@@ -348,6 +377,11 @@ export default function QuestionnairePage() {
   function resumePendingSubmission(pendingId: string) {
     setSubmissionId(pendingId)
     setSubmitError('')
+    setActiveDraftCode('')
+    setSavedDraft(null)
+    setResumeCodeInput('')
+    setDraftError('')
+    setDraftStatus('')
     try {
       window.sessionStorage.setItem(submissionStorageKey, pendingId)
     } catch {
@@ -391,8 +425,183 @@ export default function QuestionnairePage() {
     setQrToken('')
     setQrExpiresAt('')
     setSubmitError('')
+    setActiveDraftCode('')
+    setSavedDraft(null)
+    setResumeCodeInput('')
+    setDraftError('')
+    setDraftStatus('')
+    setCopiedDraftCode(false)
     setStep('intro')
     window.scrollTo(0, 0)
+  }
+
+  function clearToIntro() {
+    setForm(BLANK)
+    setErrors({})
+    setSubmitError('')
+    setActiveDraftCode('')
+    setSavedDraft(null)
+    setResumeCodeInput('')
+    setDraftError('')
+    setDraftStatus('')
+    setCopiedDraftCode(false)
+    setStep('intro')
+    window.scrollTo(0, 0)
+  }
+
+  async function handleSaveDraft() {
+    if (!isDraftStep(step) || savingDraft || submitting || discardingDraft) return
+    setSavingDraft(true)
+    setDraftError('')
+    setDraftStatus('')
+    setCopiedDraftCode(false)
+    try {
+      const res = await fetch('/api/public/questionnaires/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save',
+          accessToken: id,
+          step,
+          form,
+          resumeCode: activeDraftCode || undefined,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (
+        !res.ok ||
+        data.ok !== true ||
+        typeof data.resumeCode !== 'string' ||
+        !data.resumeCode ||
+        typeof data.expiresAt !== 'string' ||
+        !Number.isFinite(Date.parse(data.expiresAt))
+      ) {
+        throw new Error(
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : '一時保存に失敗しました。通信状況を確認して再度お試しください。',
+        )
+      }
+      setActiveDraftCode(data.resumeCode)
+      setSavedDraft({
+        resumeCode: data.resumeCode,
+        expiresAt: data.expiresAt,
+        rotated: data.rotated === true,
+      })
+      window.scrollTo(0, 0)
+    } catch (error) {
+      setDraftError(
+        error instanceof Error
+          ? error.message
+          : '一時保存に失敗しました。通信状況を確認して再度お試しください。',
+      )
+    } finally {
+      setSavingDraft(false)
+    }
+  }
+
+  async function handleRestoreDraft(e: React.FormEvent) {
+    e.preventDefault()
+    const trimmed = resumeCodeInput.trim()
+    if (!trimmed || restoringDraft) return
+    setRestoringDraft(true)
+    setDraftError('')
+    setDraftStatus('')
+    try {
+      const res = await fetch('/api/public/questionnaires/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'restore',
+          accessToken: id,
+          resumeCode: trimmed,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (
+        !res.ok ||
+        data.ok !== true ||
+        !isDraftStep(data.step) ||
+        !data.form ||
+        typeof data.form !== 'object'
+      ) {
+        throw new Error(
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : '一時保存の復元に失敗しました。再開コードをご確認ください。',
+        )
+      }
+      setForm({ ...BLANK, ...(data.form as Partial<FormData>) })
+      setErrors({})
+      setSubmitError('')
+      setActiveDraftCode(typeof data.resumeCode === 'string' && data.resumeCode ? data.resumeCode : trimmed)
+      setResumeCodeInput('')
+      setSavedDraft(null)
+      setDraftStatus('一時保存した入力を復元しました。内容をご確認のうえ続きをご入力ください。')
+      setStep(data.step)
+      window.scrollTo(0, 0)
+    } catch (error) {
+      setDraftError(
+        error instanceof Error
+          ? error.message
+          : '一時保存の復元に失敗しました。再開コードをご確認ください。',
+      )
+    } finally {
+      setRestoringDraft(false)
+    }
+  }
+
+  async function handleDiscardDraft(resetFormToIntro = false) {
+    if (!activeDraftCode || discardingDraft || savingDraft || submitting) return
+    setDiscardingDraft(true)
+    setDraftError('')
+    setDraftStatus('')
+    try {
+      const res = await fetch('/api/public/questionnaires/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'discard',
+          accessToken: id,
+          resumeCode: activeDraftCode,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.ok !== true) {
+        throw new Error(
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : '一時保存の破棄に失敗しました。時間をおいて再度お試しください。',
+        )
+      }
+      setActiveDraftCode('')
+      setSavedDraft(null)
+      setCopiedDraftCode(false)
+      if (resetFormToIntro) {
+        setForm(BLANK)
+        setErrors({})
+        setStep('intro')
+      }
+      setDraftStatus('一時保存を破棄しました。')
+      window.scrollTo(0, 0)
+    } catch (error) {
+      setDraftError(
+        error instanceof Error
+          ? error.message
+          : '一時保存の破棄に失敗しました。時間をおいて再度お試しください。',
+      )
+    } finally {
+      setDiscardingDraft(false)
+    }
+  }
+
+  async function copyDraftCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopiedDraftCode(true)
+    } catch {
+      setCopiedDraftCode(false)
+    }
   }
 
   async function handleSubmit() {
@@ -425,7 +634,12 @@ export default function QuestionnairePage() {
       const res = await fetch('/api/public/questionnaires', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken: id, submissionId: activeSubmissionId, ...payload }),
+        body: JSON.stringify({
+          accessToken: id,
+          submissionId: activeSubmissionId,
+          ...(activeDraftCode ? { draftResumeCode: activeDraftCode } : {}),
+          ...payload,
+        }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -476,6 +690,10 @@ export default function QuestionnairePage() {
       }
       rememberCompletedSubmission(activeSubmissionId)
       setShownSubmissionId(activeSubmissionId)
+      setActiveDraftCode('')
+      setSavedDraft(null)
+      setDraftError('')
+      setDraftStatus('')
       setQrToken(data.qrToken)
       setQrExpiresAt(data.qrExpiresAt)
       setQId(data.questionnaireId)
@@ -533,8 +751,81 @@ export default function QuestionnairePage() {
             {submitError}
           </p>
         )}
+        {draftStatus && (
+          <p role="status" className="mb-4 rounded-lg bg-ocean-50 px-3 py-2 text-sm text-ocean-800">
+            {draftStatus}
+          </p>
+        )}
+        {draftError && (
+          <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {draftError}
+          </p>
+        )}
 
-        {step === 'intro' && (
+        {savedDraft && (
+          <div className="bg-white rounded-xl border border-ocean-200 p-6 space-y-4">
+            <h2 className="font-bold text-gray-800 text-lg">
+              入力内容を一時保存しました
+            </h2>
+            {savedDraft.rotated && (
+              <p role="status" className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                以前の一時保存は期限切れまたは破棄済みだったため、新しい再開コードを発行しました。必ず新しい再開コードを控えてください。
+              </p>
+            )}
+            <p className="text-sm text-gray-600 leading-relaxed">
+              再開するには、同じ問診URLを開いて下記の再開コードを入力してください。
+              この再開コードは端末に保存されないため、メモやスクリーンショットで控えてください。
+            </p>
+            <div className="rounded-xl bg-ocean-50 border border-ocean-200 p-4 space-y-2">
+              <p className="text-xs font-medium text-ocean-800">再開コード</p>
+              <p className="font-mono text-base font-bold tracking-wider text-gray-900 break-all">
+                {savedDraft.resumeCode}
+              </p>
+              <p className="text-xs text-gray-600">
+                保管期限：
+                {new Date(savedDraft.expiresAt).toLocaleString('ja-JP', {
+                  timeZone: 'Asia/Tokyo',
+                })}
+              </p>
+              <button
+                type="button"
+                onClick={() => copyDraftCode(savedDraft.resumeCode)}
+                className="w-full border border-ocean-300 bg-white text-ocean-700 py-2 rounded-lg text-sm font-medium hover:bg-ocean-50"
+              >
+                {copiedDraftCode ? '再開コードをコピーしました' : '再開コードをコピー'}
+              </button>
+            </div>
+            <p className="text-xs text-gray-500">
+              ※ 一時保存のみでは問診の提出は完了していません。送信完了または期限切れ・破棄により、一時保存は利用できなくなります。
+            </p>
+            <div className="space-y-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSavedDraft(null)}
+                className="w-full bg-ocean-600 text-white py-3 rounded-xl font-medium text-sm hover:bg-ocean-700 transition-colors"
+              >
+                入力を続ける
+              </button>
+              <button
+                type="button"
+                onClick={clearToIntro}
+                className="w-full border border-gray-300 text-gray-700 py-2.5 rounded-xl text-sm hover:bg-gray-50"
+              >
+                入力をクリアして最初に戻る
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDiscardDraft(true)}
+                disabled={discardingDraft}
+                className="w-full border border-red-200 text-red-700 py-2.5 rounded-xl text-sm hover:bg-red-50 disabled:opacity-50"
+              >
+                {discardingDraft ? '破棄中…' : 'この一時保存を破棄する'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!savedDraft && step === 'intro' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800 text-lg">
               {allSubmitted ? '問診票は提出済みです' : '問診票の入力をお願いします'}
@@ -560,8 +851,37 @@ export default function QuestionnairePage() {
             <div className="text-xs text-gray-500 space-y-1 border-t border-gray-100 pt-3">
               <p>👥 グループでお申し込みの方は、このページを同行の方にも共有し、<span className="font-medium text-gray-600">お一人ずつ</span>ご自身の問診票を送信してください。</p>
               <p>🔁 以前ご利用いただいた方も、体調や健康状態が変わっている場合があるため、毎回すべての項目をご入力ください。</p>
+              <p>💾 一時保存せずにページを閉じたり再読み込みすると、入力中の内容は消えます。中断する場合は各画面の「一時保存して中断」をご利用ください。</p>
             </div>
             </>}
+            {!allSubmitted && (
+              <form onSubmit={handleRestoreDraft} className="border-t border-gray-100 pt-4 space-y-2">
+                <label htmlFor="draft-resume-code" className="block text-sm font-medium text-gray-700">
+                  一時保存した入力を再開する（再開コード）
+                </label>
+                <p className="text-xs text-gray-500">
+                  共有URLだけでは復元されません。一時保存時に表示されたご本人の再開コードを入力してください。
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    id="draft-resume-code"
+                    type="text"
+                    autoComplete="off"
+                    value={resumeCodeInput}
+                    onChange={(e) => setResumeCodeInput(e.target.value)}
+                    placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                    className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ocean-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={restoringDraft || !resumeCodeInput.trim()}
+                    className="shrink-0 border border-ocean-300 text-ocean-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-ocean-50 disabled:opacity-40"
+                  >
+                    {restoringDraft ? '確認中…' : '再開する'}
+                  </button>
+                </div>
+              </form>
+            )}
             {pendingSubmissions.length > 0 && (
               <div className="border-t border-gray-100 pt-4 space-y-2">
                 <p className="text-sm font-medium text-gray-700">未完了の送信があります</p>
@@ -585,7 +905,7 @@ export default function QuestionnairePage() {
           </div>
         )}
 
-        {step === 'basic' && (
+        {!savedDraft && step === 'basic' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800">① 基本情報</h2>
             <p className="text-sm text-gray-600">* は必須項目です。</p>
@@ -788,10 +1108,18 @@ export default function QuestionnairePage() {
                 <option value="other">その他</option>
               </select>
             </F>
-            <Nav onPrev={prev} onNext={next} canNext />
+            <Nav
+              onPrev={prev}
+              onNext={next}
+              canNext
+              onSaveDraft={handleSaveDraft}
+              savingDraft={savingDraft}
+              onDiscardDraft={activeDraftCode ? () => handleDiscardDraft(false) : undefined}
+              discardingDraft={discardingDraft}
+            />
           </div>
         )}
-        {step === 'health' && (
+        {!savedDraft && step === 'health' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800">② 健康状態</h2>
             <p className="text-sm text-gray-600">
@@ -842,10 +1170,18 @@ export default function QuestionnairePage() {
               error={errors.medicalCertificate}
               onChange={(value) => set('medicalCertificate', value)}
             />
-            <Nav onPrev={prev} onNext={next} canNext />
+            <Nav
+              onPrev={prev}
+              onNext={next}
+              canNext
+              onSaveDraft={handleSaveDraft}
+              savingDraft={savingDraft}
+              onDiscardDraft={activeDraftCode ? () => handleDiscardDraft(false) : undefined}
+              discardingDraft={discardingDraft}
+            />
           </div>
         )}
-        {step === 'today' && (
+        {!savedDraft && step === 'today' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-5">
             <h2 className="font-bold text-gray-800">③ 当日体調</h2>
             <Choice
@@ -919,11 +1255,19 @@ export default function QuestionnairePage() {
                 減圧症リスク確認のため、ガイドに搭乗予定をお伝えください。
               </p>
             )}
-            <Nav onPrev={prev} onNext={next} canNext />
+            <Nav
+              onPrev={prev}
+              onNext={next}
+              canNext
+              onSaveDraft={handleSaveDraft}
+              savingDraft={savingDraft}
+              onDiscardDraft={activeDraftCode ? () => handleDiscardDraft(false) : undefined}
+              discardingDraft={discardingDraft}
+            />
           </div>
         )}
 
-        {step === 'experience' && (
+        {!savedDraft && step === 'experience' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800">⑤ 経験・スキル</h2>
             <Choice
@@ -977,11 +1321,19 @@ export default function QuestionnairePage() {
               />
               <FieldError name="totalDives" error={errors.totalDives} />
             </div>
-            <Nav onPrev={prev} onNext={next} canNext />
+            <Nav
+              onPrev={prev}
+              onNext={next}
+              canNext
+              onSaveDraft={handleSaveDraft}
+              savingDraft={savingDraft}
+              onDiscardDraft={activeDraftCode ? () => handleDiscardDraft(false) : undefined}
+              discardingDraft={discardingDraft}
+            />
           </div>
         )}
 
-        {step === 'agree' && (
+        {!savedDraft && step === 'agree' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="font-bold text-gray-800">⑥ 同意事項</h2>
             <fieldset
@@ -1057,12 +1409,14 @@ export default function QuestionnairePage() {
               )}
               <div className="flex gap-3 pt-4">
                 <button
+                  type="button"
                   onClick={prev}
                   className="flex-1 border border-gray-300 text-gray-700 py-3 rounded-xl text-sm hover:bg-gray-50"
                 >
                   ← 戻る
                 </button>
                 <button
+                  type="button"
                   onClick={handleSubmit}
                   disabled={
                     !form.agreeRisk ||
@@ -1075,6 +1429,12 @@ export default function QuestionnairePage() {
                   {submitting ? '送信中…' : 'QRコードを発行する'}
                 </button>
               </div>
+              <DraftActions
+                onSaveDraft={handleSaveDraft}
+                savingDraft={savingDraft}
+                onDiscardDraft={activeDraftCode ? () => handleDiscardDraft(false) : undefined}
+                discardingDraft={discardingDraft}
+              />
             </fieldset>
             {submitError && (
               <p
@@ -1087,7 +1447,7 @@ export default function QuestionnairePage() {
           </div>
         )}
 
-        {step === 'done' && (
+        {!savedDraft && step === 'done' && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-6 text-center">
             <div className="text-5xl">✅</div>
             <div>
@@ -1129,10 +1489,12 @@ export default function QuestionnairePage() {
                 ))}
               </div>
             )}
-            <button type="button" onClick={startNextParticipant}
-              className="w-full border border-ocean-300 text-ocean-700 py-3 rounded-xl font-medium hover:bg-ocean-50">
-              次の参加者の問診票を入力する
-            </button>
+            {!isReplacementUrl && (
+              <button type="button" onClick={startNextParticipant}
+                className="w-full border border-ocean-300 text-ocean-700 py-3 rounded-xl font-medium hover:bg-ocean-50">
+                次の参加者の問診票を入力する
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1221,30 +1583,82 @@ function Answer({
     </fieldset>
   )
 }
+function DraftActions({
+  onSaveDraft,
+  savingDraft,
+  onDiscardDraft,
+  discardingDraft,
+}: {
+  onSaveDraft: () => void
+  savingDraft: boolean
+  onDiscardDraft?: () => void
+  discardingDraft?: boolean
+}) {
+  return (
+    <div className="border-t border-gray-100 pt-3 flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={onSaveDraft}
+        disabled={savingDraft || discardingDraft}
+        className="w-full border border-ocean-300 text-ocean-700 py-2.5 rounded-xl text-sm font-medium hover:bg-ocean-50 disabled:opacity-40"
+      >
+        {savingDraft ? '一時保存しています…' : '一時保存して中断'}
+      </button>
+      {onDiscardDraft && (
+        <button
+          type="button"
+          onClick={onDiscardDraft}
+          disabled={savingDraft || discardingDraft}
+          className="w-full border border-red-200 text-red-700 py-2 rounded-xl text-xs hover:bg-red-50 disabled:opacity-40"
+        >
+          {discardingDraft ? '一時保存を破棄中…' : '一時保存を破棄する'}
+        </button>
+      )}
+    </div>
+  )
+}
 function Nav({
   onPrev,
   onNext,
   canNext,
+  onSaveDraft,
+  savingDraft,
+  onDiscardDraft,
+  discardingDraft,
 }: {
   onPrev: () => void
   onNext: () => void
   canNext: boolean
+  onSaveDraft: () => void
+  savingDraft: boolean
+  onDiscardDraft?: () => void
+  discardingDraft?: boolean
 }) {
   return (
-    <div className="flex gap-3 pt-2">
-      <button
-        onClick={onPrev}
-        className="flex-1 border border-gray-300 text-gray-700 py-3 rounded-xl text-sm hover:bg-gray-50"
-      >
-        ← 戻る
-      </button>
-      <button
-        onClick={onNext}
-        disabled={!canNext}
-        className="flex-1 bg-ocean-600 text-white py-3 rounded-xl font-medium text-sm hover:bg-ocean-700 disabled:opacity-40 transition-colors"
-      >
-        次へ →
-      </button>
+    <div className="space-y-3 pt-2">
+      <div className="flex gap-3">
+        <button
+          type="button"
+          onClick={onPrev}
+          className="flex-1 border border-gray-300 text-gray-700 py-3 rounded-xl text-sm hover:bg-gray-50"
+        >
+          ← 戻る
+        </button>
+        <button
+          type="button"
+          onClick={onNext}
+          disabled={!canNext}
+          className="flex-1 bg-ocean-600 text-white py-3 rounded-xl font-medium text-sm hover:bg-ocean-700 disabled:opacity-40 transition-colors"
+        >
+          次へ →
+        </button>
+      </div>
+      <DraftActions
+        onSaveDraft={onSaveDraft}
+        savingDraft={savingDraft}
+        onDiscardDraft={onDiscardDraft}
+        discardingDraft={discardingDraft}
+      />
     </div>
   )
 }

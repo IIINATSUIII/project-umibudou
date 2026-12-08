@@ -17,11 +17,12 @@ import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth, usePermission } from '@/lib/authContext'
-import { addRoster, ApiRequestError, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchVisitHistory } from '@/lib/api'
+import { addRoster, ApiRequestError, fetchQuestionnaireById, fetchQuestionnaires, fetchReservations, fetchRoster, fetchVisitHistory } from '@/lib/api'
 import type { VisitHistory } from '@/lib/visitHistory'
+import { buildPendingHealthChecks } from '@/lib/pendingHealthChecks'
 
 type VisitHistoryView = VisitHistory | { status: 'forbidden' }
-import type { QuestionnaireData, Reservation } from '@/types'
+import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
@@ -38,6 +39,7 @@ type DetectorWindow = Window & {
 function ScanContent() {
   const user = useAuth()
   const canWriteRoster = usePermission('roster.write')
+  const canReadRoster = usePermission('roster.read')
   const canReadQuestionnaires = usePermission('questionnaires.read')
   const canReadReservations = usePermission('reservations.read')
   const router = useRouter()
@@ -52,11 +54,13 @@ function ScanContent() {
   )
   const [questionnaires, setQuestionnaires] = useState<QuestionnaireData[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
+  const [roster, setRoster] = useState<RosterEntry[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [pendingHealthFilter, setPendingHealthFilter] = useState<'all' | 'checkedIn' | 'notCheckedIn'>('all')
   const [result, setResult] = useState<QuestionnaireData | null>(null)
   const [candidates, setCandidates] = useState<QuestionnaireData[]>([])
   const [error, setError] = useState('')
   const [fallbackKind, setFallbackKind] = useState<ScanFallbackKind>('none')
-  const [loadFailed, setLoadFailed] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const [loading, setLoading] = useState(true)
   const [cameraOn, setCameraOn] = useState(false)
@@ -83,9 +87,12 @@ function ScanContent() {
     try {
       // QR照合の事前ロードは5分間隔なので、送信直後の問診も漏れないよう最新を読む。
       // 予約閲覧権限がない役職はサーバー側で当日分のみ絞り込む（?today=1）ことで予約一覧を返さず当日分だけに限定する。
-      const [qs, rs] = await Promise.all([
+      const [qs, rs, rosterList] = await Promise.all([
         fetchQuestionnaires({ fresh: true, today: !canReadReservations }),
         canReadReservations ? fetchReservations({ fresh: true }) : Promise.resolve([] as Reservation[]),
+        canReadRoster && canReadQuestionnaires
+          ? fetchRoster().catch(() => undefined)
+          : Promise.resolve(null),
       ])
       const today = new Date().toLocaleDateString('sv-SE', {
         timeZone: 'Asia/Tokyo',
@@ -100,6 +107,7 @@ function ScanContent() {
         setQuestionnaires(qs)
         setReservations([])
       }
+      if (rosterList !== undefined) setRoster(rosterList)
       setLoadFailed(false)
       setError('')
       setFallbackKind('none')
@@ -110,7 +118,7 @@ function ScanContent() {
     } finally {
       setLoading(false)
     }
-  }, [canReadQuestionnaires, canReadReservations])
+  }, [canReadReservations, canReadRoster, canReadQuestionnaires])
   useEffect(() => {
     if (user === undefined) return
     if (!user) {
@@ -326,17 +334,25 @@ function ScanContent() {
     if (!result || !canWriteRoster || adding || added) return
     setAdding(true)
     try {
-      await addRoster({
+      const addedResult = (await addRoster({
         questionnaireId: result.id,
         method: checkInMethod,
         qrToken: checkInMethod === 'QR読取' ? result.qrToken : undefined,
-      })
+      })) as { entry?: RosterEntry } | undefined
       setAdded(true)
       setResult({ ...result, qrUsed: true })
       setInboxRevision(value => value + 1)
       setQuestionnaires((current) => current.map((item) =>
         item.id === result.id ? { ...item, qrUsed: true } : item,
       ))
+      if (canReadRoster && canReadQuestionnaires && addedResult?.entry) {
+        const savedEntry = addedResult.entry
+        setRoster((current) =>
+          current
+            ? [...current.filter((item) => item.questionnaireId !== result.id), savedEntry]
+            : current,
+        )
+      }
     } catch (error) {
       setError(error instanceof Error ? error.message : '名簿への追加に失敗しました。時間をおいて再度お試しください。')
     } finally {
@@ -376,6 +392,17 @@ function ScanContent() {
     canReadReservations,
     today,
   })
+  const pendingHealthChecks = canReadQuestionnaires
+    ? buildPendingHealthChecks({ reservations, questionnaires, roster, targetDate: today })
+    : []
+  const filteredPendingHealth = pendingHealthChecks.filter((item) =>
+    pendingHealthFilter === 'all'
+      ? true
+      : pendingHealthFilter === 'checkedIn'
+        ? item.checkedIn
+        : !item.checkedIn,
+  )
+  const checkedInPendingCount = pendingHealthChecks.filter((item) => item.checkedIn).length
   if (user === undefined || loading) {
     return (
       <AppShell title="QR受付">
@@ -454,6 +481,92 @@ function ScanContent() {
               </p>
             </CardContent>
           </Card>
+          {canReadQuestionnaires && (
+            <Card className="overflow-hidden rounded-xl shadow-none">
+              <CardHeader className="border-b px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="text-base">
+                    当日の健康確認待ち
+                    {canReadReservations && !loadFailed ? `（${pendingHealthChecks.length}名）` : ''}
+                  </CardTitle>
+                  {canReadReservations && !loadFailed && checkedInPendingCount > 0 && (
+                    <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+                      うち受付済み {checkedInPendingCount}名
+                    </span>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3">
+                {!canReadReservations ? (
+                  <p className="text-xs text-amber-900">
+                    予約の閲覧権限がないため、当日の健康確認待ち一覧を表示できません。
+                  </p>
+                ) : loadFailed ? (
+                  <p className="text-xs text-amber-900">
+                    問診・予約データを読み込めなかったため、健康確認待ちを表示できません。再読み込みしてください。
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="健康確認待ちの絞り込み">
+                      {([
+                        ['all', `すべて (${pendingHealthChecks.length})`],
+                        ['checkedIn', `受付済み (${checkedInPendingCount})`],
+                        ['notCheckedIn', `未受付 (${pendingHealthChecks.length - checkedInPendingCount})`],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-pressed={pendingHealthFilter === key}
+                          onClick={() => setPendingHealthFilter(key)}
+                          className={`text-xs px-2.5 py-1 rounded border ${
+                            pendingHealthFilter === key
+                              ? 'bg-ocean-600 text-white border-ocean-600'
+                              : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {filteredPendingHealth.length === 0 ? (
+                      <p className="text-xs text-slate-500">該当する健康確認待ちの参加者はいません。</p>
+                    ) : (
+                      <ul className="divide-y divide-gray-100 border border-gray-200 rounded-lg bg-white">
+                        {filteredPendingHealth.map((item) => (
+                          <li key={item.questionnaireId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-gray-800">{item.guestName}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border ${
+                                    item.checkedIn
+                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                      : 'bg-gray-50 text-gray-600 border-gray-200'
+                                  }`}
+                                >
+                                  {item.checkedIn ? '受付済み・確認待ち' : '未受付・確認待ち'}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                  健康確認: {item.staffCheckStatus}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-gray-500 mt-0.5">{item.courseName}</div>
+                            </div>
+                            <Link
+                              href={`/questionnaires/${encodeURIComponent(item.questionnaireId)}?from=scan`}
+                              className="text-xs px-2 py-1 rounded border border-ocean-300 text-ocean-700 hover:bg-ocean-50 shrink-0"
+                            >
+                              問診詳細
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         <div className="min-w-0 space-y-4">

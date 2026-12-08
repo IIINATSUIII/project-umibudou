@@ -21,7 +21,21 @@ export function completedQuestionnairesForReservation(
   )
 }
 
-/** Pending questionnaires already reserve a guest slot and count against capacity. */
+/** 参加者交代で専用提出資格が発行され、まだ消費されていない交代専用枠かを判定する（Issue #160）。 */
+export function isReservedReplacementSlot(
+  questionnaire: Pick<
+    QuestionnaireData,
+    'participantStatus' | 'replacementToken' | 'replacementUsedByQuestionnaireId'
+  >,
+): boolean {
+  return (
+    questionnaire.participantStatus === 'replaced' &&
+    Boolean(questionnaire.replacementToken) &&
+    !questionnaire.replacementUsedByQuestionnaireId
+  )
+}
+
+/** Pending questionnaires and reserved replacement slots both count against shared-URL capacity. */
 export function hasQuestionnaireGuestSlot(
   reservation: Reservation,
   questionnaires: QuestionnaireData[],
@@ -32,7 +46,7 @@ export function hasQuestionnaireGuestSlot(
   const usedSlots = questionnaires.filter(
     (questionnaire) =>
       questionnaire.reservationId === reservation.id &&
-      isActiveParticipantQuestionnaire(questionnaire),
+      (isActiveParticipantQuestionnaire(questionnaire) || isReservedReplacementSlot(questionnaire)),
   ).length
   return usedSlots < capacity
 }
