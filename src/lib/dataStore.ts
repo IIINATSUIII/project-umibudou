@@ -107,7 +107,7 @@ export interface DataStore {
     },
   ): Promise<T>
   getRoster(): Promise<RosterEntry[]>
-  addRoster(data: RosterEntry): Promise<void | RosterEntry>
+  addRoster(data: RosterEntry, options?: { requireConfirmedReservation?: boolean }): Promise<void | RosterEntry>
   /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */
   updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
   /** PostgreSQL provides cross-instance transactional implementations; legacy stores use their existing flow. */

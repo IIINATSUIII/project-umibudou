@@ -88,6 +88,20 @@ describe('一覧用読取キャッシュ', () => {
     await expect(cachedRead('K', load, { now })).rejects.toBeInstanceOf(RateLimitedError)
   })
 
+  it.each([true, false])('同じ読取に相乗りした各呼び出しの古い値の許可を守る（開始側=%s）', async startAllowsStale => {
+    const load = vi.fn().mockResolvedValueOnce(['old']).mockRejectedValue(new RateLimitedError('limited'))
+    await cachedRead('K', load, { now })
+    clock += READ_CACHE_TTL_MS
+
+    const first = cachedRead('K', load, { now, allowStaleOnRateLimit: startAllowsStale })
+    const second = cachedRead('K', load, { now, allowStaleOnRateLimit: !startAllowsStale })
+    await Promise.all([
+      expect(startAllowsStale ? first : second).resolves.toEqual(['old']),
+      expect(startAllowsStale ? second : first).rejects.toBeInstanceOf(RateLimitedError),
+    ])
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it('自分の書込後は、API制限でも書込前の値で画面を巻き戻さない', async () => {
     const load = vi.fn().mockResolvedValueOnce(['before-write']).mockRejectedValue(new RateLimitedError('limited'))
     await cachedRead('K', load, { now })
@@ -183,5 +197,7 @@ describe('Googleフォーム取込の間引き', () => {
 it('自動更新は失敗が続くと間隔を伸ばし、上限で止まる', () => {
   expect(nextPollDelay(0)).toBe(POLL_INTERVAL_MS)
   expect(nextPollDelay(1)).toBe(POLL_INTERVAL_MS * 2)
+  expect(nextPollDelay(1, 120_000)).toBe(240_000)
+  expect(nextPollDelay(2, 120_000)).toBe(POLL_MAX_INTERVAL_MS)
   expect(nextPollDelay(10)).toBe(POLL_MAX_INTERVAL_MS)
 })

@@ -15,7 +15,7 @@ import { matchesQuestionnaire, nextCustomerId, nextQuestionnaireId } from './que
 import { matchesCustomer } from './customerSearch'
 import { normalizeReservationInput, normalizeReservationPatch } from './reservationNormalization'
 import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDate } from './reservationQuestionnaireToken'
-import { isQuestionnaireReservationAllowed } from './reservationStatus'
+import { isConfirmedReservationStatus, isQuestionnaireReservationAllowed } from './reservationStatus'
 import { query, withTransaction } from './db'
 import {
   isReservationRepresentative,
@@ -981,8 +981,51 @@ export async function getRoster(): Promise<RosterEntry[]> {
   return result.rows.map(mapRosterEntry)
 }
 
-export async function addRoster(data: RosterEntry): Promise<RosterEntry> {
+export async function addRoster(
+  data: RosterEntry,
+  { requireConfirmedReservation = false }: { requireConfirmedReservation?: boolean } = {},
+): Promise<RosterEntry> {
   return withTransaction(async (client) => {
+    if (requireConfirmedReservation) {
+      // 参加者状態の更新・顧客紐付けの訂正と同じ順序で問診→予約をロックする。
+      // 交代済みの問診は、予約を先にロックする交代者提出処理の対象なので除外する。
+      const { rows: [questionnaireRow] } = await client.query(
+        `SELECT * FROM questionnaires WHERE id = $1
+         AND COALESCE(participant_status, '') NOT IN ('cancelled', 'replaced') FOR NO KEY UPDATE`,
+        [data.questionnaireId],
+      )
+      const questionnaire = questionnaireRow ? mapQuestionnaire(questionnaireRow) : undefined
+      if (!questionnaire ||
+          questionnaire.reservationId !== data.reservationId ||
+          questionnaire.checkinHoldReason?.trim() ||
+          !questionnaire.agreeRisk || !questionnaire.agreeMedical ||
+          (hasConfirmedCustomer(questionnaire) ? questionnaire.customerId ?? '' : '') !== data.customerId) {
+        throw new DataStoreError('checkin_questionnaire_changed')
+      }
+      const { rows: [reservation] } = await client.query(
+        'SELECT status, dive_date FROM reservations WHERE id = $1 FOR NO KEY UPDATE',
+        [data.reservationId],
+      )
+      if (!reservation || !isConfirmedReservationStatus(stringValue(reservation, 'status')) ||
+          stringValue(reservation, 'dive_date') !== data.diveDate) {
+        throw new DataStoreError('reservation_not_confirmed')
+      }
+      if (data.customerId) {
+        // 顧客統合は顧客→問診の順にロックする。外部キー確認で相互待ちになる前に受付を中断する。
+        try {
+          const { rowCount } = await client.query(
+            'SELECT id FROM customers WHERE id = $1 FOR KEY SHARE NOWAIT',
+            [data.customerId],
+          )
+          if (!rowCount) throw new DataStoreError('checkin_questionnaire_changed')
+        } catch (error) {
+          if (typeof error === 'object' && error !== null && 'code' in error && error.code === '55P03') {
+            throw new DataStoreError('checkin_questionnaire_changed')
+          }
+          throw error
+        }
+      }
+    }
     const result = await client.query(
       `INSERT INTO roster_entries (
         id, dive_date, reservation_id, questionnaire_id, customer_id, name, name_kana,

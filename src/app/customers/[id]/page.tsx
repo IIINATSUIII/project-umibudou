@@ -153,7 +153,7 @@ function CustomerDetailContent() {
   // 編集状態
   const [editingProfile, setEditingProfile] = useState(false)
   const [form, setForm] = useState<ProfileForm | null>(null)
-  const fillAddress = usePostalAddress((update) => setForm((f) => (f ? { ...f, address: update(f.address) } : f)))
+  const { fillAddress, addressLookupFailed, resetAddressLookup } = usePostalAddress((update) => setForm((f) => (f ? { ...f, address: update(f.address) } : f)))
   const [editingNote, setEditingNote] = useState(false)
   const [guideNote, setGuideNote] = useState('')
 
@@ -175,10 +175,11 @@ function CustomerDetailContent() {
   } | null>(null)
 
   const applyCustomer = useCallback((c: Customer) => {
+    resetAddressLookup()
     setCustomer(c)
     setForm(toForm(c))
     setGuideNote(c.guideNotes)
-  }, [])
+  }, [resetAddressLookup])
 
   const loadAll = useCallback(() => {
     fetchCustomers({ includeMerged: true }).then((data) => {
@@ -294,6 +295,7 @@ function CustomerDetailContent() {
   }
 
   function cancelProfileEdit() {
+    resetAddressLookup()
     if (customer) setForm(toForm(customer))
     setEditingProfile(false)
     setFieldErrors({})
@@ -469,6 +471,7 @@ function CustomerDetailContent() {
                 <button
                   disabled={editingNote || saving}
                   onClick={() => {
+                    resetAddressLookup()
                     setEditingProfile(true)
                     setFormError('')
                     setFieldErrors({})
@@ -590,11 +593,16 @@ function CustomerDetailContent() {
                     <input
                       disabled={saving}
                       value={form.postalCode}
-                      onChange={(e) => { setForm({ ...form, postalCode: e.target.value }); fillAddress(e.target.value) }}
+                      onChange={(e) => {
+                        const postalCode = e.target.value
+                        setForm((current) => current ? { ...current, postalCode } : current)
+                        fillAddress(postalCode)
+                      }}
                       inputMode="numeric"
                       className={INPUT_CLASS}
                       placeholder="900-0000"
                     />
+                    {addressLookupFailed && <p role="status" className="mt-1 text-xs text-amber-900">住所を自動入力できませんでした。住所を手入力してください。</p>}
                   </Field>
                   <div className="col-span-2">
                     <Field label="住所" error={fieldErrors.address}>

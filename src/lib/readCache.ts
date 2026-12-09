@@ -118,48 +118,47 @@ export type CachedReadOptions = {
   /** trueならキャッシュを使わず必ず読み直す（競合後の再読込など）。結果はキャッシュに保存する */
   force?: boolean
   now?: () => number
+  maxAgeMs?: number
+  allowStaleOnRateLimit?: boolean
 }
 
 export async function cachedRead<T>(
   key: string,
   load: () => Promise<T>,
-  { force = false, now = Date.now }: CachedReadOptions = {},
+  { force = false, now = Date.now, maxAgeMs = READ_CACHE_TTL_MS, allowStaleOnRateLimit = true }: CachedReadOptions = {},
 ): Promise<T> {
   const entry = entries.get(key) ?? { fetchedAt: 0, fresh: false }
   entries.set(key, entry)
-  if (!force && entry.fresh && now() - entry.fetchedAt < READ_CACHE_TTL_MS) {
+  if (!force && entry.fresh && now() - entry.fetchedAt < maxAgeMs) {
     return entry.value as T
   }
+  const onReadError = (err: unknown): T => {
+    if (
+      allowStaleOnRateLimit && err instanceof RateLimitedError &&
+      entry.fresh && now() - entry.fetchedAt < READ_CACHE_STALE_ON_RATE_LIMIT_MS
+    ) {
+      console.warn(`[readCache] ${key}: API制限のため取得済みの一覧を返します`)
+      return entry.value as T
+    }
+    throw err
+  }
   if (!force && entry.inFlight && entry.inFlightGeneration === generation) {
-    return entry.inFlight as Promise<T>
+    return (entry.inFlight as Promise<T>).catch(onReadError)
   }
 
   const startedGeneration = generation
   // load は必ず非同期に開始する（同期例外でも finally が request 代入後に走るように）
   const request: Promise<T> = Promise.resolve()
     .then(load)
-    .then(
-      (value) => {
-        // 読取中に書込があった場合、この値は書込前の可能性があるため保存しない
-        if (startedGeneration === generation) {
-          entry.value = value
-          entry.fetchedAt = now()
-          entry.fresh = true
-        }
-        return value
-      },
-      (err: unknown) => {
-        if (
-          err instanceof RateLimitedError &&
-          entry.fresh &&
-          now() - entry.fetchedAt < READ_CACHE_STALE_ON_RATE_LIMIT_MS
-        ) {
-          console.warn(`[readCache] ${key}: API制限のため取得済みの一覧を返します`)
-          return entry.value as T
-        }
-        throw err
-      },
-    )
+    .then((value) => {
+      // 読取中に書込があった場合、この値は書込前の可能性があるため保存しない
+      if (startedGeneration === generation) {
+        entry.value = value
+        entry.fetchedAt = now()
+        entry.fresh = true
+      }
+      return value
+    })
     .finally(() => {
       if (entry.inFlight === request) {
         entry.inFlight = undefined
@@ -168,7 +167,7 @@ export async function cachedRead<T>(
     })
   entry.inFlight = request
   entry.inFlightGeneration = startedGeneration
-  return request
+  return request.catch(onReadError)
 }
 
 /** 書込後に呼ぶ。以降の読取は必ず再取得する。 */

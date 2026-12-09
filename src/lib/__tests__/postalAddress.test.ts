@@ -93,6 +93,28 @@ describe('createAddressAutofill', () => {
     expect(state.address).toBe('')
   })
 
+  it('番号を訂正して検索できないときは前の自動入力住所を残さない', async () => {
+    const { state, apply } = field()
+    const autofill = createAddressAutofill(apply, lookup)
+    await autofill.input('9000006')
+    const correction = autofill.input('0000000')
+    expect(state.address).toBe('')
+    expect(await correction).toBe('unavailable')
+    expect(state.address).toBe('')
+  })
+
+  it('番号の表記変更と検索失敗で手入力住所は消えない', async () => {
+    const { state, apply } = field()
+    const autofill = createAddressAutofill(apply, lookup)
+    await autofill.input('9000006')
+    const formatting = autofill.input('〒９００－０００６')
+    expect(state.address).toBe('沖縄県那覇市おもろまち')
+    await formatting
+    state.address += '1-1-1'
+    await autofill.input('0000000')
+    expect(state.address).toBe('沖縄県那覇市おもろまち1-1-1')
+  })
+
   it('入力し直した場合は、後から届いた古い結果を使わない', async () => {
     const { state, apply } = field()
     let finishOld!: (address: string) => void
@@ -103,5 +125,20 @@ describe('createAddressAutofill', () => {
     finishOld('沖縄県那覇市おもろまち')
     await old
     expect(state.address).toBe('沖縄県浦添市')
+  })
+
+  it('編集のキャンセル後は処理中の検索を破棄し、保存済み住所を保持する', async () => {
+    const { state, apply } = field()
+    let finish!: (address: string) => void
+    const autofill = createAddressAutofill(apply, (digits) =>
+      digits === '9000006' ? new Promise((resolve) => { finish = resolve }) : lookup(digits))
+    const discarded = autofill.input('9000006')
+    autofill.cancel()
+    finish('沖縄県那覇市おもろまち')
+    expect(await discarded).toBeUndefined()
+    expect(state.address).toBe('')
+    state.address = '沖縄県那覇市おもろまち'
+    await autofill.input('9012100')
+    expect(state.address).toBe('沖縄県那覇市おもろまち')
   })
 })

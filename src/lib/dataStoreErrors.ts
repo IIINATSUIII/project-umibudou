@@ -1,5 +1,7 @@
 export type DataStoreErrorCode =
   | 'reservation_not_found'
+  | 'reservation_not_confirmed'
+  | 'checkin_questionnaire_changed'
   | 'questionnaire_expired'
   | 'replacement_token_used'
   | 'submission_conflict'

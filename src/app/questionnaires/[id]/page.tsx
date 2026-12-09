@@ -322,6 +322,12 @@ function QuestionnaireDetail() {
                     )}
                   </div>
                 )}
+                {isHeld && !canWriteQuestionnaires && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p className="font-semibold">受付保留の理由</p>
+                    <p className="whitespace-pre-wrap break-words">{questionnaire.checkinHoldReason}</p>
+                  </div>
+                )}
                 {canWriteQuestionnaires && (!questionnaire.qrUsed || isHeld) && (
                   <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-2.5">
                     <h2 className="text-sm font-semibold text-gray-800">代替受付・保留管理</h2>

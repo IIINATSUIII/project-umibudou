@@ -28,6 +28,7 @@ import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
 import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
+import { useCheckinInbox } from '@/lib/useCheckinInbox'
 
 type Detector = {
   detect(video: HTMLVideoElement): Promise<{ rawValue?: string }[]>
@@ -67,11 +68,14 @@ function ScanContent() {
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
   const [inboxRevision, setInboxRevision] = useState(0)
+  const inbox = useCheckinInbox(canReadQuestionnaires, { refreshKey: inboxRevision })
+  const checkinCount = inbox.error ? null : inbox.items?.length ?? null
   /** 表示中の問診の初回／再来店（Issue #96）。読込中・取得できないときは null */
   const [visitHistory, setVisitHistory] = useState<VisitHistoryView | null>(null)
   const [checkInMethod, setCheckInMethod] = useState<'QR読取' | '手動照合'>(
     '手動照合'
   )
+  const [legacyHandoffId, setLegacyHandoffId] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -137,6 +141,7 @@ function ScanContent() {
       setQuery(q)
       setCandidates([])
       setResult(null)
+      setLegacyHandoffId('')
       setAdded(false)
       setError('')
       setFallbackKind('none')
@@ -338,6 +343,7 @@ function ScanContent() {
         questionnaireId: result.id,
         method: checkInMethod,
         qrToken: checkInMethod === 'QR読取' ? result.qrToken : undefined,
+        source: checkInMethod === '手動照合' && legacyHandoffId === result.id ? 'handoff' : undefined,
       })) as { entry?: RosterEntry } | undefined
       setAdded(true)
       setResult({ ...result, qrUsed: true })
@@ -366,12 +372,20 @@ function ScanContent() {
     setError('')
     setFallbackKind('none')
     setResult(null)
+    setLegacyHandoffId('')
     setCandidates([])
     setAdded(false)
     try {
       // 新しく提出された問診も取得し、mainの既存QR照合で予約状態を再確認する。
       const current = await fetchQuestionnaireById(id)
       if (sequence !== lookupSequenceRef.current) return
+      // 旧処理でQRのみ使用済みになった受付待ちは、名簿への手動照合で完了できる。
+      if (current.qrUsed) {
+        setCheckInMethod('手動照合')
+        setLegacyHandoffId(current.id)
+        setResult(current)
+        return
+      }
       if (!current.qrToken) {
         setError('受付QRが見つかりませんでした。')
         return
@@ -405,7 +419,7 @@ function ScanContent() {
   const checkedInPendingCount = pendingHealthChecks.filter((item) => item.checkedIn).length
   if (user === undefined || loading) {
     return (
-      <AppShell title="QR受付">
+      <AppShell title="QR受付" checkinCount={checkinCount}>
         <div role="status" className="grid gap-5 lg:grid-cols-2">
           <span className="sr-only">読み込み中…</span>
           <Skeleton className="h-52" />
@@ -418,6 +432,7 @@ function ScanContent() {
   return (
     <AppShell
       title="QR受付"
+      checkinCount={checkinCount}
       actions={(
         <Button type="button" variant="outline" size="sm" onClick={load} disabled={adding}>
           <RefreshCw className="size-4" aria-hidden="true" />
@@ -432,7 +447,12 @@ function ScanContent() {
       )}
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <div className="min-w-0 space-y-4">
-          <CheckinInbox onSelect={selectIncoming} disabled={adding} refreshKey={inboxRevision} />
+          <CheckinInbox
+            onSelect={selectIncoming}
+            disabled={adding}
+            {...inbox}
+            error={canReadQuestionnaires ? inbox.error : '受付待ちの閲覧権限がありません。'}
+          />
           <MobileCheckinSetup />
           <Card className="overflow-hidden rounded-xl shadow-none">
             <CardHeader className="border-b px-4 py-3">

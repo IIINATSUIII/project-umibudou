@@ -57,28 +57,35 @@ export function createAddressAutofill(
   applyAddress: (update: (current: string) => string) => void,
   lookup: (digits: string, signal?: AbortSignal) => Promise<string> = lookupAddress,
 ) {
-  let lastFilled = ''
+  let lastFilled: { digits: string; address: string } | undefined
   let request: AbortController | null = null
   return {
-    async input(postalCode: string): Promise<void> {
+    async input(postalCode: string): Promise<'unavailable' | undefined> {
       // 入力が変わったら、前の検索の結果は使わない
       request?.abort()
       const digits = postalCodeDigits(postalCode)
+      const previous = lastFilled
+      if (previous && previous.digits !== digits) {
+        lastFilled = undefined
+        applyAddress((current) => current === previous.address ? '' : current)
+      }
       if (!digits) return
       const controller = new AbortController()
       request = controller
       const found = await lookup(digits, controller.signal)
-      if (!found || controller.signal.aborted) return
+      if (controller.signal.aborted) return
+      if (!found) return 'unavailable'
       // React は更新の関数を2回呼ぶことがあるので、判定には呼び出し前の値を使う
-      const previous = lastFilled
+      const replaceable = lastFilled?.address
       applyAddress((current) => {
-        if (current.trim() !== '' && current !== previous) return current
-        lastFilled = found
+        if (controller.signal.aborted || (current.trim() !== '' && current !== replaceable)) return current
+        lastFilled = { digits, address: found }
         return found
       })
     },
     cancel(): void {
       request?.abort()
+      lastFilled = undefined
     },
   }
 }

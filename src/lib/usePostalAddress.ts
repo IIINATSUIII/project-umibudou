@@ -9,6 +9,17 @@ import { createAddressAutofill } from './postalAddress'
  */
 export function usePostalAddress(applyAddress: (update: (current: string) => string) => void) {
   const [autofill] = useState(() => createAddressAutofill(applyAddress))
+  const [addressLookupFailed, setAddressLookupFailed] = useState(false)
   useEffect(() => () => autofill.cancel(), [autofill])
-  return useCallback((postalCode: string) => { void autofill.input(postalCode) }, [autofill])
+  const fillAddress = useCallback((postalCode: string) => {
+    setAddressLookupFailed(false)
+    void autofill.input(postalCode).then((result) => {
+      if (result === 'unavailable') setAddressLookupFailed(true)
+    })
+  }, [autofill])
+  const resetAddressLookup = useCallback(() => {
+    autofill.cancel()
+    setAddressLookupFailed(false)
+  }, [autofill])
+  return { fillAddress, addressLookupFailed, resetAddressLookup }
 }

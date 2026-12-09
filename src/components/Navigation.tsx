@@ -5,7 +5,9 @@ import { usePathname, useRouter } from 'next/navigation'
 import { LogOut, Waves } from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
+import CheckinNavCount from '@/components/CheckinNavCount'
 import { visibleNavItems } from '@/lib/navigation'
+import { useNavigationCheckinCount } from '@/lib/useCheckinInbox'
 import { cn } from '@/lib/utils'
 
 export default function Navigation() {
@@ -13,6 +15,7 @@ export default function Navigation() {
   const router = useRouter()
   const refreshAuth = useAuthRefresh()
   const user = useAuthUser()
+  const pendingCheckinCount = useNavigationCheckinCount(user)
   // 役職の権限で使えない画面は、メニューに出さない
   const navItems = visibleNavItems(user)
 
@@ -54,6 +57,7 @@ export default function Navigation() {
                 >
                   <Icon className="h-4 w-4" />
                   <span>{item.label}</span>
+                  <CheckinNavCount href={item.href} count={pendingCheckinCount} />
                 </Link>
               )
             })}
@@ -102,11 +106,12 @@ export default function Navigation() {
               >
                 <span
                   className={cn(
-                    'flex h-7 w-10 items-center justify-center rounded-full transition-colors',
+                    'relative flex h-7 w-10 items-center justify-center rounded-full transition-colors',
                     active && 'bg-ocean-50 text-ocean-700'
                   )}
                 >
                   <Icon className="h-4 w-4" />
+                  <CheckinNavCount href={item.href} count={pendingCheckinCount} className="absolute -right-1 -top-1" />
                 </span>
                 <span>{item.mobileLabel}</span>
               </Link>

@@ -166,7 +166,7 @@ export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
   const [step, setStep] = useState<Step>('intro')
   const [form, setForm] = useState(BLANK)
-  const fillAddress = usePostalAddress((update) => setForm((f) => ({ ...f, address: update(f.address ?? '') })))
+  const { fillAddress, addressLookupFailed, resetAddressLookup } = usePostalAddress((update) => setForm((f) => ({ ...f, address: update(f.address ?? '') })))
   const [qId, setQId] = useState('')
   const [qrToken, setQrToken] = useState('')
   const [qrExpiresAt, setQrExpiresAt] = useState('')
@@ -389,6 +389,7 @@ export default function QuestionnairePage() {
     } catch {
       // The ID remains available in component state for this visit.
     }
+    resetAddressLookup()
     setForm(BLANK)
     setErrors({})
     setStep('basic')
@@ -421,6 +422,7 @@ export default function QuestionnairePage() {
       // The new ID remains available in component state for this visit.
     }
     setSubmissionId(nextId)
+    resetAddressLookup()
     setForm(BLANK)
     setErrors({})
     setQId('')
@@ -438,6 +440,7 @@ export default function QuestionnairePage() {
   }
 
   function clearToIntro() {
+    resetAddressLookup()
     setForm(BLANK)
     setErrors({})
     setSubmitError('')
@@ -533,6 +536,7 @@ export default function QuestionnairePage() {
             : '一時保存の復元に失敗しました。再開コードをご確認ください。',
         )
       }
+      resetAddressLookup()
       setForm({ ...BLANK, ...(data.form as Partial<FormData>) })
       setErrors({})
       setSubmitError('')
@@ -580,6 +584,7 @@ export default function QuestionnairePage() {
       setSavedDraft(null)
       setCopiedDraftCode(false)
       if (resetFormToIntro) {
+        resetAddressLookup()
         setForm(BLANK)
         setErrors({})
         setStep('intro')
@@ -1009,6 +1014,7 @@ export default function QuestionnairePage() {
                 className={inp}
               />
               <p className="mt-1 text-xs text-gray-500">7桁を入力すると住所が自動で入ります。番地以降は続けて入力してください。</p>
+              {addressLookupFailed && <p role="status" className="mt-1 text-xs text-amber-900">住所を自動入力できませんでした。住所を手入力してください。</p>}
             </F>
             <F label="住所 *" id="address" error={errors.address}>
               <input

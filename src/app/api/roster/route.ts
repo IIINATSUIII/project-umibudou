@@ -1,18 +1,21 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store, USE_POSTGRES } from '@/lib/dataStore'
+import { DataStoreError } from '@/lib/dataStoreErrors'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
 
 /** 通信断などで当日記録できなかった案件を翌日以降に復旧できる最大遡及日数（Issue #125）。 */
 const RECOVERY_MAX_DAYS = 30
+const HANDOFF_RESERVATION_CHANGED = '確定済みの当日予約を確認できません。予約状況を確認してください。'
 
 function daysBetweenYmd(olderYmd: string, newerYmd: string): number {
   const older = new Date(`${olderYmd}T00:00:00Z`).getTime()
@@ -49,6 +52,7 @@ export async function POST(req: NextRequest) {
       questionnaireId?: string
       qrToken?: string
       method?: RosterEntry['checkInMethod']
+      source?: 'handoff'
       /** 通信断などで当日記録できなかった案件を翌日以降に手動復旧する場合のみ true（Issue #125） */
       recovery?: boolean
     }
@@ -58,6 +62,10 @@ export async function POST(req: NextRequest) {
     }
     const method = body.method
     const recovery = body.recovery === true
+    const handoff = body.source === 'handoff'
+    if (handoff && (method !== '手動照合' || recovery)) {
+      return staffJson({ error: '受付待ちからの名簿追加は当日の手動照合でのみ実行できます。' }, { status: 400 })
+    }
     if (recovery && method !== '手動照合') {
       return staffJson({ error: '日付をまたぐ復旧受付は手動照合でのみ実行できます。' }, { status: 400 })
     }
@@ -103,6 +111,9 @@ export async function POST(req: NextRequest) {
         // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
         return { ok: true, entry: existing, alreadyExists: true, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, roster) }
       }
+      if (handoff && !isConfirmedReservationStatus(reservation.status)) {
+        return { error: HANDOFF_RESERVATION_CHANGED }
+      }
       if (q.checkinHoldReason?.trim()) {
         return { error: '受付保留中のため名簿へ追加できません。保留を解除してから受付してください。' }
       }
@@ -120,7 +131,9 @@ export async function POST(req: NextRequest) {
         course: reservation.courseName, staffName: reservation.staffName || '', checkedInAt: new Date().toISOString(),
         checkInMethod: recovery ? '手動復旧' : method,
       }
-      const savedEntry = await store.addRoster(entry)
+      const savedEntry = handoff && USE_POSTGRES
+        ? await store.addRoster(entry, { requireConfirmedReservation: true })
+        : await store.addRoster(entry)
       // 手動照合でも名簿に追加された問診は再受付不可とする。
       if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
       const saved = savedEntry ?? entry
@@ -130,6 +143,7 @@ export async function POST(req: NextRequest) {
       const errorMessage = result.error
       const status =
         errorMessage.includes('MSG-22') ||
+        errorMessage === HANDOFF_RESERVATION_CHANGED ||
         errorMessage.includes('本日の予約') ||
         errorMessage.includes('未来日の予約') ||
         errorMessage.includes('復旧受付できる期間') ||
@@ -144,6 +158,12 @@ export async function POST(req: NextRequest) {
     }
     return staffJson(result)
   } catch (err) {
+    if (err instanceof DataStoreError && err.code === 'reservation_not_confirmed') {
+      return staffJson({ error: HANDOFF_RESERVATION_CHANGED }, { status: 409 })
+    }
+    if (err instanceof DataStoreError && err.code === 'checkin_questionnaire_changed') {
+      return staffJson({ error: '問診票の状態が変更されました。受付待ちから開き直して確認してください。' }, { status: 409 })
+    }
     console.error('[POST /api/roster]', err)
     return staffJson({ error: '名簿への追加に失敗しました' }, { status: 500 })
   }
