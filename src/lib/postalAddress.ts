@@ -51,10 +51,10 @@ export async function lookupAddress(digits: string, signal?: AbortSignal): Promi
 
 /**
  * 郵便番号の入力のたびに input() を呼ぶ。住所の欄が空か、前回自動で入れた内容のままのときだけ入れ、
- * 手で入力した住所は上書きしない。applyAddress は「今の住所」から「次の住所」を決める関数を受け取る。
+ * 手で入力した住所は上書きしない。applyAddress は現在の住所と郵便番号を使って更新する。
  */
 export function createAddressAutofill(
-  applyAddress: (update: (current: string) => string) => void,
+  applyAddress: (update: (address: string, postalCode: string) => string) => void,
   lookup: (digits: string, signal?: AbortSignal) => Promise<string> = lookupAddress,
 ) {
   let lastFilled = ''
@@ -71,7 +71,8 @@ export function createAddressAutofill(
       if (!found || controller.signal.aborted) return
       // React は更新の関数を2回呼ぶことがあるので、判定には呼び出し前の値を使う
       const previous = lastFilled
-      applyAddress((current) => {
+      applyAddress((current, currentPostalCode) => {
+        if (controller.signal.aborted || postalCodeDigits(currentPostalCode) !== digits) return current
         if (current.trim() !== '' && current !== previous) return current
         lastFilled = found
         return found
@@ -79,6 +80,8 @@ export function createAddressAutofill(
     },
     cancel(): void {
       request?.abort()
+      request = null
+      lastFilled = ''
     },
   }
 }

@@ -64,6 +64,25 @@ export type QuestionnaireParticipantStatusResult =
   | { status: 'not_found' }
   | { status: 'conflict'; message: string }
 
+export type RosterCheckinDecision = (
+  questionnaire: QuestionnaireData | undefined,
+  reservation: Reservation | undefined,
+  existing: RosterEntry | undefined,
+) => { error: string } | { entry: RosterEntry }
+
+export type RosterCheckinResult =
+  | { error: string }
+  | { ok: true; entry: RosterEntry; alreadyExists?: true; visit: CheckinVisitResult }
+
+export type CheckinQrResult =
+  | { error: string; status: 404 | 409 | 410 }
+  | { questionnaireId: string; alreadyCheckedIn: boolean }
+
+export type CheckinQrDecision = (
+  questionnaire: QuestionnaireData | undefined,
+  reservation: Reservation | undefined,
+) => CheckinQrResult
+
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
   addReservation(data: ReservationInput): Promise<Reservation>
@@ -83,6 +102,8 @@ export interface DataStore {
   updateReservation(id: string, data: ReservationInput, expectedUpdatedAt?: string): Promise<void>
   getQuestionnaires(): Promise<QuestionnaireData[]>
   addQuestionnaire(data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData>
+  /** Sheets・JSON の交代票と元の交代枠を同じ書き込みで保存する。 */
+  addReplacementQuestionnaire?(sourceId: string, data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData>
   searchQuestionnaires(query: string): Promise<QuestionnaireData[]>
   getQuestionnaireById(id: string): Promise<QuestionnaireData | undefined>
   updateQuestionnaire(id: string, data: Partial<QuestionnaireData>): Promise<QuestionnaireData>
@@ -108,6 +129,10 @@ export interface DataStore {
   ): Promise<T>
   getRoster(): Promise<RosterEntry[]>
   addRoster(data: RosterEntry): Promise<void | RosterEntry>
+  /** 予約・問診の最新状態を確認し、名簿とQRの使用状態を同時に更新する（PostgreSQL）。 */
+  checkInRoster?(questionnaireId: string, decide: RosterCheckinDecision): Promise<RosterCheckinResult>
+  /** 予約と問診の最新状態をロック内で確認し、QRだけを使用済みにする（PostgreSQL）。 */
+  consumeCheckinQr?(token: string, decide: CheckinQrDecision): Promise<CheckinQrResult>
   /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */
   updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
   /** PostgreSQL provides cross-instance transactional implementations; legacy stores use their existing flow. */

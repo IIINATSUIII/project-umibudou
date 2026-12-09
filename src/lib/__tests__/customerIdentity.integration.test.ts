@@ -9,11 +9,17 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import type { Customer } from '@/types'
-import { query } from '@/lib/db'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { Customer, RosterEntry } from '@/types'
+import { DataStoreError } from '@/lib/dataStoreErrors'
+import type { CheckinQrDecision } from '@/lib/dataStore'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { query, withTransaction } from '@/lib/db'
 import {
   addCustomer,
   addRoster,
+  checkInRoster,
+  consumeCheckinQr,
   getCustomers,
   getQuestionnaires,
   getRoster,
@@ -21,6 +27,7 @@ import {
   registerQuestionnaireAsNewCustomer,
   resolveQuestionnaireForCustomer,
   submitPublicQuestionnaire,
+  updateQuestionnaireParticipantStatus,
 } from '@/lib/postgresStore'
 import { assertDisposableDatabase } from '../../../scripts/lib/disposable-database.mjs'
 import { taroCustomer, taroForm } from './identityFixtures'
@@ -41,7 +48,7 @@ async function addReservationRow(id: string, guestCount = 3) {
   await query(
     `INSERT INTO reservations (id, created_at, updated_at, guest_name, guest_phone, guest_email, dive_date,
        time_slot, course_name, guest_count, status, channel, questionnaire_token, questionnaire_token_expires_at)
-     VALUES ($1, now(), now(), '山田 太郎', '090-1234-5678', 'taro@example.com', to_char(now(), 'YYYY-MM-DD'),
+     VALUES ($1, now(), now(), '山田 太郎', '090-1234-5678', 'taro@example.com', to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD'),
        'am', 'ファンダイブ', $2, 'STS-03', 'web', $3, now() + interval '1 day')`,
     [id, guestCount, `${TOKEN}-${id}`],
   )
@@ -61,7 +68,7 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
   beforeEach(async () => {
     assertDisposableDatabase(url!)
     process.env.DATABASE_URL = url
-    await query('TRUNCATE customers, reservations CASCADE')
+    await query('TRUNCATE customers, reservations, legacy_questionnaire_exclusions CASCADE')
     await addReservationRow('R-IT-1')
   })
 
@@ -220,7 +227,187 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
     })
   })
 
+  describe('参加者交代と受付の同時操作', () => {
+    const replacementToken = 'test-replacement-' + randomUUID()
+    const updateParticipant = (questionnaireId: string, participantStatus: 'active' | 'cancelled' | 'replaced') =>
+      updateQuestionnaireParticipantStatus({
+        questionnaireId,
+        participantStatus,
+        ...(participantStatus === 'replaced'
+          ? { replacementToken, replacementTokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+          : {}),
+      })
+    const checkIn = (questionnaireId: string, checkInMethod: RosterEntry['checkInMethod'] = '手動照合') =>
+      checkInRoster(questionnaireId, (questionnaire, reservation, existing) => {
+        if (!questionnaire || !reservation || !isActiveParticipantQuestionnaire(questionnaire)) {
+          return { error: '枠外の参加者は受付できません' }
+        }
+        return {
+          entry: existing ?? {
+            id: `L-${randomUUID()}`, questionnaireId, reservationId: reservation.id, diveDate: reservation.diveDate,
+            customerId: questionnaire.customerId ?? '', name: '山田 太郎', nameKana: 'ヤマダ タロウ',
+            birthDate: '1990-01-01', age: 36, gender: 'male', address: '', phone: '', emergencyContact: '',
+            emergencyPhone: '', course: '', staffName: '', checkedInAt: new Date().toISOString(), checkInMethod,
+          },
+        }
+      })
+
+    const decideQr: CheckinQrDecision = (questionnaire, reservation) => {
+      if (!questionnaire || !reservation) return { error: '受付QRが見つかりません', status: 404 }
+      if (!isActiveParticipantQuestionnaire(questionnaire)) return { error: '枠外の参加者です', status: 409 }
+      return { questionnaireId: questionnaire.id, alreadyCheckedIn: Boolean(questionnaire.qrUsed) }
+    }
+
+    it('他の処理が予約をロックして交代を確定した後は、QRを使用済みにしない', async () => {
+      const { questionnaire } = await submit()
+      const outcome = await withTransaction(async (client) => {
+        await client.query('SELECT id FROM reservations WHERE id = $1 FOR NO KEY UPDATE', [questionnaire.reservationId])
+        const pending = consumeCheckinQr(questionnaire.qrToken!, decideQr)
+        const finishedBeforeChange = await Promise.race([pending, delay(150)])
+        await client.query("UPDATE questionnaires SET participant_status = 'replaced' WHERE id = $1", [questionnaire.id])
+        return { pending, finishedBeforeChange }
+      })
+
+      expect(outcome.finishedBeforeChange).toBeUndefined()
+      expect(await outcome.pending).toMatchObject({ status: 409 })
+      expect((await getQuestionnaires())[0]).toMatchObject({ participantStatus: 'replaced', qrUsed: false })
+    })
+
+    it('同じQRの同時消費は一度だけ書き込み、その後の交代を拒否する', async () => {
+      const { questionnaire } = await submit()
+      const results = await Promise.all([
+        consumeCheckinQr(questionnaire.qrToken!, decideQr),
+        consumeCheckinQr(questionnaire.qrToken!, decideQr),
+      ])
+
+      expect(results).toEqual(expect.arrayContaining([
+        { questionnaireId: questionnaire.id, alreadyCheckedIn: false },
+        { questionnaireId: questionnaire.id, alreadyCheckedIn: true },
+      ]))
+      expect((await updateParticipant(questionnaire.id, 'replaced')).status).toBe('conflict')
+    })
+
+    it('予約と顧客の外部キー検証を待たずに手動復旧を保存する', async () => {
+      const { questionnaire } = await submit()
+      expect(questionnaire.customerId).toBeDefined()
+      const deadline = new AbortController()
+      try {
+        const attempt = await withTransaction(async (client) => {
+          await client.query('SELECT id FROM reservations WHERE id = $1 FOR KEY SHARE', [questionnaire.reservationId])
+          await client.query('SELECT id FROM customers WHERE id = $1 FOR KEY SHARE', [questionnaire.customerId])
+          const pending = checkIn(questionnaire.id, '手動復旧')
+          const whileReferenced = await Promise.race([pending, delay(2000, undefined, { signal: deadline.signal })])
+          return { pending, whileReferenced }
+        })
+
+        const result = await attempt.pending
+        expect(attempt.whileReferenced).toEqual(result)
+        expect(result).toMatchObject({ ok: true, visit: 'counted', entry: { checkInMethod: '手動復旧' } })
+        expect((await getRoster())[0].checkInMethod).toBe('手動復旧')
+      } finally {
+        deadline.abort()
+      }
+    })
+
+    it.each([
+      ['一部キャンセル済み', "participant_status = 'cancelled'"],
+      ['交代済み', "participant_status = 'replaced'"],
+      ['受付済み', 'qr_used = true'],
+      ['QR期限切れ', "qr_expires_at = now() - interval '1 minute'"],
+    ])('共有URLの再送では%sの受付QRを返さない', async (_, update) => {
+      const submissionId = randomUUID()
+      const { questionnaire } = await submit({}, 'R-IT-1', submissionId)
+      await query(`UPDATE questionnaires SET ${update} WHERE id = $1`, [questionnaire.id])
+
+      await expect(submit({}, 'R-IT-1', submissionId))
+        .rejects.toEqual(new DataStoreError('questionnaire_replay_unavailable'))
+    })
+
+    it('旧ストアから取り込まれた未完了票の再送は完了扱いにしない', async () => {
+      const submissionId = randomUUID()
+      const { questionnaire } = await submit({}, 'R-IT-1', submissionId)
+      await query("UPDATE questionnaires SET submission_state = 'pending' WHERE id = $1", [questionnaire.id])
+
+      await expect(submit({}, 'R-IT-1', submissionId))
+        .rejects.toEqual(new DataStoreError('questionnaire_replay_incomplete'))
+      expect((await getQuestionnaires())[0].submissionState).toBe('pending')
+    })
+
+    it('同時に交代を登録しても元の参加者が名簿に追加される場合は交代を拒む', async () => {
+      const { questionnaire } = await submit()
+
+      const [checkInResult, replacement] = await Promise.all([
+        checkIn(questionnaire.id),
+        updateParticipant(questionnaire.id, 'replaced'),
+      ])
+
+      if ('error' in checkInResult) {
+        expect(replacement.status).toBe('updated')
+        expect(await getRoster()).toEqual([])
+      } else {
+        expect(replacement.status).toBe('conflict')
+        expect((await getRoster()).map((entry) => entry.questionnaireId)).toEqual([questionnaire.id])
+        expect((await getQuestionnaires())[0].qrUsed).toBe(true)
+        expect(await checkIn(questionnaire.id)).toMatchObject({ ok: true, alreadyExists: true })
+      }
+    })
+
+    it('交代先の問診をキャンセルすると同じ送信IDでもQRは再発行できない', async () => {
+      await query("UPDATE reservations SET dive_date = (CURRENT_DATE + 1)::text WHERE id = 'R-IT-1'")
+      const { questionnaire } = await submit()
+      expect((await updateParticipant(questionnaire.id, 'replaced')).status).toBe('updated')
+      const input = {
+        reservationId: questionnaire.reservationId,
+        reservationToken: `${TOKEN}-${questionnaire.reservationId}`,
+        replacementToken,
+        submissionId: randomUUID(),
+        formData: { ...taroForm, gender: 'male', sleepHours: null, condition: 'good', lastDiveDate: '' } as const,
+      }
+      const replacement = await submitPublicQuestionnaire(input)
+      expect((await updateParticipant(replacement.questionnaire.id, 'cancelled')).status).toBe('updated')
+      await expect(submitPublicQuestionnaire(input)).rejects.toEqual(new DataStoreError('replacement_token_used'))
+    })
+
+    it('交代枠の送信と有効復帰を同時に行っても、成功するのは片方だけ', async () => {
+      await query("UPDATE reservations SET dive_date = to_char(now() + interval '1 day', 'YYYY-MM-DD') WHERE id = 'R-IT-1'")
+      const { questionnaire } = await submit()
+      expect((await updateParticipant(questionnaire.id, 'replaced')).status).toBe('updated')
+
+      const [restored, submitted] = await Promise.allSettled([
+        updateParticipant(questionnaire.id, 'active'),
+        submitPublicQuestionnaire({
+          reservationId: questionnaire.reservationId,
+          reservationToken: `${TOKEN}-${questionnaire.reservationId}`,
+          replacementToken,
+          submissionId: randomUUID(),
+          formData: { ...taroForm, gender: 'male', sleepHours: null, condition: 'good', lastDiveDate: '' },
+        }),
+      ])
+
+      expect(restored.status).toBe('fulfilled')
+      if (restored.status === 'fulfilled' && restored.value.status === 'updated') {
+        expect(submitted.status).toBe('rejected')
+        if (submitted.status === 'rejected') {
+          expect(submitted.reason).toEqual(new DataStoreError('reservation_not_found'))
+        }
+        expect(await getQuestionnaires()).toHaveLength(1)
+      } else {
+        expect(restored).toMatchObject({ status: 'fulfilled', value: { status: 'conflict' } })
+        expect(submitted).toMatchObject({ status: 'fulfilled', value: { status: 'saved' } })
+        expect(await getQuestionnaires()).toHaveLength(2)
+      }
+    })
+  })
+
   describe('同時の送信', () => {
+    it('移行時に隔離した問診票IDを次の回答者に再発行しない', async () => {
+      await query("INSERT INTO legacy_questionnaire_exclusions (id, reservation_id) VALUES ('M-0042', 'R-IT-1')")
+
+      const { questionnaire } = await submit()
+
+      expect(questionnaire.id).toBe('M-0043')
+    })
+
     it('同じ初めてのお客様が2つの予約へ同時に提出しても、顧客は1人', async () => {
       await addReservationRow('R-IT-2')
 

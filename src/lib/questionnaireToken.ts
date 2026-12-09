@@ -72,3 +72,30 @@ export function findReservationByQuestionnaireToken(
   const r = rows.find((v) => v.questionnaireToken === token)
   return isQuestionnaireUrlValid(r, now) ? r : undefined
 }
+
+/** 交代専用トークンで元の問診と有効な予約を結び付ける。使用済みかどうかは呼び出し元で扱う。 */
+export function findReplacementQuestionnaireAccess(
+  reservations: Reservation[],
+  questionnaires: QuestionnaireData[],
+  token: string,
+) {
+  if (!token || token.length > 200) return undefined
+  const source = questionnaires.find((q) => q.participantStatus === 'replaced' && q.replacementToken === token)
+  if (!source) return undefined
+  const reservation = reservations.find((r) => r.id === source.reservationId && isQuestionnaireReservationAllowed(r.status))
+  return reservation ? { source, reservation } : undefined
+}
+
+export function isReplacementQuestionnaireUrlValid(
+  source: Pick<QuestionnaireData, 'replacementTokenExpiresAt'>,
+  reservation: Pick<Reservation, 'diveDate'>,
+  nowMs = Date.now(),
+): boolean {
+  const expiry = Date.parse(source.replacementTokenExpiresAt ?? '')
+  if (!(expiry > nowMs)) return false
+  try {
+    return Date.parse(getQuestionnaireExpiry(reservation.diveDate)) > nowMs
+  } catch {
+    return false
+  }
+}

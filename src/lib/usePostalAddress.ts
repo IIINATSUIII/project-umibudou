@@ -1,14 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createAddressAutofill } from './postalAddress'
 
 /**
- * 郵便番号の入力欄の onChange で呼ぶ関数を返す（Issue #180）。
+ * 郵便番号の onChange で input、フォームの破棄や入れ替えで cancel を呼ぶ（Issue #180）。
  * applyAddress は最初に渡したものを使い続けるので、state の setter だけを参照すること。
  */
-export function usePostalAddress(applyAddress: (update: (current: string) => string) => void) {
+export function usePostalAddress(applyAddress: Parameters<typeof createAddressAutofill>[0]) {
   const [autofill] = useState(() => createAddressAutofill(applyAddress))
   useEffect(() => () => autofill.cancel(), [autofill])
-  return useCallback((postalCode: string) => { void autofill.input(postalCode) }, [autofill])
+  return autofill
 }

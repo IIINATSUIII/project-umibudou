@@ -153,7 +153,9 @@ function CustomerDetailContent() {
   // 編集状態
   const [editingProfile, setEditingProfile] = useState(false)
   const [form, setForm] = useState<ProfileForm | null>(null)
-  const fillAddress = usePostalAddress((update) => setForm((f) => (f ? { ...f, address: update(f.address) } : f)))
+  const { input: lookupPostalAddress, cancel: cancelPostalLookup } = usePostalAddress((update) =>
+    setForm((f) => (f ? { ...f, address: update(f.address, f.postalCode) } : f)),
+  )
   const [editingNote, setEditingNote] = useState(false)
   const [guideNote, setGuideNote] = useState('')
 
@@ -175,10 +177,11 @@ function CustomerDetailContent() {
   } | null>(null)
 
   const applyCustomer = useCallback((c: Customer) => {
+    cancelPostalLookup()
     setCustomer(c)
     setForm(toForm(c))
     setGuideNote(c.guideNotes)
-  }, [])
+  }, [cancelPostalLookup])
 
   const loadAll = useCallback(() => {
     fetchCustomers({ includeMerged: true }).then((data) => {
@@ -280,6 +283,7 @@ function CustomerDetailContent() {
       toValues(form)
     )
     if (Object.keys(delta).length === 0) {
+      cancelPostalLookup()
       setEditingProfile(false)
       return
     }
@@ -294,6 +298,7 @@ function CustomerDetailContent() {
   }
 
   function cancelProfileEdit() {
+    cancelPostalLookup()
     if (customer) setForm(toForm(customer))
     setEditingProfile(false)
     setFieldErrors({})
@@ -590,7 +595,7 @@ function CustomerDetailContent() {
                     <input
                       disabled={saving}
                       value={form.postalCode}
-                      onChange={(e) => { setForm({ ...form, postalCode: e.target.value }); fillAddress(e.target.value) }}
+                      onChange={(e) => { setForm({ ...form, postalCode: e.target.value }); void lookupPostalAddress(e.target.value) }}
                       inputMode="numeric"
                       className={INPUT_CLASS}
                       placeholder="900-0000"

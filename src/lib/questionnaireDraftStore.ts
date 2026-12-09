@@ -5,7 +5,7 @@
  * - 提出済み問診（questionnaires）とは別の保存領域に保管し、提出数・受付・来店数に影響させない。
  * - Google Sheets には複製せず、PostgreSQL またはサーバー側ローカルJSONにのみ短期間保管する。
  * - 再開コードは 120bit（Crockford Base32 24文字）の推測困難な値とし、DB/ファイルには SHA-256 ハッシュのみ保存する。
- * - 有効期限は「保存から24時間」と「予約の問診URL有効期限」の早い方とし、参照・更新・破棄時に期限切れを自動削除する。
+ * - 再開期限は「保存から24時間」と「予約の問診URL有効期限」の早い方とし、期限切れのデータは定期ジョブで削除する。
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -25,7 +25,7 @@ export const QUESTIONNAIRE_DRAFT_STEPS = [
 
 export type QuestionnaireDraftStep = (typeof QUESTIONNAIRE_DRAFT_STEPS)[number]
 
-/** 下書きの最大保管期間（24時間）。予約の問診URL期限がより早い場合はそちらを上限とする。 */
+/** 下書きの再開可能期間（最大24時間）。予約の問診URL期限がより早い場合はそちらを上限とする。 */
 export const QUESTIONNAIRE_DRAFT_TTL_MS = 24 * 60 * 60 * 1000
 /** 1予約あたりの下書き最小上限件数（参加人数×3 またはこの値の大きい方を上限とする）。 */
 export const MIN_DRAFTS_PER_RESERVATION = 10
@@ -281,13 +281,51 @@ async function writeLocalDrafts(rows: StoredQuestionnaireDraft[]): Promise<void>
   const target = draftFilePath()
   await fs.mkdir(path.dirname(target), { recursive: true })
   const temporary = `${target}.${randomUUID()}.tmp`
-  await fs.writeFile(temporary, JSON.stringify(rows), 'utf8')
-  await fs.rename(temporary, target)
+  try {
+    await fs.writeFile(temporary, JSON.stringify(rows), { encoding: 'utf8', mode: 0o600 })
+    await fs.rename(temporary, target)
+  } catch (error) {
+    await fs.unlink(temporary).catch(() => undefined)
+    throw error
+  }
+}
+
+/** 呼び出し側がロックを保持した状態で、中断された下書き専用の一時ファイルを回収する。 */
+async function removeAbandonedLocalDraftWrites(): Promise<void> {
+  const target = draftFilePath()
+  const directory = path.dirname(target)
+  const prefix = path.basename(target) + '.'
+  const temporarySuffix = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.startsWith(prefix) && temporarySuffix.test(entry.name.slice(prefix.length))) {
+      await fs.rm(path.join(directory, entry.name), { force: true })
+    }
+  }
 }
 
 function isLiveDraft(row: StoredQuestionnaireDraft, nowMs: number): boolean {
   const expiry = Date.parse(row.expiresAt)
   return Number.isFinite(expiry) && expiry > nowMs
+}
+
+export async function cleanupExpiredQuestionnaireDrafts(nowMs = Date.now()): Promise<number> {
+  if (isPostgresDraftStore()) {
+    const result = await query('DELETE FROM questionnaire_drafts WHERE expires_at <= $1', [new Date(nowMs).toISOString()])
+    return result.rowCount ?? 0
+  }
+  if (isSheetsDraftStore()) return 0
+
+  return withStoreWriteLock(async () => {
+    await removeAbandonedLocalDraftWrites()
+    const all = await readLocalDrafts()
+    const live = all.filter((row) => isLiveDraft(row, nowMs))
+    if (live.length !== all.length) await writeLocalDrafts(live)
+    return all.length - live.length
+  })
 }
 
 export async function saveQuestionnaireDraft(params: {
@@ -310,8 +348,14 @@ export async function saveQuestionnaireDraft(params: {
   const existingHash = existingCompact ? hashDraftResumeCode(existingCompact) : null
 
   if (isPostgresDraftStore()) {
+    // 従来の操作時の掃除も続ける。期限切れの行は予約単位のトランザクションの外で削除する。
+    await cleanupExpiredQuestionnaireDrafts(nowMs)
     return withTransaction(async (client) => {
-      await client.query('DELETE FROM questionnaire_drafts WHERE expires_at <= $1', [nowIso])
+      // 予約単位で件数確認と挿入を直列化する。予約更新や問診提出の行ロックとは独立させる。
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtext('umibudou:questionnaire-draft'), hashtext($1))",
+        [params.reservationId],
+      )
       if (existingCompact && existingHash) {
         const updated = await client.query(
           `UPDATE questionnaire_drafts
@@ -436,7 +480,7 @@ export async function restoreQuestionnaireDraft(
   const nowIso = new Date(nowMs).toISOString()
 
   if (isPostgresDraftStore()) {
-    await query('DELETE FROM questionnaire_drafts WHERE expires_at <= $1', [nowIso])
+    await cleanupExpiredQuestionnaireDrafts(nowMs)
     const result = await query(
       `SELECT step, form_data AS "formData", updated_at AS "updatedAt", expires_at AS "expiresAt"
          FROM questionnaire_drafts
@@ -490,14 +534,10 @@ export async function deleteQuestionnaireDraft(
   if (isPostgresDraftStore()) {
     const result = await query(
       `DELETE FROM questionnaire_drafts
-        WHERE (reservation_id = $1 AND resume_code_hash = $2)
-           OR expires_at <= $3
-       RETURNING reservation_id AS "reservationId", resume_code_hash AS "resumeCodeHash"`,
+        WHERE reservation_id = $1 AND resume_code_hash = $2 AND expires_at > $3`,
       [reservationId, codeHash, nowIso],
     )
-    return result.rows.some(
-      (row) => row.reservationId === reservationId && hashesMatch(String(row.resumeCodeHash), codeHash),
-    )
+    return (result.rowCount ?? 0) > 0
   }
 
   return withStoreWriteLock(async () => {

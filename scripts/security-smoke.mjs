@@ -154,6 +154,8 @@ try {
   await call('POST', '/api/cron/sheets-outbox', { cookie, status: 401 })
   await call('POST', '/api/cron/sheets-outbox', { headers: { authorization: 'Bearer wrong-secret' }, status: 401 })
   await call('GET', '/api/cron/sheets-outbox', { headers: { authorization: 'Bearer http-smoke-only-cron-secret' }, status: 503 })
+  await call('POST', '/api/cron/questionnaire-drafts', { cookie, status: 401 })
+  await call('POST', '/api/cron/questionnaire-drafts', { headers: { authorization: 'Bearer http-smoke-only-cron-secret' }, status: 200 })
   await call('DELETE', '/api/auth', { cookie, status: 200 })
   await call('GET', '/api/customers', { status: 401 })
   console.log(`HTTP security smoke passed: ${requests} requests; ${staff.length} staff operations; guest booking/questionnaire/QR/checkin/roster/logout.`)

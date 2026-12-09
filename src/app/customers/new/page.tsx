@@ -82,8 +82,8 @@ function NewCustomerForm() {
   const [saving, setSaving] = useState(false)
   /** 同一人物の可能性がある既存顧客（サーバーの照合結果） */
   const [duplicates, setDuplicates] = useState<DuplicateCustomerCandidate[] | null>(null)
-  const fillAddress = usePostalAddress((update) => {
-    setForm((prev) => ({ ...prev, address: update(prev.address) }))
+  const { input: lookupPostalAddress } = usePostalAddress((update) => {
+    setForm((prev) => ({ ...prev, address: update(prev.address, prev.postalCode) }))
     setDuplicates(null)
   })
   const duplicatesRef = useRef<HTMLDivElement>(null)
@@ -226,7 +226,7 @@ function NewCustomerForm() {
             </Field>
             <div className="grid grid-cols-3 gap-3">
               <Field id="customer-postalCode" label="郵便番号" error={fieldErrors.postalCode}>
-                <input {...inputProps('postalCode')} onChange={(e) => { update('postalCode', e.target.value); fillAddress(e.target.value) }} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
+                <input {...inputProps('postalCode')} onChange={(e) => { update('postalCode', e.target.value); void lookupPostalAddress(e.target.value) }} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
               </Field>
               <div className="col-span-2">
                 <Field id="customer-address" label="住所" error={fieldErrors.address}>

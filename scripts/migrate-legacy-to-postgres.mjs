@@ -13,9 +13,11 @@ const SHEETS = {
   customers: '顧客台帳',
   roster: '名簿',
   reservationEmails: '予約受付メール',
+  checkinHandoffs: '受付待ち',
 }
-const OPTIONAL_SOURCES = new Set(['roster', 'reservationEmails'])
-const JSON_FILES = { reservationEmails: 'reservation-emails' }
+const OPTIONAL_SOURCES = new Set(['roster', 'reservationEmails', 'checkinHandoffs'])
+const JSON_FILES = { reservationEmails: 'reservation-emails', checkinHandoffs: 'checkin-handoffs' }
+const HANDOFF_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const RESERVATION_ALIASES = { date: 'diveDate', course: 'courseName', phone: 'guestPhone', notes: 'staffNote' }
 const RESERVATION_COLUMNS = [
   'id', 'created_at', 'updated_at', 'customer_id', 'guest_name', 'guest_phone', 'guest_email',
@@ -37,6 +39,9 @@ const QUESTIONNAIRE_COLUMNS = [
   'total_dives', 'agree_risk', 'agree_medical', 'agree_photo', 'consent_at', 'qr_token', 'qr_expires_at',
   'qr_used', 'doctor_diving_permit', 'staff_review_status', 'staff_review_notes', 'medical_certificate',
   'doctor_clearance', 'staff_check_status', 'staff_check_note', 'submission_state', 'raw_legacy',
+  'participant_status', 'participant_status_updated_at', 'participant_status_note',
+  'replacement_token', 'replacement_token_expires_at', 'replacement_used_by_questionnaire_id',
+  'checkin_hold_reason', 'checkin_held_at',
 ]
 const CUSTOMER_COLUMNS = [
   'id', 'last_name', 'first_name', 'last_name_kana', 'first_name_kana', 'phone', 'email', 'last_visit',
@@ -44,6 +49,7 @@ const CUSTOMER_COLUMNS = [
   'updated_at', 'birth_date', 'gender', 'postal_code', 'address', 'emergency_name', 'emergency_relation',
   'emergency_phone', 'c_card_org', 'last_dive_date', 'last_dive_period', 'dm_consent', 'raw_legacy',
 ]
+const EXCLUDED_QUESTIONNAIRE_COLUMNS = ['id', 'reservation_id']
 const ROSTER_COLUMNS = [
   'id', 'dive_date', 'reservation_id', 'questionnaire_id', 'customer_id', 'name', 'name_kana',
   'birth_date', 'age', 'gender', 'address', 'phone', 'emergency_contact', 'emergency_phone',
@@ -59,21 +65,35 @@ const RESERVATION_EMAIL_COLUMNS = [
 function parseArgs(args) {
   let source
   let apply = false
+  let inspectPending = false
+  const excludedIds = new Set()
+  const exclusionArg = '--exclude-pending-questionnaire='
   for (const arg of args) {
-    if (arg === '--apply') {
+    if (arg === '--inspect-pending') {
+      if (inspectPending) throw new Error('Duplicate --inspect-pending flag')
+      inspectPending = true
+    } else if (arg.startsWith(exclusionArg)) {
+      const id = arg.slice(exclusionArg.length)
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('Invalid pending questionnaire ID')
+      if (excludedIds.has(id)) throw new Error('Duplicate pending questionnaire ID')
+      excludedIds.add(id)
+    } else if (arg === '--apply') {
       if (apply) throw new Error('Duplicate --apply flag')
       apply = true
     } else if (arg.startsWith('--source=')) {
       if (source) throw new Error('Duplicate --source flag')
       source = arg.slice('--source='.length)
     } else {
-      throw new Error('Usage: npm run db:import-legacy -- --source=json|sheets [--apply]')
+      throw new Error('Usage: npm run db:import-legacy -- --source=json|sheets [--inspect-pending | [--exclude-pending-questionnaire=ID] [--apply]]')
     }
   }
   if (!['json', 'sheets'].includes(source)) {
     throw new Error('An explicit --source=json or --source=sheets is required')
   }
-  return { source, apply }
+  if (inspectPending && (apply || excludedIds.size)) {
+    throw new Error('--inspect-pending cannot be combined with --apply or --exclude-pending-questionnaire')
+  }
+  return { source, apply, inspectPending, excludedIds }
 }
 
 function isRecord(value) {
@@ -180,7 +200,7 @@ function rawPayload(source, sourceKind) {
 }
 
 export function buildRows(sourceRows, sourceKind, issues) {
-  const rows = { customers: [], reservations: [], questionnaires: [], roster: [], reservationEmails: [] }
+  const rows = { customers: [], reservations: [], questionnaires: [], roster: [], reservationEmails: [], checkinHandoffs: [] }
   const sourceByType = sourceKind === 'sheets'
     ? Object.fromEntries(Object.entries(sourceRows).map(([type, list]) => [type, list.map((entry) => entry.record)]))
     : sourceRows
@@ -279,6 +299,10 @@ export function buildRows(sourceRows, sourceKind, issues) {
         rows.reservations.push(row)
       } else if (entity === 'questionnaires') {
         const timestamp = (field, required = false) => parseTimestamp(source[field], { entity, id, field, required }, issues)
+        const participantStatus = rawText(source.participantStatus) || 'active'
+        if (!['active', 'cancelled', 'replaced'].includes(participantStatus)) {
+          issues.push({ entity, id, reason: 'invalid_participantStatus' })
+        }
         const bool = (field) => parseBoolean(source[field], { entity, id, field }, issues)
         const sleepHours = parseNumber(source.sleepHours, 0, { entity, id, field: 'sleepHours' }, issues)
         const hasLegacySleepHours = source.sleepHours !== null && source.sleepHours !== undefined && source.sleepHours !== ''
@@ -349,6 +373,14 @@ export function buildRows(sourceRows, sourceKind, issues) {
           staff_check_status: rawText(source.staffCheckStatus) || '未確認',
           staff_check_note: rawText(source.staffCheckNote),
           submission_state: rawText(source.submissionState) || 'complete',
+          participant_status: participantStatus,
+          participant_status_updated_at: timestamp('participantStatusUpdatedAt'),
+          participant_status_note: rawText(source.participantStatusNote),
+          replacement_token: rawText(source.replacementToken),
+          replacement_token_expires_at: timestamp('replacementTokenExpiresAt'),
+          replacement_used_by_questionnaire_id: rawText(source.replacementUsedByQuestionnaireId),
+          checkin_hold_reason: rawText(source.checkinHoldReason),
+          checkin_held_at: timestamp('checkinHeldAt'),
           raw_legacy: legacy,
         }
         rows.questionnaires.push(row)
@@ -373,9 +405,14 @@ export function buildRows(sourceRows, sourceKind, issues) {
           checked_in_at: parseTimestamp(source.checkedInAt, { entity, id, field: 'checkedInAt', required: true }, issues),
           check_in_method: rawText(source.checkInMethod),
         })
-        if (!['QR読取', '手動照合'].includes(rawText(source.checkInMethod))) {
+        if (!['QR読取', '手動照合', '手動復旧'].includes(rawText(source.checkInMethod))) {
           issues.push({ entity, id, reason: 'invalid_checkInMethod' })
         }
+      } else if (entity === 'checkinHandoffs') {
+        rows.checkinHandoffs.push({
+          questionnaireId: requiredText(source.questionnaireId, entity, id, 'questionnaireId', issues).trim(),
+          expiresAt: rawText(source.expiresAt),
+        })
       } else if (entity === 'reservationEmails') {
         const status = rawText(source.status)
         if (!['pending', 'sending', 'sent', 'failed', 'dead_letter'].includes(status)) {
@@ -419,6 +456,93 @@ function findDuplicates(rows, field, entity, issues, reason) {
   }
 }
 
+function reservationQuestionnaireIds(reservation) {
+  return new Set([
+    reservation.questionnaire_id,
+    ...reservation.questionnaire_ids.split('|').map((id) => id.trim()).filter(Boolean),
+  ].filter(Boolean))
+}
+
+export function inspectPendingQuestionnaires(rows, excludedIds = new Set()) {
+  const reservations = new Map(rows.reservations.map((row) => [row.id, row]))
+  const customers = new Map(rows.customers.map((row) => [row.id, row]))
+  const questionnaireIds = new Set()
+  const duplicateIds = new Set()
+  for (const { id } of rows.questionnaires) {
+    if (questionnaireIds.has(id)) duplicateIds.add(id)
+    questionnaireIds.add(id)
+  }
+  const reservationLinks = new Set(rows.reservations.flatMap((row) => [...reservationQuestionnaireIds(row)]))
+  const rosterLinks = new Set(rows.roster.map((row) => row.questionnaire_id))
+  const now = Date.now()
+  const handoffLinks = new Set(rows.checkinHandoffs.filter(({ expiresAt }) => {
+    const expiry = Date.parse(expiresAt)
+    const date = expiresAt.slice(0, 10)
+    const validDate = new Date(`${date}T00:00:00.000Z`).toJSON()?.slice(0, 10) === date
+    // Date.parse can accept dates such as "0" or normalize nonexistent calendar days.
+    return !HANDOFF_TIMESTAMP.test(expiresAt) || !validDate || !Number.isFinite(expiry) || expiry > now
+  }).map(({ questionnaireId }) => questionnaireId))
+  const replacementLinks = new Set(rows.questionnaires.map((row) => row.replacement_used_by_questionnaire_id))
+  const visitLinks = new Set(rows.customers.flatMap((customer) => customer.counted_questionnaire_ids))
+  const customerFor = (row) => row.customer_id || reservations.get(row.reservation_id)?.customer_id
+
+  return rows.questionnaires.filter((row) => row.submission_state === 'pending').map((row) => {
+    const { id, reservation_id: reservationId } = row
+    const blockers = []
+    if (!id || duplicateIds.has(id)) blockers.push('invalid_pending_questionnaire_id')
+    if (!reservations.has(reservationId)) blockers.push('missing_reservation_reference')
+    if (reservationLinks.has(id)) blockers.push('referenced_by_reservation')
+    if (replacementLinks.has(id)) blockers.push('referenced_by_replacement')
+    if (row.participant_status !== 'active' || row.replacement_token || row.replacement_used_by_questionnaire_id) {
+      blockers.push('pending_questionnaire_has_participant_or_replacement_state')
+    }
+    if (handoffLinks.has(id)) blockers.push('referenced_by_checkin_handoff')
+    if (rosterLinks.has(id) || row.qr_used || row.checkin_hold_reason || row.checkin_held_at) {
+      blockers.push('pending_questionnaire_has_checkin_state')
+    }
+    if (visitLinks.has(id)) blockers.push('referenced_by_visit_count')
+    const customer = customers.get(customerFor(row))
+    if (
+      customer && (customer.counted_reservation_ids.includes(reservationId) ||
+        (customer.visit_count > 0 && !customer.counted_reservation_ids.length && !customer.counted_questionnaire_ids.length)) &&
+      !rows.questionnaires.some((other) =>
+        other !== row && !excludedIds.has(other.id) && other.reservation_id === reservationId &&
+        customerFor(other) === customer.id,
+      )
+    ) {
+      blockers.push('pending_questionnaire_is_only_evidence_for_visit_count')
+    }
+
+    const openReplacementSourceIds = rows.questionnaires
+      .filter((other) =>
+        other.id !== id && other.reservation_id === reservationId && other.participant_status === 'replaced' &&
+        other.replacement_token && !other.replacement_used_by_questionnaire_id,
+      )
+      .map((other) => other.id)
+    return { id, reservationId, openReplacementSourceIds, blockers }
+  })
+}
+
+export function excludePendingQuestionnaires(rows, excludedIds, issues) {
+  if (!excludedIds.size) return []
+  const candidates = new Map(inspectPendingQuestionnaires(rows, excludedIds).map((row) => [row.id, row]))
+  const before = issues.length
+  const exclusions = []
+  for (const id of excludedIds) {
+    const candidate = candidates.get(id)
+    if (!candidate) {
+      issues.push({ entity: 'questionnaires', id, reason: 'exclusion_target_is_not_pending' })
+    } else if (candidate.blockers.length) {
+      for (const reason of candidate.blockers) issues.push({ entity: 'questionnaires', id, reason })
+    } else {
+      exclusions.push({ id, reservation_id: candidate.reservationId })
+    }
+  }
+  if (issues.length !== before) return []
+  rows.questionnaires = rows.questionnaires.filter(({ id }) => !excludedIds.has(id))
+  return exclusions
+}
+
 export function validateRelations(rows, issues, warnings) {
   const customerIds = new Set(rows.customers.map((row) => row.id).filter(Boolean))
   const reservationById = new Map(rows.reservations.filter((row) => row.id).map((row) => [row.id, row]))
@@ -435,11 +559,7 @@ export function validateRelations(rows, issues, warnings) {
     if (reservation.customer_id && !customerIds.has(reservation.customer_id)) {
       issues.push({ entity: 'reservations', id: reservation.id, reason: 'missing_customer_reference' })
     }
-    const links = new Set([
-      reservation.questionnaire_id,
-      ...reservation.questionnaire_ids.split('|').map((id) => id.trim()).filter(Boolean),
-    ].filter(Boolean))
-    for (const id of links) {
+    for (const id of reservationQuestionnaireIds(reservation)) {
       const questionnaire = questionnaireById.get(id)
       if (!questionnaire) issues.push({ entity: 'reservations', id: reservation.id, reason: 'missing_questionnaire_reference' })
       else if (questionnaire.reservation_id !== reservation.id) {
@@ -454,6 +574,19 @@ export function validateRelations(rows, issues, warnings) {
     }
     if (questionnaire.customer_id && !customerIds.has(questionnaire.customer_id)) {
       issues.push({ entity: 'questionnaires', id: questionnaire.id, reason: 'missing_customer_reference' })
+    }
+    if (questionnaire.submission_state === 'pending') {
+      // PostgreSQLでは提出済みの送信IDを再送しても旧ストアの中断箇所から再開しない。
+      issues.push({ entity: 'questionnaires', id: questionnaire.id, reason: 'pending_submission_requires_completion_before_import' })
+    }
+    if (questionnaire.replacement_used_by_questionnaire_id) {
+      const replacement = questionnaireById.get(questionnaire.replacement_used_by_questionnaire_id)
+      if (
+        !replacement || replacement.id === questionnaire.id ||
+        replacement.reservation_id !== questionnaire.reservation_id
+      ) {
+        issues.push({ entity: 'questionnaires', id: questionnaire.id, reason: 'invalid_replacement_questionnaire_reference' })
+      }
     }
   }
 
@@ -569,9 +702,13 @@ async function readSheetsSource() {
     }
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: `${sheetQuote(sheetName)}!A1:AZ`,
+      range: sheetQuote(sheetName),
     })
     const values = response.data.values ?? []
+    if (entity === 'checkinHandoffs' && values.length === 0) {
+      result[entity] = []
+      continue
+    }
     const headers = (values[0] ?? []).map((header) => String(header ?? '').trim())
     if (!headers.length || !headers.includes('id')) throw new Error(`Missing headers or id column in ${sheetName}`)
     if (new Set(headers).size !== headers.length) throw new Error(`Duplicate headers in ${sheetName}`)
@@ -629,7 +766,9 @@ function stableJson(value) {
 const TIMESTAMP_COLUMNS = new Set([
   'created_at', 'updated_at', 'registered_at', 'questionnaire_token_expires_at',
   'submitted_at', 'consent_at', 'qr_expires_at', 'cancelled_at', 'checked_in_at',
+  'cancellation_requested_at', 'cancellation_request_resolved_at',
   'available_at', 'last_attempt_at', 'locked_until', 'sent_at',
+  'participant_status_updated_at', 'replacement_token_expires_at', 'checkin_held_at',
 ])
 
 function sameImportedValue(column, expected, actual) {
@@ -658,6 +797,7 @@ async function inspectTargetDatabase(client, rows) {
     ['customers', CUSTOMER_COLUMNS, rows.customers],
     ['reservations', RESERVATION_COLUMNS, rows.reservations],
     ['questionnaires', QUESTIONNAIRE_COLUMNS, rows.questionnaires],
+    ['legacy_questionnaire_exclusions', EXCLUDED_QUESTIONNAIRE_COLUMNS, rows.questionnaireExclusions],
     ['roster_entries', ROSTER_COLUMNS, rows.roster],
     ['reservation_emails', RESERVATION_EMAIL_COLUMNS, rows.reservationEmails],
   ]
@@ -728,10 +868,11 @@ async function ensureSchema(client) {
            to_regclass('public.customer_reservation_counts') AS counts,
            to_regclass('public.sheets_outbox') AS outbox,
            to_regclass('public.roster_entries') AS roster,
-           to_regclass('public.reservation_emails') AS reservation_emails
+           to_regclass('public.reservation_emails') AS reservation_emails,
+           to_regclass('public.legacy_questionnaire_exclusions') AS questionnaire_exclusions
   `)
   const schema = result.rows[0]
-  if (!schema?.customers || !schema.reservations || !schema.questionnaires || !schema.counts || !schema.outbox || !schema.roster || !schema.reservation_emails) {
+  if (!schema?.customers || !schema.reservations || !schema.questionnaires || !schema.counts || !schema.outbox || !schema.roster || !schema.reservation_emails || !schema.questionnaire_exclusions) {
     throw new Error('Run npm run db:migrate before importing legacy data')
   }
   const columns = await client.query(
@@ -791,14 +932,26 @@ export async function enqueueImportedSheetsProjections(client, rows) {
 }
 
 async function main() {
-  const { source, apply } = parseArgs(process.argv.slice(2))
+  const { source, apply, inspectPending, excludedIds } = parseArgs(process.argv.slice(2))
   loadEnvConfig(process.cwd())
-  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
+  if (!inspectPending && !process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
 
   const sourceRows = source === 'json' ? await readJsonSource() : await readSheetsSource()
   const issues = []
   const warnings = []
   const rows = buildRows(sourceRows, source, issues)
+  if (inspectPending) {
+    reportIssues('Source validation issues', issues)
+    const candidates = inspectPendingQuestionnaires(rows)
+    console.log(`Pending questionnaires: ${candidates.length}`)
+    for (const candidate of candidates) console.log(JSON.stringify(candidate))
+    if (issues.length) process.exitCode = 2
+    return
+  }
+  rows.questionnaireExclusions = excludePendingQuestionnaires(rows, excludedIds, issues)
+  for (const exclusion of rows.questionnaireExclusions) {
+    console.log(JSON.stringify({ excludedPendingId: exclusion.id, reservationId: exclusion.reservation_id }))
+  }
   const inferredMarkerCount = validateRelations(rows, issues, warnings)
   reportIssues('Source validation issues', issues)
   reportIssues('Import warnings', warnings)
@@ -816,7 +969,7 @@ async function main() {
       await client.query('BEGIN')
       transactionOpen = true
       await client.query(
-        'LOCK TABLE customer_reservation_counts, customers, questionnaires, reservations, roster_entries, reservation_emails, sheets_outbox IN SHARE ROW EXCLUSIVE MODE',
+        'LOCK TABLE customer_reservation_counts, customers, questionnaires, reservations, roster_entries, reservation_emails, sheets_outbox, legacy_questionnaire_exclusions IN SHARE ROW EXCLUSIVE MODE',
       )
     } else {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
@@ -853,6 +1006,7 @@ async function main() {
     await insertRows(client, 'customers', CUSTOMER_COLUMNS, rows.customers)
     await insertRows(client, 'reservations', RESERVATION_COLUMNS, rows.reservations)
     await insertRows(client, 'questionnaires', QUESTIONNAIRE_COLUMNS, rows.questionnaires)
+    await insertRows(client, 'legacy_questionnaire_exclusions', EXCLUDED_QUESTIONNAIRE_COLUMNS, rows.questionnaireExclusions)
     await insertRows(client, 'roster_entries', ROSTER_COLUMNS, rows.roster)
     await insertRows(client, 'reservation_emails', RESERVATION_EMAIL_COLUMNS, rows.reservationEmails)
     const markerRows = rows.customers.flatMap((customer) => customer.count_markers.map((reservationId) => ({

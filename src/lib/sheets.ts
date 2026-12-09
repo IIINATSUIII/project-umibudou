@@ -17,7 +17,7 @@ import {
   type RecordValue,
 } from './storeSchema'
 import { withStoreWriteLock } from './storeLock'
-import { withRetry } from './withRetry'
+import { RateLimitedError, withRetry } from './withRetry'
 import { invalidateReadCache, reserveSharedSheetsReadSlot } from './readCache'
 import { matchesCustomer } from './customerSearch'
 import { matchesQuestionnaire, nextQuestionnaireId } from './questionnaireUtils'
@@ -38,6 +38,19 @@ export const HEADERS = {
     'submissionId',
   ],
   CUSTOMERS: [...STORE_HEADERS.CUSTOMERS, 'registeredAt', 'countedReservationIds'],
+}
+
+// 新機能で使う列だけ未追加の状態を許容し、通常業務を継続できるようにする。
+const REPLACEMENT_HEADERS = [
+  'replacementToken', 'replacementTokenExpiresAt', 'replacementUsedByQuestionnaireId',
+]
+const ADDITIVE_HEADERS: Partial<Record<StoreKind, readonly string[]>> = {
+  RESERVATIONS: ['shopContactLogs'],
+  QUESTIONNAIRES: [
+    'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
+    ...REPLACEMENT_HEADERS, 'checkinHoldReason', 'checkinHeldAt',
+  ],
+  CUSTOMERS: ['privacyRequestLogs'],
 }
 
 const names: Record<StoreKind, string> = {
@@ -321,9 +334,12 @@ export async function upsertSheetProjection(
   }
 
   await withStoreWriteLock(() => invalidatingReads(async () => {
-    // Fail closed on an unmigrated sheet before applying an outbox projection.
-    await snapshot(kind, true)
+    // 投影する値を格納できないシートには書き込まない。
+    await snapshot(kind, [projection])
     const { headers, rows } = await getSheetTable(config.sheetName, options.timeoutMs)
+    if (!headers.includes('participantStatus') && isDefaultParticipantStatus(kind, 'participantStatus', projection.participantStatus)) {
+      delete projection.participantStatus
+    }
     const idColumn = headers.indexOf('id')
     if (idColumn === -1) throw new Error(`ID header is missing in ${config.sheetName}`)
     const matches = rows.filter((row) => row[idColumn] === id)
@@ -375,7 +391,7 @@ export async function addReservations(list: ReservationInput[]): Promise<Reserva
   })
   if (reservations.length === 0) return []
   await withStoreWriteLock(async () => {
-    const s = await snapshot('RESERVATIONS', true)
+    const s = await snapshot('RESERVATIONS', reservations)
     const existing = new Set(s.data.map((r) => r.id))
     const ids = reservations.map((r) => r.id)
     const duplicate = ids.find((id, index) => existing.has(id) || ids.indexOf(id) !== index)
@@ -439,18 +455,93 @@ export async function addQuestionnaire(
   return saved
 }
 
+export async function addReplacementQuestionnaire(
+  sourceId: string,
+  data: Omit<QuestionnaireData, 'id'>,
+): Promise<QuestionnaireData> {
+  return withStoreWriteLock(() => invalidatingReads(async () => {
+    const s = await snapshot('QUESTIONNAIRES', [data])
+    const all = s.data as QuestionnaireData[]
+    const sourceIndex = all.findIndex((questionnaire) => questionnaire.id === sourceId)
+    const source = all[sourceIndex]
+    if (
+      !source || source.reservationId !== data.reservationId ||
+      source.participantStatus !== 'replaced' || !source.replacementToken || source.replacementUsedByQuestionnaireId
+    ) {
+      throw new Error('Replacement slot is no longer available')
+    }
+    const consumedColumn = s.headers.indexOf('replacementUsedByQuestionnaireId')
+    if (consumedColumn < 0) {
+      throw new Error('問診票シートに replacementUsedByQuestionnaireId 列を追加してください')
+    }
+
+    const sheets = client()
+    const metadata = await withRetry(async () => {
+      await reserveSharedSheetsReadSlot()
+      return sheets.spreadsheets.get({ spreadsheetId: spreadsheetId(), fields: 'sheets.properties(sheetId,title)' })
+    })
+    const sheetId = metadata.data.sheets?.find((item) => item.properties?.title === names.QUESTIONNAIRES)?.properties?.sheetId
+    if (sheetId == null) throw new Error('問診票シートが見つかりません')
+
+    const saved = { ...data, id: nextQuestionnaireId(all) }
+    const enteredValue = (value: string) => ({ userEnteredValue: { stringValue: value } })
+    // APIが受理したか不明なエラーでは再送しない。通常の送信ID照合で次回操作時に既存票を再開する。
+    await withRetry(() => sheets.spreadsheets.batchUpdate({
+      spreadsheetId: spreadsheetId(),
+      requestBody: {
+        requests: [
+          {
+            appendCells: {
+              sheetId,
+              rows: [{
+                values: s.headers.map((header) => enteredValue(cell((saved as RecordValue)[header]))),
+              }],
+              fields: 'userEnteredValue',
+            },
+          },
+          {
+            updateCells: {
+              start: { sheetId, rowIndex: s.rows[sourceIndex].index - 1, columnIndex: consumedColumn },
+              rows: [{ values: [enteredValue(saved.id)] }],
+              fields: 'userEnteredValue',
+            },
+          },
+        ],
+      },
+    }, { retry: false })).catch((error: unknown) => {
+      if (error instanceof RateLimitedError) throw error
+      // Google APIのエラーには書き込もうとした健康回答が含まれる可能性がある。
+      throw new Error('Sheets replacement questionnaire batch failed')
+    })
+    return saved
+  }))
+}
+
 const record = (headers: string[], row: string[]) =>
   Object.fromEntries(headers.map((h, i) => [h, row[i] ?? '']))
 const cell = (v: unknown) => (v === undefined || v === null ? '' : String(v))
-async function snapshot(kind: StoreKind, write = false) {
+const isDefaultParticipantStatus = (kind: StoreKind, field: string, value: unknown) =>
+  kind === 'QUESTIONNAIRES' && field === 'participantStatus' && value === 'active'
+async function snapshot(kind: StoreKind, writes?: readonly object[]) {
   const values = await getSheetValues(names[kind])
   const headers = (values[0] ?? []).map((h) => h.trim())
   while (headers[headers.length - 1] === '') headers.pop()
   assertKnownHeaders(kind, headers)
-  if (write && !HEADERS[kind].every((h) => headers.includes(h)))
-    throw new Error(
-      `${kind}は旧スキーマです。POST /api/setup で移行してください`
-    )
+  if (writes) {
+    const additive = ADDITIVE_HEADERS[kind] ?? []
+    const missing = HEADERS[kind].filter((header) => !headers.includes(header))
+    if (missing.some((header) => !additive.includes(header))) {
+      throw new Error(`${kind}は旧スキーマです。POST /api/setup で移行してください`)
+    }
+    const required = missing.filter((header) => writes.some((write) => {
+      const data = write as RecordValue
+      return (cell(data[header]) !== '' && !isDefaultParticipantStatus(kind, header, data[header])) ||
+        (data.participantStatus === 'replaced' && REPLACEMENT_HEADERS.includes(header))
+    }))
+    if (required.length) {
+      throw new Error(`${kind}の追加列が不足しています: ${required.join(', ')}`)
+    }
+  }
   const rows = values
     .slice(1)
     .map((r, i) => ({ raw: r, index: i + 2 }))
@@ -539,7 +630,7 @@ async function appendMissingHeaders(): Promise<void> {
 
 async function add<T extends { id: string }>(kind: StoreKind, v: T) {
   return withStoreWriteLock(() => invalidatingReads(async () => {
-    const s = await snapshot(kind, true)
+    const s = await snapshot(kind, [v])
     if (s.data.some((r) => r.id === v.id))
       throw new Error(`ID ${v.id} は登録済みです`)
     await withRetry(() =>
@@ -565,19 +656,20 @@ function column(index: number) {
 }
 async function update<T>(kind: StoreKind, id: string, delta: Partial<T>) {
   return withStoreWriteLock(() => invalidatingReads(async () => {
-    const s = await snapshot(kind, true)
+    const s = await snapshot(kind, [delta])
     const index = s.data.findIndex((r) => r.id === id)
     if (index < 0) throw new Error(`${kind} ${id} not found`)
     // 変更したセルだけ書く。未知の列や別スタッフの別項目を全行書込で失わない。
     const data = Object.entries(delta)
       .filter(([h]) => h !== 'id')
-      .map(([h, v]) => {
+      .flatMap(([h, v]) => {
         const col = s.headers.indexOf(h)
+        if (col < 0 && ADDITIVE_HEADERS[kind]?.includes(h) && (cell(v) === '' || isDefaultParticipantStatus(kind, h, v))) return []
         if (col < 0) throw new Error(`未定義列 ${h}`)
-        return {
+        return [{
           range: `${quote(names[kind])}!${column(col)}${s.rows[index].index}`,
           values: [[cell(v)]],
-        }
+        }]
       })
     if (data.length)
       await withRetry(() =>

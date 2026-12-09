@@ -16,6 +16,8 @@ import { matchesCustomer } from './customerSearch'
 import { normalizeReservationInput, normalizeReservationPatch } from './reservationNormalization'
 import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDate } from './reservationQuestionnaireToken'
 import { isQuestionnaireReservationAllowed } from './reservationStatus'
+import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
+import { getQrError } from './questionnaireToken'
 import { query, withTransaction } from './db'
 import {
   isReservationRepresentative,
@@ -41,6 +43,8 @@ import { DataStoreConflictError, DataStoreError } from './dataStoreErrors'
 import { hasConfirmedCustomer, type CheckinVisitResult } from './visitCount'
 import { hashDraftResumeCode, normalizeDraftResumeCode } from './questionnaireDraftStore'
 import type {
+  CheckinQrDecision,
+  CheckinQrResult,
   CustomerMergeResult,
   PublicQuestionnaireSubmission,
   PublicQuestionnaireSubmissionResult,
@@ -48,11 +52,26 @@ import type {
   QuestionnaireReassignResult,
   QuestionnaireReassignTarget,
   QuestionnaireResolutionResult,
+  RosterCheckinDecision,
+  RosterCheckinResult,
   StaffQuestionnaireSubmission,
 } from './dataStore'
 
 type Row = QueryResultRow
 type EntityType = 'customer' | 'reservation' | 'questionnaire' | 'roster'
+
+/** デッドロックでロールバックされた場合だけ、DB内で完結する処理を最初からやり直す。 */
+async function withDeadlockRetry<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await withTransaction(operation)
+    } catch (error) {
+      if (attempt === 3 || !(error instanceof Error && 'code' in error && error.code === '40P01')) {
+        throw error
+      }
+    }
+  }
+}
 
 const RESERVATION_FIELDS: (keyof Reservation)[] = [
   'id', 'createdAt', 'updatedAt', 'customerId', 'customerIdManual', 'guestName', 'guestPhone', 'guestEmail',
@@ -439,9 +458,13 @@ const CUSTOMER_COUNT_SELECT = `
   ), '[]') AS counted_reservation_ids
 `
 
-async function readCustomer(client: PoolClient, id: string, lock = false): Promise<Customer | undefined> {
+async function readCustomer(
+  client: PoolClient,
+  id: string,
+  lock: '' | 'FOR UPDATE' | 'FOR NO KEY UPDATE' = '',
+): Promise<Customer | undefined> {
   const result = await client.query(
-    `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+    `SELECT customers.*, ${CUSTOMER_COUNT_SELECT} FROM customers WHERE id = $1${lock ? ` ${lock}` : ''}`,
     [id],
   )
   return result.rows[0] ? mapCustomer(result.rows[0]) : undefined
@@ -501,7 +524,7 @@ async function linkQuestionnaire(client: PoolClient, questionnaire: Questionnair
 
 async function allocateQuestionnaireId(client: PoolClient): Promise<string> {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('umibudou:questionnaire-id'), hashtext('allocator'))")
-  const result = await client.query('SELECT id FROM questionnaires')
+  const result = await client.query('SELECT id FROM questionnaires UNION ALL SELECT id FROM legacy_questionnaire_exclusions')
   return nextQuestionnaireId(result.rows.map((row) => ({ id: String(row.id) }) as QuestionnaireData))
 }
 
@@ -638,19 +661,15 @@ async function createPublicCustomer(
  */
 async function recordCheckinVisitInTransaction(
   client: PoolClient,
-  questionnaireId: string,
+  questionnaire: QuestionnaireData,
+  reservation: Reservation,
 ): Promise<CheckinVisitResult> {
-  const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
-  if (!questionnaireResult.rows[0]) return 'unconfirmed'
-  const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
   if (!hasConfirmedCustomer(questionnaire) || !questionnaire.customerId) return 'unconfirmed'
-  const checkedIn = await client.query('SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaireId])
+  const checkedIn = await client.query('SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 LIMIT 1', [questionnaire.id])
   const entry = checkedIn.rows[0]
   if (!entry) return 'not_checked_in'
-  const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1', [questionnaire.reservationId])
-  if (!reservationResult.rows[0]) return 'unconfirmed'
-  const reservation = mapReservation(reservationResult.rows[0])
-  const customer = await readCustomer(client, questionnaire.customerId, true)
+  // 名簿 INSERT の外部キーが保持する KEY SHARE と両立させ、顧客キーを変えない来店加算だけを直列化する。
+  const customer = await readCustomer(client, questionnaire.customerId, 'FOR NO KEY UPDATE')
   if (!customer) return 'unconfirmed'
   // 本人確認の前に受付した名簿は顧客IDが空欄。来店回数＝名簿の該当顧客IDの件数（DB設計編 No.21）にそろえるため、
   // 顧客が決まった時点で問診票の顧客ID（docs/12 の正）を記録する。加算済みでも空欄なら埋めて収束させる。
@@ -666,7 +685,11 @@ async function recordCheckinVisitInTransaction(
 }
 
 export async function recordCheckinVisit(questionnaireId: string): Promise<CheckinVisitResult> {
-  return withTransaction((client) => recordCheckinVisitInTransaction(client, questionnaireId))
+  return withTransaction(async (client) => {
+    const locked = await lockQuestionnaireReservation(client, questionnaireId)
+    if (!locked) return 'unconfirmed'
+    return recordCheckinVisitInTransaction(client, locked.questionnaire, locked.reservation)
+  })
 }
 
 async function setRosterCustomer(client: PoolClient, rosterId: string, customerId: string): Promise<void> {
@@ -693,8 +716,17 @@ async function applyAutoLinkedQuestionnaire(
   )
 }
 
-async function lockReservationRow(client: PoolClient, reservationId: string): Promise<void> {
-  await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [reservationId])
+/** 交代提出と同じ順で予約行、問診行をロックする。読取の間に予約との紐付けが変わった票は扱わない。 */
+async function lockQuestionnaireReservation(client: PoolClient, questionnaireId: string) {
+  const reference = await client.query('SELECT * FROM questionnaires WHERE id = $1', [questionnaireId])
+  if (!reference.rows[0]) return undefined
+  const reservationId = stringValue(reference.rows[0], 'reservation_id')
+  // 名簿・来店マーカーの外部キー検証と両立し、予約の状態変更とは直列化する。
+  const reservation = await client.query('SELECT * FROM reservations WHERE id = $1 FOR NO KEY UPDATE', [reservationId])
+  if (!reservation.rows[0]) return undefined
+  const result = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
+  if (!result.rows[0] || stringValue(result.rows[0], 'reservation_id') !== reservationId) return undefined
+  return { questionnaire: mapQuestionnaire(result.rows[0]), reservation: mapReservation(reservation.rows[0]) }
 }
 
 /** 代表者本人の問診が顧客に紐付いたら、予約の顧客IDを代表者の顧客にする（未設定のときだけ） */
@@ -933,6 +965,7 @@ export async function getQuestionnaires(): Promise<QuestionnaireData[]> {
 
 export async function addQuestionnaire(data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData> {
   return withTransaction(async (client) => {
+    await client.query('SELECT id FROM reservations WHERE id = $1 FOR UPDATE', [data.reservationId])
     const questionnaire: QuestionnaireData = {
       submissionState: 'complete',
       ...data,
@@ -981,47 +1014,89 @@ export async function getRoster(): Promise<RosterEntry[]> {
   return result.rows.map(mapRosterEntry)
 }
 
+async function insertRoster(client: PoolClient, data: RosterEntry): Promise<RosterEntry> {
+  const result = await client.query(
+    `INSERT INTO roster_entries (
+      id, dive_date, reservation_id, questionnaire_id, customer_id, name, name_kana,
+      birth_date, age, gender, address, phone, emergency_contact, emergency_phone,
+      course, staff_name, checked_in_at, check_in_method
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+    ) ON CONFLICT (questionnaire_id) DO NOTHING RETURNING *`,
+    [
+      data.id,
+      data.diveDate,
+      data.reservationId,
+      data.questionnaireId,
+      data.customerId || null,
+      data.name,
+      data.nameKana,
+      data.birthDate,
+      data.age,
+      data.gender,
+      data.address,
+      data.phone,
+      data.emergencyContact,
+      data.emergencyPhone,
+      data.course,
+      data.staffName,
+      data.checkedInAt,
+      data.checkInMethod,
+    ],
+  )
+  if (result.rows[0]) {
+    await enqueueSheets(client, 'roster', String(result.rows[0].id), 'upsert')
+    return mapRosterEntry(result.rows[0])
+  }
+  const existing = await client.query(
+    'SELECT * FROM roster_entries WHERE questionnaire_id = $1',
+    [data.questionnaireId],
+  )
+  if (!existing.rows[0]) throw new Error('Failed to save roster entry')
+  return mapRosterEntry(existing.rows[0])
+}
+
 export async function addRoster(data: RosterEntry): Promise<RosterEntry> {
-  return withTransaction(async (client) => {
-    const result = await client.query(
-      `INSERT INTO roster_entries (
-        id, dive_date, reservation_id, questionnaire_id, customer_id, name, name_kana,
-        birth_date, age, gender, address, phone, emergency_contact, emergency_phone,
-        course, staff_name, checked_in_at, check_in_method
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
-      ) ON CONFLICT (questionnaire_id) DO NOTHING RETURNING *`,
-      [
-        data.id,
-        data.diveDate,
-        data.reservationId,
-        data.questionnaireId,
-        data.customerId || null,
-        data.name,
-        data.nameKana,
-        data.birthDate,
-        data.age,
-        data.gender,
-        data.address,
-        data.phone,
-        data.emergencyContact,
-        data.emergencyPhone,
-        data.course,
-        data.staffName,
-        data.checkedInAt,
-        data.checkInMethod,
-      ],
-    )
-    if (result.rows[0]) {
-      await enqueueSheets(client, 'roster', String(result.rows[0].id), 'upsert')
-      return mapRosterEntry(result.rows[0])
+  return withTransaction((client) => insertRoster(client, data))
+}
+
+export async function checkInRoster(
+  questionnaireId: string,
+  decide: RosterCheckinDecision,
+): Promise<RosterCheckinResult> {
+  return withDeadlockRetry(async (client) => {
+    const locked = await lockQuestionnaireReservation(client, questionnaireId)
+    if (!locked) return { error: '問診情報が見つかりません' }
+    const { questionnaire, reservation } = locked
+    const result = await client.query('SELECT * FROM roster_entries WHERE questionnaire_id = $1', [questionnaireId])
+    const existing = result.rows[0] ? mapRosterEntry(result.rows[0]) : undefined
+    const decision = decide(questionnaire, reservation, existing)
+    if ('error' in decision) return decision
+    const entry = existing ?? await insertRoster(client, decision.entry)
+    if (!questionnaire.qrUsed) {
+      await updateEntity(client, 'questionnaires', 'questionnaire', questionnaireId, {
+        qrUsed: true,
+      }, QUESTIONNAIRE_FIELDS as readonly string[])
     }
-    const existing = await client.query(
-      'SELECT * FROM roster_entries WHERE questionnaire_id = $1',
-      [data.questionnaireId],
-    )
-    if (!existing.rows[0]) throw new Error('Failed to save roster entry')
-    return mapRosterEntry(existing.rows[0])
+    const visit = await recordCheckinVisitInTransaction(client, questionnaire, reservation)
+    return { ok: true, entry, ...(existing ? { alreadyExists: true } : {}), visit }
+  })
+}
+
+export async function consumeCheckinQr(token: string, decide: CheckinQrDecision): Promise<CheckinQrResult> {
+  return withDeadlockRetry(async (client) => {
+    const reference = await client.query('SELECT id FROM questionnaires WHERE qr_token = $1', [token])
+    if (!reference.rows[0]) return decide(undefined, undefined)
+    const locked = await lockQuestionnaireReservation(client, stringValue(reference.rows[0], 'id'))
+    if (!locked || locked.questionnaire.qrToken !== token) return decide(undefined, undefined)
+
+    const result = decide(locked.questionnaire, locked.reservation)
+    if (!('error' in result) && !result.alreadyCheckedIn) {
+      await updateEntity(client, 'questionnaires', 'questionnaire', locked.questionnaire.id, {
+        qrUsed: true,
+      }, QUESTIONNAIRE_FIELDS as readonly string[])
+    }
+    return result
   })
 }
 
@@ -1070,7 +1145,7 @@ export async function updateCustomer(
   expectedUpdatedAt?: string,
 ): Promise<void> {
   await withTransaction(async (client) => {
-    const existing = await readCustomer(client, id, true)
+    const existing = await readCustomer(client, id, 'FOR UPDATE')
     if (!existing) throw new Error(`Customer ${id} not found`)
     if (expectedUpdatedAt !== undefined && (existing.updatedAt ?? '') !== expectedUpdatedAt) {
       throw new DataStoreConflictError()
@@ -1092,7 +1167,7 @@ export async function updateVisitReview<T>(
       // 先に問診・名簿の書き込みを止め、顧客との逆順ロックが長く待たないようにする。
       await client.query('LOCK TABLE questionnaires, roster_entries IN SHARE MODE NOWAIT')
       await client.query("SET LOCAL lock_timeout = '1s'")
-      const current = await readCustomer(client, id, true)
+      const current = await readCustomer(client, id, 'FOR UPDATE')
       if (!current) return decide(undefined, [], []).result
 
       const roster = await client.query(`
@@ -1131,16 +1206,16 @@ async function submitQuestionnaire(
       "SELECT pg_advisory_xact_lock(hashtext('umibudou:questionnaire-submission'), hashtext($1))",
       [input.submissionId],
     )
+    const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [input.reservationId])
     const priorResult = await client.query(
-      'SELECT * FROM questionnaires WHERE submission_id = $1 FOR UPDATE',
+      'SELECT * FROM questionnaires WHERE submission_id = $1',
       [input.submissionId],
     )
-    const prior = priorResult.rows[0] ? mapQuestionnaire(priorResult.rows[0]) : undefined
+    let prior = priorResult.rows[0] ? mapQuestionnaire(priorResult.rows[0]) : undefined
     if (prior && prior.reservationId !== input.reservationId) {
       throw new DataStoreError('submission_conflict')
     }
 
-    const reservationResult = await client.query('SELECT * FROM reservations WHERE id = $1 FOR UPDATE', [input.reservationId])
     if (!reservationResult.rows[0]) throw new DataStoreError('reservation_not_found')
     const reservation = mapReservation(reservationResult.rows[0])
     // Recheck cancellation after acquiring the reservation row lock so a concurrent
@@ -1157,6 +1232,16 @@ async function submitQuestionnaire(
       throw new DataStoreError('reservation_not_found')
     }
 
+    if (isPublicSubmission && prior) {
+      // 予約ロック取得後、QRだけを更新する受付経路とも問診行のロックで直列化する。
+      const lockedPrior = await client.query(
+        'SELECT * FROM questionnaires WHERE id = $1 AND reservation_id = $2 AND submission_id = $3 FOR NO KEY UPDATE',
+        [prior.id, reservation.id, input.submissionId],
+      )
+      if (!lockedPrior.rows[0]) throw new DataStoreError('submission_conflict')
+      prior = mapQuestionnaire(lockedPrior.rows[0])
+    }
+
     let replacementSourceId: string | null = null
     if (isPublicSubmission && replacementToken) {
       const sourceResult = await client.query(
@@ -1170,6 +1255,12 @@ async function submitQuestionnaire(
       if (prior) {
         if (source.replacementUsedByQuestionnaireId !== prior.id) {
           throw new DataStoreError('submission_conflict')
+        }
+        if (!isActiveParticipantQuestionnaire(prior) || (prior.submissionState === 'complete' && getQrError(prior))) {
+          throw new DataStoreError('replacement_token_used')
+        }
+        if (prior.submissionState === 'pending') {
+          throw new DataStoreError('questionnaire_replay_incomplete')
         }
         return {
           status: 'replayed',
@@ -1192,7 +1283,14 @@ async function submitQuestionnaire(
       }
       replacementSourceId = source.id
     } else if (prior) {
-      // A matching immutable submission may be retried after expiry. New submissions may not.
+      if (isPublicSubmission &&
+        (!isActiveParticipantQuestionnaire(prior) || (prior.submissionState === 'complete' && getQrError(prior)))) {
+        throw new DataStoreError('questionnaire_replay_unavailable')
+      }
+      // 旧ストアから取り込まれた未完了票には、提出完了の応答を返さない。
+      if (isPublicSubmission && prior.submissionState === 'pending') {
+        throw new DataStoreError('questionnaire_replay_incomplete')
+      }
       return {
         status: 'replayed',
         questionnaire: prior,
@@ -1286,7 +1384,7 @@ export async function submitStaffQuestionnaire(
 }
 
 /**
- * 複数人予約の参加者交代・一部キャンセル・有効復帰を、予約行と問診行の FOR UPDATE ロック内で原子的に行う（Issue #160）。
+ * 複数人予約の参加者交代・一部キャンセル・有効復帰を、予約行と問診行のロック内で原子的に行う（Issue #160）。
  */
 export async function updateQuestionnaireParticipantStatus(input: {
   questionnaireId: string
@@ -1296,18 +1394,9 @@ export async function updateQuestionnaireParticipantStatus(input: {
   replacementTokenExpiresAt?: string
 }): Promise<QuestionnaireParticipantStatusResult> {
   return withTransaction(async (client) => {
-    const qResult = await client.query(
-      'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE',
-      [input.questionnaireId],
-    )
-    if (!qResult.rows[0]) return { status: 'not_found' }
-    const existing = mapQuestionnaire(qResult.rows[0])
-
-    const rResult = await client.query(
-      'SELECT * FROM reservations WHERE id = $1 FOR UPDATE',
-      [existing.reservationId],
-    )
-    const reservation = rResult.rows[0] ? mapReservation(rResult.rows[0]) : undefined
+    const locked = await lockQuestionnaireReservation(client, input.questionnaireId)
+    if (!locked) return { status: 'not_found' }
+    const { questionnaire: existing, reservation } = locked
 
     if (existing.replacementUsedByQuestionnaireId) {
       return { status: 'conflict', message: 'すでに交代者の問診が提出済みのため状態を変更できません' }
@@ -1333,7 +1422,7 @@ export async function updateQuestionnaireParticipantStatus(input: {
       if (rosterResult.rows.length > 0) {
         return { status: 'conflict', message: 'すでに名簿へ追加済みの参加者は交代登録できません' }
       }
-      if (!reservation || !isQuestionnaireReservationAllowed(reservation.status)) {
+      if (!isQuestionnaireReservationAllowed(reservation.status)) {
         return { status: 'conflict', message: '有効な予約が見つかりません' }
       }
       patch.replacementToken = input.replacementToken ?? ''
@@ -1345,25 +1434,23 @@ export async function updateQuestionnaireParticipantStatus(input: {
       patch.replacementUsedByQuestionnaireId = ''
     } else if (input.participantStatus === 'active') {
       if (existing.participantStatus === 'cancelled' || existing.participantStatus === 'replaced') {
-        if (reservation) {
-          const capacity = Number.isFinite(reservation.guestCount)
-            ? Math.max(1, Math.floor(reservation.guestCount))
-            : 1
-          const countResult = await client.query(
-            `SELECT COUNT(*) AS count FROM questionnaires
-             WHERE reservation_id = $1 AND id <> $2 AND (
-               COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
-               OR (
-                 participant_status = 'replaced'
-                 AND COALESCE(replacement_token, '') <> ''
-                 AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
-               )
-             )`,
-            [reservation.id, existing.id],
-          )
-          if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
-            return { status: 'conflict', message: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' }
-          }
+        const capacity = Number.isFinite(reservation.guestCount)
+          ? Math.max(1, Math.floor(reservation.guestCount))
+          : 1
+        const countResult = await client.query(
+          `SELECT COUNT(*) AS count FROM questionnaires
+           WHERE reservation_id = $1 AND id <> $2 AND (
+             COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
+             OR (
+               participant_status = 'replaced'
+               AND COALESCE(replacement_token, '') <> ''
+               AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
+             )
+           )`,
+          [reservation.id, existing.id],
+        )
+        if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
+          return { status: 'conflict', message: 'この予約の参加人数分の問診がすでに揃っているため、有効な参加者に戻せません' }
         }
       }
       patch.replacementToken = ''
@@ -1382,9 +1469,9 @@ export async function resolveQuestionnaireForCustomer(
   customerId: string,
 ): Promise<QuestionnaireResolutionResult> {
   return withTransaction(async (client) => {
-    const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
-    if (!questionnaireResult.rows[0]) return { status: 'not_found' }
-    const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+    const locked = await lockQuestionnaireReservation(client, questionnaireId)
+    if (!locked) return { status: 'not_found' }
+    const { questionnaire, reservation } = locked
     if (questionnaire.customerId && questionnaire.customerId !== customerId) {
       return { status: 'customer_conflict', customerId: questionnaire.customerId }
     }
@@ -1393,9 +1480,7 @@ export async function resolveQuestionnaireForCustomer(
     }
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
 
-    // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
-    await lockReservationRow(client, questionnaire.reservationId)
-    const customer = await readCustomer(client, customerId, true)
+    const customer = await readCustomer(client, customerId, 'FOR UPDATE')
     if (!customer) return { status: 'customer_not_found' }
     const notes = `本人確認済み。顧客ID ${customerId} へ反映しました。`
     const updateResult = await client.query(
@@ -1420,7 +1505,7 @@ export async function resolveQuestionnaireForCustomer(
     await linkReservationRepresentative(client, questionnaire, customerId)
     const resolvedQuestionnaire = mapQuestionnaire(updateResult.rows[0])
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
-    await recordCheckinVisitInTransaction(client, questionnaireId)
+    await recordCheckinVisitInTransaction(client, resolvedQuestionnaire, reservation)
     return { status: 'resolved', questionnaire: resolvedQuestionnaire }
   })
 }
@@ -1433,14 +1518,12 @@ export async function registerQuestionnaireAsNewCustomer(
   questionnaireId: string,
 ): Promise<QuestionnaireResolutionResult> {
   return withTransaction(async (client) => {
-    const questionnaireResult = await client.query('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE', [questionnaireId])
-    if (!questionnaireResult.rows[0]) return { status: 'not_found' }
-    const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+    const locked = await lockQuestionnaireReservation(client, questionnaireId)
+    if (!locked) return { status: 'not_found' }
+    const { questionnaire, reservation } = locked
     if (questionnaire.staffReviewStatus !== '要対応') return { status: 'not_pending' }
     if (questionnaire.customerId) return { status: 'customer_conflict', customerId: questionnaire.customerId }
 
-    // 問診送信と同じ順（予約 → 顧客 → 採番）でロックし、同じ予約への同時送信とデッドロックしない。
-    await lockReservationRow(client, questionnaire.reservationId)
     const customer = await createPublicCustomer(client, questionnaire)
     const updateResult = await client.query(
       `UPDATE questionnaires SET customer_id = $1, staff_review_status = '確認済',
@@ -1453,8 +1536,9 @@ export async function registerQuestionnaireAsNewCustomer(
     await linkReservationRepresentative(client, questionnaire, customer.id)
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
     // 新規登録では来店回数を加算しない。先に名簿へ追加（受付）済みなら、ここで1回だけ加算する（docs/13）。
-    await recordCheckinVisitInTransaction(client, questionnaireId)
-    return { status: 'resolved', questionnaire: mapQuestionnaire(updateResult.rows[0]) }
+    const resolvedQuestionnaire = mapQuestionnaire(updateResult.rows[0])
+    await recordCheckinVisitInTransaction(client, resolvedQuestionnaire, reservation)
+    return { status: 'resolved', questionnaire: resolvedQuestionnaire }
   })
 }
 
@@ -1468,24 +1552,14 @@ export async function reassignQuestionnaireCustomer(
   target: QuestionnaireReassignTarget,
 ): Promise<QuestionnaireReassignResult> {
   return withTransaction(async (client) => {
-    const questionnaireResult = await client.query(
-      'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE',
-      [questionnaireId],
-    )
-    if (!questionnaireResult.rows[0]) return { status: 'not_found' }
-    const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
+    const locked = await lockQuestionnaireReservation(client, questionnaireId)
+    if (!locked) return { status: 'not_found' }
+    const { questionnaire, reservation } = locked
     const previousCustomerId = questionnaire.customerId
     if (!previousCustomerId) return { status: 'not_linked' }
     if ('customerId' in target && target.customerId === previousCustomerId) {
       return { status: 'same_customer' }
     }
-
-    // デッドロック防止のため予約 → 顧客（ID昇順）の順でロックする。
-    const reservationResult = await client.query(
-      'SELECT * FROM reservations WHERE id = $1 FOR UPDATE',
-      [questionnaire.reservationId],
-    )
-    const reservation = reservationResult.rows[0] ? mapReservation(reservationResult.rows[0]) : undefined
 
     let previousCustomer: Customer | undefined
     let targetCustomer: Customer | undefined
@@ -1493,14 +1567,14 @@ export async function reassignQuestionnaireCustomer(
       const lockIds = [previousCustomerId, target.customerId].sort()
       const locked = new Map<string, Customer>()
       for (const id of lockIds) {
-        const c = await readCustomer(client, id, true)
+        const c = await readCustomer(client, id, 'FOR UPDATE')
         if (c) locked.set(id, c)
       }
       previousCustomer = locked.get(previousCustomerId)
       targetCustomer = locked.get(target.customerId)
       if (!targetCustomer) return { status: 'customer_not_found' }
     } else {
-      previousCustomer = await readCustomer(client, previousCustomerId, true)
+      previousCustomer = await readCustomer(client, previousCustomerId, 'FOR UPDATE')
     }
 
     const remainingResult = await client.query(
@@ -1576,14 +1650,14 @@ export async function reassignQuestionnaireCustomer(
     )
     if (!updateResult.rows[0]) throw new Error('Failed to reassign questionnaire')
 
-    if (reservation && !reservation.customerIdManual && reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
+    if (!reservation.customerIdManual && reservation.customerId === previousCustomerId && !hasOtherInSameReservation) {
       const nextRepId = isReservationRepresentative(reservation, questionnaire) ? newCustomerId : null
       await client.query(
         'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
         [nextRepId, reservation.id],
       )
       await enqueueSheets(client, 'reservation', reservation.id, 'upsert')
-    } else if (reservation && !reservation.customerIdManual && !reservation.customerId && isReservationRepresentative(reservation, questionnaire)) {
+    } else if (!reservation.customerIdManual && !reservation.customerId && isReservationRepresentative(reservation, questionnaire)) {
       await client.query(
         'UPDATE reservations SET customer_id = $1, updated_at = now() WHERE id = $2',
         [newCustomerId, reservation.id],
@@ -1593,10 +1667,11 @@ export async function reassignQuestionnaireCustomer(
 
     await enqueueSheets(client, 'questionnaire', questionnaireId, 'upsert')
     // すでに名簿へ追加（受付）済みの問診なら、名簿の顧客IDを新顧客へ直し来店回数を1回加算する。
-    await recordCheckinVisitInTransaction(client, questionnaireId)
+    const reassigned = mapQuestionnaire(updateResult.rows[0])
+    await recordCheckinVisitInTransaction(client, reassigned, reservation)
     return {
       status: 'reassigned',
-      questionnaire: mapQuestionnaire(updateResult.rows[0]),
+      questionnaire: reassigned,
       previousCustomerId,
       newCustomerId,
     }
@@ -1616,11 +1691,11 @@ export async function mergeCustomers(
   if (targetCustomerId === sourceCustomerId) {
     return { status: 'same_customer' }
   }
-  return withTransaction(async (client) => {
+  return withDeadlockRetry(async (client) => {
     const lockIds = [targetCustomerId, sourceCustomerId].sort()
     const locked = new Map<string, Customer>()
     for (const id of lockIds) {
-      const customer = await readCustomer(client, id, true)
+      const customer = await readCustomer(client, id, 'FOR UPDATE')
       if (customer) locked.set(id, customer)
     }
     const target = locked.get(targetCustomerId)
@@ -1724,7 +1799,7 @@ async function loadLatestSheetsProjection(
   entityId: string,
   lock: boolean,
 ): Promise<Customer | Reservation | QuestionnaireData | RosterEntry | undefined> {
-  if (entityType === 'customer') return readCustomer(client, entityId, lock)
+  if (entityType === 'customer') return readCustomer(client, entityId, lock ? 'FOR UPDATE' : '')
   if (entityType === 'roster') {
     const result = await client.query(
       `SELECT * FROM roster_entries WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,

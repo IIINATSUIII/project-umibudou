@@ -116,7 +116,7 @@ describe('completed submission storage', () => {
 
   it('does not throw when browser storage is unavailable', () => {
     expect(readCompletedSubmissions('token-a', broken)).toEqual([])
-    expect(() => rememberCompletedSubmission(aliceId, broken)).not.toThrow()
+    expect(rememberCompletedSubmission(aliceId, broken)).toBe(false)
     expect(() => forgetCompletedSubmission(aliceId, broken)).not.toThrow()
   })
 })

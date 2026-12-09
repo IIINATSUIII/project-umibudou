@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server'
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { buildReservationProgress } from '../reservationProgress'
 import { hasQuestionnaireGuestSlot, isReservedReplacementSlot } from '../questionnaireCompletion'
+import { PENDING_SUBMISSION_IDS_HEADER, SUBMISSION_IDS_HEADER } from '../questionnaireCompletedSubmission'
 
 const { memory, storeMock, authMock } = vi.hoisted(() => {
   const memory = {
@@ -19,6 +20,14 @@ const { memory, storeMock, authMock } = vi.hoisted(() => {
     getRoster: vi.fn(async () => memory.roster),
     addQuestionnaire: vi.fn(async (data: Omit<QuestionnaireData, 'id'>) => {
       const created: QuestionnaireData = { ...data, id: `Q-NEW-${memory.questionnaires.length + 1}` }
+      memory.questionnaires.push(created)
+      return created
+    }),
+    addReplacementQuestionnaire: vi.fn(async (sourceId: string, data: Omit<QuestionnaireData, 'id'>) => {
+      const source = memory.questionnaires.find((q) => q.id === sourceId)
+      if (!source) throw new Error('Replacement source is missing')
+      const created = { ...data, id: `Q-NEW-${memory.questionnaires.length + 1}` }
+      source.replacementUsedByQuestionnaireId = created.id
       memory.questionnaires.push(created)
       return created
     }),
@@ -343,6 +352,91 @@ describe('専用交代枠と1回限りの提出資格 (#160)', () => {
     )
     expect(cancelledToReplacedRes.status).toBe(409)
     expect(storeMock.updateQuestionnaire).not.toHaveBeenCalled()
+  })
+
+  it('交代票の保存後に結果が不明でも、同じ送信だけが再開できる', async () => {
+    const token = 'replacement-test-token'
+    const source = memory.questionnaires[1]
+    source.participantStatus = 'replaced'
+    source.replacementToken = token
+    source.replacementTokenExpiresAt = '2099-12-21T00:00:00.000Z'
+    const submissionId = '00000000-0000-4000-8000-000000000160'
+    const send = (id: string, lastName?: string) => postPublicQuestionnaire(new NextRequest('http://localhost/api/public/questionnaires', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...replacementSubmissionPayload(token, id), ...(lastName ? { lastName } : {}) }),
+    }))
+
+    const atomicSave = storeMock.addReplacementQuestionnaire.getMockImplementation()!
+    storeMock.addReplacementQuestionnaire.mockImplementationOnce(async (sourceId, data) => {
+      await atomicSave(sourceId, data)
+      throw new Error('Simulated storage response interruption')
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect((await send(submissionId)).status).toBe(500)
+      const saved = memory.questionnaires[2]
+      expect(source.replacementUsedByQuestionnaireId).toBe(saved.id)
+      expect(saved.submissionState).toBe('pending')
+      expect(storeMock.addQuestionnaire).not.toHaveBeenCalled()
+
+      const url = `http://localhost/api/public/questionnaires?accessToken=${token}`
+      expect((await getPublicQuestionnaire(new NextRequest(url))).status).toBe(410)
+      const recoveryRequest = (id: string) => getPublicQuestionnaire(new NextRequest(url, {
+        headers: { [PENDING_SUBMISSION_IDS_HEADER]: id },
+      }))
+      const unrelatedId = '00000000-0000-4000-8000-000000000161'
+      expect((await recoveryRequest(unrelatedId)).status).toBe(410)
+      const recovery = await recoveryRequest(submissionId)
+      expect(await recovery.json()).toEqual({ submitted: false, isReplacement: true, resumeSubmissionId: submissionId })
+      const resume = await getPublicQuestionnaire(new NextRequest(url, {
+        headers: { 'X-Submission-Ids': submissionId },
+      }))
+      expect(await resume.json()).toEqual({ submitted: false, isReplacement: true })
+      expect((await send(unrelatedId)).status).toBe(410)
+      const retried = await send(submissionId, '再入力')
+      expect(retried.status).toBe(200)
+      expect(await retried.json()).toMatchObject({ questionnaireId: saved.id, lastName: saved.lastName })
+      // 提出まで成功して応答だけ失った場合も、保留中IDで受付QRや氏名を返さない。
+      const responseLost = await recoveryRequest(submissionId)
+      expect(await responseLost.json()).toEqual({ submitted: false, isReplacement: true, resumeSubmissionId: submissionId })
+      expect(memory.questionnaires).toHaveLength(3)
+      expect(storeMock.addReplacementQuestionnaire).toHaveBeenCalledTimes(1)
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it.each<[string, Partial<QuestionnaireData>]>([
+    ['受付済み', { qrUsed: true }],
+    ['QR期限切れ', { qrExpiresAt: '2000-01-01T00:00:00.000Z' }],
+    ['一部キャンセル', { participantStatus: 'cancelled' }],
+    ['再交代', { participantStatus: 'replaced', submissionState: 'pending' }],
+  ])('交代先が%sの場合は、どの送信IDのヘッダーでも再開案内や受付QRを返さない', async (_, invalidated) => {
+    const token = 'replacement-test-token'
+    const submissionId = '00000000-0000-4000-8000-000000000160'
+    Object.assign(memory.questionnaires[1], {
+      participantStatus: 'replaced',
+      replacementToken: token,
+      replacementTokenExpiresAt: '2099-12-21T00:00:00.000Z',
+      replacementUsedByQuestionnaireId: 'Q-3',
+    })
+    memory.questionnaires.push(makeQuestionnaire({ id: 'Q-3', submissionId, ...invalidated }))
+
+    const url = `http://localhost/api/public/questionnaires?accessToken=${token}`
+    for (const header of [PENDING_SUBMISSION_IDS_HEADER, SUBMISSION_IDS_HEADER]) {
+      const result = await getPublicQuestionnaire(new NextRequest(url, { headers: { [header]: submissionId } }))
+      expect(result.status).toBe(410)
+      expect(result.headers.get('Cache-Control')).toBe('no-store')
+      expect(Object.keys(await result.json()).filter((key) => key !== 'submissionId')).toEqual(['error'])
+    }
+    const retry = await postPublicQuestionnaire(new NextRequest('http://localhost/api/public/questionnaires', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(replacementSubmissionPayload(token, submissionId)),
+    }))
+    expect(retry.status).toBe(410)
+    expect(Object.keys(await retry.json())).toEqual(['error'])
   })
 
   it('共有端末で別参加者の X-Submission-Ids が送られても未使用の交代URLは誤照合せず、別参加者の submissionId POST で交代枠を消費しない', async () => {

@@ -49,59 +49,79 @@ describe('lookupAddress', () => {
 })
 
 describe('createAddressAutofill', () => {
-  /** 画面の住所欄。React と同じく、更新の関数を2回呼ぶ */
-  function field(initial = '') {
-    const state = { address: initial }
-    const apply = (update: (current: string) => string) => {
-      update(state.address)
-      state.address = update(state.address)
-    }
-    return { state, apply }
-  }
   const addresses: Record<string, string> = { '9000006': '沖縄県那覇市おもろまち', '9012100': '沖縄県浦添市' }
   const lookup = async (digits: string) => addresses[digits] ?? ''
 
+  /** 画面の住所欄。React と同じく、更新の関数を2回呼ぶ */
+  function field(initial = '', search: typeof lookup = lookup) {
+    const state = { address: initial, postalCode: '' }
+    const autofill = createAddressAutofill((update) => {
+      update(state.address, state.postalCode)
+      state.address = update(state.address, state.postalCode)
+    }, search)
+    return {
+      state,
+      input(postalCode: string) {
+        state.postalCode = postalCode
+        return autofill.input(postalCode)
+      },
+      cancel: autofill.cancel,
+    }
+  }
+
   it('空の住所欄に入れ、郵便番号を直すと入れ替える', async () => {
-    const { state, apply } = field()
-    const autofill = createAddressAutofill(apply, lookup)
-    await autofill.input('900-0006')
+    const { state, input } = field()
+    await input('900-0006')
     expect(state.address).toBe('沖縄県那覇市おもろまち')
-    await autofill.input('901-2100')
+    await input('901-2100')
     expect(state.address).toBe('沖縄県浦添市')
   })
 
   it('手で入力した住所と、番地を書き足した住所は上書きしない', async () => {
     const manual = field('沖縄県名護市1-2-3')
-    await createAddressAutofill(manual.apply, lookup).input('9000006')
+    await manual.input('9000006')
     expect(manual.state.address).toBe('沖縄県名護市1-2-3')
 
     const added = field()
-    const autofill = createAddressAutofill(added.apply, lookup)
-    await autofill.input('9000006')
+    await added.input('9000006')
     added.state.address += '1-1-1'
-    await autofill.input('9012100')
+    await added.input('9012100')
     expect(added.state.address).toBe('沖縄県那覇市おもろまち1-1-1')
   })
 
   it('見つからない番号や入力途中では、何も変えない', async () => {
-    const { state, apply } = field()
     const search = vi.fn(lookup)
-    const autofill = createAddressAutofill(apply, search)
-    await autofill.input('900-00')
+    const { state, input } = field('', search)
+    await input('900-00')
     expect(search).not.toHaveBeenCalled()
-    await autofill.input('0000000')
+    await input('0000000')
     expect(state.address).toBe('')
   })
 
   it('入力し直した場合は、後から届いた古い結果を使わない', async () => {
-    const { state, apply } = field()
     let finishOld!: (address: string) => void
-    const autofill = createAddressAutofill(apply, (digits) =>
+    const { state, input } = field('', (digits) =>
       digits === '9000006' ? new Promise((resolve) => { finishOld = resolve }) : lookup(digits))
-    const old = autofill.input('9000006')
-    await autofill.input('9012100')
+    const old = input('9000006')
+    await input('9012100')
     finishOld('沖縄県那覇市おもろまち')
     await old
     expect(state.address).toBe('沖縄県浦添市')
+  })
+
+  it('結果を適用するときにフォームの郵便番号を照合する', async () => {
+    let update!: (address: string, postalCode: string) => string
+    const autofill = createAddressAutofill((next) => { update = next }, lookup)
+    await autofill.input('9000006')
+    expect(update('', '901-2100')).toBe('')
+    expect(update('', '９００－０００６')).toBe('沖縄県那覇市おもろまち')
+  })
+
+  it('フォームの入れ替え後は、同じ郵便番号でも適用待ちの結果を破棄する', async () => {
+    let update!: (address: string, postalCode: string) => string
+    const autofill = createAddressAutofill((next) => { update = next }, lookup)
+    await autofill.input('9000006')
+    autofill.cancel()
+    expect(update('', '900-0006')).toBe('')
   })
 })

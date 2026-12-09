@@ -230,6 +230,7 @@ it('classifies every exported API operation so a newly added route cannot silent
     'POST /api/public/cancellation-requests',
     'GET /api/cron/sheets-outbox', 'POST /api/cron/sheets-outbox',
     'GET /api/cron/reservation-emails', 'POST /api/cron/reservation-emails',
+    'POST /api/cron/questionnaire-drafts',
   ]
   expect(exported.sort()).toEqual([...actions.map(action => `${action.method} ${action.path}`), ...nonStaff].sort())
 })

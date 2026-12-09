@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { HEADERS, LEGACY_RESERVATION_HEADERS, LEGACY_QUESTIONNAIRE_HEADERS, assertQuestionnaireAliases, normalizeQuestionnaire, normalizeQuestionnaireForMigration } from '../storeSchema'
+type Cells = Array<{ values: Array<{ userEnteredValue: { stringValue: string } }> }>
+type SheetRequest = {
+  duplicateSheet?: unknown
+  appendCells?: { sheetId: number; rows: Cells }
+  updateCells?: {
+    range?: { sheetId: number }
+    start?: { sheetId: number; rowIndex: number; columnIndex: number }
+    rows: Cells
+  }
+}
 const mock=vi.hoisted(()=>({values:{} as Record<string,string[][]>,requests:[] as unknown[],backupCount:0}))
 vi.mock('googleapis',()=>({google:{
   auth:{GoogleAuth:class {}},
@@ -7,16 +17,24 @@ vi.mock('googleapis',()=>({google:{
     get:async()=>({data:{sheets:['予約','問診票','顧客台帳','名簿','予約受付メール'].map((title,sheetId)=>({properties:{title,sheetId,gridProperties:{rowCount:1000,columnCount:70}}}))}}),
     values:{
       get:async({range}:{range:string})=>({data:{values:mock.values[range.slice(1,-1)]}}),
-      append:vi.fn(),
+      append:async(args:unknown)=>{mock.requests.push(args)},
       batchUpdate:async(args:unknown)=>{mock.requests.push(args)},
     },
-    batchUpdate:async({requestBody}:{requestBody:{requests:Array<{duplicateSheet?:unknown;updateCells?:{range:{sheetId:number};rows:Array<{values:Array<{userEnteredValue:{stringValue:string}}>}>}}>}})=>{
+    batchUpdate:async({requestBody}:{requestBody:{requests:SheetRequest[]}})=>{
+      const names=['予約','問診票','顧客台帳','名簿','予約受付メール']
+      const rowValues=(rows:Cells)=>rows.map(r=>r.values.map(v=>v.userEnteredValue.stringValue))
       for(const request of requestBody.requests) {
         mock.requests.push(request)
         if(request.duplicateSheet) mock.backupCount++
-        if(request.updateCells) {
-          const name=['予約','問診票','顧客台帳','名簿','予約受付メール'][request.updateCells.range.sheetId]
-          mock.values[name]=request.updateCells.rows.map(r=>r.values.map(v=>v.userEnteredValue.stringValue))
+        if(request.appendCells) {
+          mock.values[names[request.appendCells.sheetId]].push(...rowValues(request.appendCells.rows))
+        }
+        if(request.updateCells?.range) {
+          mock.values[names[request.updateCells.range.sheetId]]=rowValues(request.updateCells.rows)
+        }
+        if(request.updateCells?.start) {
+          const {sheetId,rowIndex,columnIndex}=request.updateCells.start
+          mock.values[names[sheetId]][rowIndex][columnIndex]=rowValues(request.updateCells.rows)[0][0]
         }
       }
       return {data:{}}
@@ -24,7 +42,7 @@ vi.mock('googleapis',()=>({google:{
   }}),
 }}))
 vi.mock('../storeLock',()=>({withStoreWriteLock:async(work:()=>Promise<unknown>)=>work()}))
-import { HEADERS as SHEET_HEADERS, getReservations, getQuestionnaires, updateReservation, initializeSheets, upsertSheetProjection } from '../sheets'
+import { HEADERS as SHEET_HEADERS, addQuestionnaire, addReplacementQuestionnaire, getReservations, getQuestionnaires, updateQuestionnaire, updateReservation, initializeSheets, upsertSheetProjection } from '../sheets'
 
 beforeEach(()=>{
   mock.requests=[];mock.backupCount=0
@@ -39,6 +57,64 @@ it('旧シートの読み取りは列名を使い、移行前の書き込みを�
   expect((await getReservations())[0]).toMatchObject({id:'R-7',diveDate:'2026-10-06',guestPhone:'09012345678',questionnaireId:'M-7'})
   await expect(updateReservation('R-7',{status:'STS-04'})).rejects.toThrow('旧スキーマ')
   expect(mock.requests).toEqual([])
+})
+
+it('追加列がなくても通常の問診票を追加・更新し、新機能の値は捨てず書き込み前に止める', async () => {
+  const headers = SHEET_HEADERS.QUESTIONNAIRES.filter((header) =>
+    !/^(participantStatus|replacement|checkinHold|checkinHeld)/.test(header),
+  )
+  mock.values['問診票'] = [headers, headers.map((header) => ({
+    id: 'M-7', reservationId: 'R-7',
+  } as Record<string, string>)[header] ?? '')]
+  const [existing] = await getQuestionnaires()
+  await addQuestionnaire({ ...existing, id: 'M-8' })
+  await updateQuestionnaire(existing.id, { staffCheckNote: '確認済み', checkinHoldReason: '' })
+  expect(mock.requests).toHaveLength(2)
+  await expect(updateQuestionnaire(existing.id, { checkinHoldReason: '確認待ち' }))
+    .rejects.toThrow('checkinHoldReason')
+  expect(mock.requests).toHaveLength(2)
+  await expect(upsertSheetProjection('questionnaire', {
+    id: 'M-9', reservationId: 'R-7', participantStatus: 'active',
+  })).resolves.toBeUndefined()
+  expect(mock.requests).toHaveLength(3)
+  await expect(upsertSheetProjection('questionnaire', {
+    id: 'M-9', reservationId: 'R-7', participantStatus: 'cancelled',
+  })).rejects.toThrow('participantStatus')
+  expect(mock.requests).toHaveLength(3)
+})
+
+it('交代先を記録する列がなければ交代を発行せず、列がそろえば交代票と消費記録を一括保存する', async () => {
+  const fullHeaders = SHEET_HEADERS.QUESTIONNAIRES
+  const incomplete = fullHeaders.filter((header) => header !== 'replacementUsedByQuestionnaireId')
+  mock.values['問診票'] = [incomplete, incomplete.map((header) => ({
+    id: 'M-7', reservationId: 'R-7',
+  } as Record<string, string>)[header] ?? '')]
+  await expect(updateQuestionnaire('M-7', {
+    participantStatus: 'replaced',
+    replacementToken: 'synthetic-replacement-token',
+    replacementUsedByQuestionnaireId: '',
+  })).rejects.toThrow('replacementUsedByQuestionnaireId')
+  expect(mock.requests).toEqual([])
+
+  const existing = {
+    id: 'M-7', reservationId: 'R-7', participantStatus: 'replaced', replacementToken: 'synthetic-replacement-token',
+  } as Record<string, string>
+  mock.values['問診票'] = [fullHeaders, fullHeaders.map((header) => existing[header] ?? '')]
+  const [source] = await getQuestionnaires()
+  const data = {
+    ...source,
+    participantStatus: undefined,
+    replacementToken: undefined,
+    submissionState: 'pending' as const,
+  }
+  const saved = await addReplacementQuestionnaire('M-7', data)
+  expect(await getQuestionnaires()).toMatchObject([
+    { id: 'M-7', replacementUsedByQuestionnaireId: saved.id },
+    { id: saved.id, submissionState: 'pending' },
+  ])
+  expect(mock.requests).toHaveLength(2)
+  await expect(addReplacementQuestionnaire('M-7', data)).rejects.toThrow('no longer available')
+  expect(mock.requests).toHaveLength(2)
 })
 it('旧11列・37列をバックアップし、健康情報とAL以降の追加項目を保持する',async()=>{
   const result=await initializeSheets()

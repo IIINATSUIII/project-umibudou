@@ -2,7 +2,7 @@ import { it,expect,vi,beforeEach,afterEach } from 'vitest'
 import { promises as fs } from 'fs'
 import os from 'os'
 import path from 'path'
-import {getReservations,updateReservation,addReservation} from '../localStore'
+import {getReservations,updateReservation,addReservation,addReplacementQuestionnaire,getQuestionnaires} from '../localStore'
 import type {Reservation} from '@/types'
 let directory:string
 beforeEach(async()=>{directory=await fs.mkdtemp(path.join(os.tmpdir(),'odp-local-test-'));vi.stubEnv('LOCAL_DATA_DIR',directory);vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_EMAIL','')})
@@ -28,4 +28,26 @@ it('独立したロックインスタンスから並列追加しても行を失�
     other.addReservation({id:'R-b',diveDate:'2026-10-06'} as Reservation),
   ])
   expect((await getReservations()).map(r=>r.id).sort()).toEqual(['R-a','R-b'])
+})
+
+it('交代票と元枠の更新はJSONファイルを置き換える時点でまとめて確定する', async () => {
+  const file = path.join(directory, 'questionnaires.json')
+  const before = JSON.stringify([{
+    id: 'M-7', reservationId: 'R-7', participantStatus: 'replaced', replacementToken: 'test-token',
+  }])
+  await fs.writeFile(file, before)
+  const [source] = await getQuestionnaires()
+  const replacement = { ...source, participantStatus: 'active' as const, replacementToken: undefined }
+  const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('Simulated rename failure'))
+  try {
+    await expect(addReplacementQuestionnaire(source.id, replacement)).rejects.toThrow('Simulated rename failure')
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+  } finally {
+    rename.mockRestore()
+  }
+  const saved = await addReplacementQuestionnaire(source.id, replacement)
+  expect(await getQuestionnaires()).toMatchObject([
+    { id: source.id, replacementUsedByQuestionnaireId: saved.id },
+    { id: saved.id, participantStatus: 'active' },
+  ])
 })

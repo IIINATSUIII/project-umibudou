@@ -18,7 +18,11 @@ function isPublic(pathname: string): boolean {
   // Staff-only scan must stay protected even though /questionnaire/[id] is public.
   if (pathname === '/questionnaire/scan' || pathname.startsWith('/questionnaire/scan/')) return false
   // The handler still requires its own CRON_SECRET bearer token.
-  if (pathname === '/api/cron/sheets-outbox' || pathname === '/api/cron/reservation-emails') return true
+  if (
+    pathname === '/api/cron/sheets-outbox' ||
+    pathname === '/api/cron/reservation-emails' ||
+    pathname === '/api/cron/questionnaire-drafts'
+  ) return true
   if (pathname === '/api/auth' || pathname === '/api/auth/register' || pathname.startsWith('/api/public/')) return true
   if (pathname === '/favicon.ico' || pathname === '/line-rich-menu.png') return true
   // おさかな図鑑の判定に使う、モデルと実行用ファイル（静的ファイル。ログイン不要の /line-menu/fish が読み込む）

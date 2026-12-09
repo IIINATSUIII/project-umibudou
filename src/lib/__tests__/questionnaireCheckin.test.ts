@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { QuestionnaireData, Reservation } from '@/types'
+import type { CheckinQrDecision } from '@/lib/dataStore'
 
 const memory = vi.hoisted(() => ({
   questionnaire: {} as QuestionnaireData,
   reservation: {} as Reservation,
   searchQuestionnaires: vi.fn(),
   getReservations: vi.fn(),
+  consumeCheckinQr: vi.fn(),
 }))
 
 vi.mock('@/lib/dataStore', () => ({
   store: {
     searchQuestionnaires: memory.searchQuestionnaires,
     getReservations: memory.getReservations,
+    consumeCheckinQr: memory.consumeCheckinQr,
   },
 }))
 vi.mock('@/lib/session', () => ({
@@ -20,7 +23,7 @@ vi.mock('@/lib/session', () => ({
   verifySessionToken: async (token: string) => token === 'staff-session',
 }))
 
-import { GET } from '@/app/api/questionnaires/checkin/route'
+import { GET, POST } from '@/app/api/questionnaires/checkin/route'
 import { RateLimitedError } from '../withRetry'
 
 const qrToken = 'fresh-questionnaire-qr-token-1234567890'
@@ -49,6 +52,7 @@ beforeEach(() => {
     token === qrToken ? [memory.questionnaire] : [],
   )
   memory.getReservations.mockReset().mockImplementation(async () => [memory.reservation])
+  memory.consumeCheckinQr.mockReset()
 })
 
 afterEach(() => {
@@ -101,6 +105,22 @@ it('rejects QR codes for reservations outside the current Japan date', async () 
 
   expect(response.status).toBe(409)
   expect(await response.json()).toMatchObject({ error: expect.stringContaining('本日の予約') })
+})
+
+it.each(['replaced', 'cancelled'] as const)('rejects a %s questionnaire from the locked adapter lookup', async (participantStatus) => {
+  memory.consumeCheckinQr.mockImplementation(async (_token: string, decide: CheckinQrDecision) =>
+    decide({ ...memory.questionnaire, participantStatus }, memory.reservation),
+  )
+
+  const response = await POST(new NextRequest('http://localhost/api/questionnaires/checkin', {
+    method: 'POST',
+    headers: { cookie: 'odp_session=staff-session' },
+    body: JSON.stringify({ token: qrToken }),
+  }))
+
+  expect(response.status).toBe(409)
+  expect(memory.consumeCheckinQr).toHaveBeenCalledWith(qrToken, expect.any(Function))
+  expect(memory.searchQuestionnaires).not.toHaveBeenCalled()
 })
 
 it('returns a retryable response when the latest lookup is rate limited', async () => {
