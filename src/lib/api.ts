@@ -460,6 +460,7 @@ export async function addRoster(data: {
   questionnaireId: string
   qrToken?: string
   method: RosterEntry['checkInMethod']
+  source?: 'handoff'
 }) {
   const r = await fetch('/api/roster', {
     method: 'POST',

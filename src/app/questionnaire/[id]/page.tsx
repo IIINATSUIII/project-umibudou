@@ -178,7 +178,7 @@ export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
   const [step, setStep] = useState<Step>('intro')
   const [form, setForm] = useState(BLANK)
-  const { input: lookupPostalAddress, cancel: cancelPostalLookup } = usePostalAddress((update) =>
+  const { input: lookupPostalAddress, cancel: cancelPostalLookup, addressLookupFailed } = usePostalAddress((update) =>
     setForm((f) => ({ ...f, address: update(f.address ?? '', f.postalCode ?? '') })),
   )
   const [qId, setQId] = useState('')
@@ -1059,11 +1059,12 @@ export default function QuestionnairePage() {
                 value={form.postalCode ?? ''}
                 onChange={(e) => {
                   set('postalCode', e.target.value)
-                  void lookupPostalAddress(e.target.value)
+                  lookupPostalAddress(e.target.value)
                 }}
                 className={inp}
               />
               <p className="mt-1 text-xs text-gray-500">7桁を入力すると住所が自動で入ります。番地以降は続けて入力してください。</p>
+              {addressLookupFailed && <p role="status" className="mt-1 text-xs text-amber-900">住所を自動入力できませんでした。住所を手入力してください。</p>}
             </F>
             <F label="住所 *" id="address" error={errors.address}>
               <input
@@ -1073,7 +1074,10 @@ export default function QuestionnairePage() {
                 type="text"
                 autoComplete="street-address"
                 value={form.address ?? ''}
-                onChange={(e) => set('address', e.target.value)}
+                onChange={(e) => {
+                  cancelPostalLookup()
+                  set('address', e.target.value)
+                }}
                 className={inp}
               />
             </F>

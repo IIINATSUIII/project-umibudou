@@ -15,7 +15,7 @@ import { matchesQuestionnaire, nextCustomerId, nextQuestionnaireId } from './que
 import { matchesCustomer } from './customerSearch'
 import { normalizeReservationInput, normalizeReservationPatch } from './reservationNormalization'
 import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDate } from './reservationQuestionnaireToken'
-import { isQuestionnaireReservationAllowed } from './reservationStatus'
+import { isConfirmedReservationStatus, isQuestionnaireReservationAllowed } from './reservationStatus'
 import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
 import { getQrError } from './questionnaireToken'
 import { query, withTransaction } from './db'
@@ -54,6 +54,7 @@ import type {
   QuestionnaireResolutionResult,
   RosterCheckinDecision,
   RosterCheckinResult,
+  RosterWriteOptions,
   StaffQuestionnaireSubmission,
 } from './dataStore'
 
@@ -1056,13 +1057,59 @@ async function insertRoster(client: PoolClient, data: RosterEntry): Promise<Rost
   return mapRosterEntry(existing.rows[0])
 }
 
-export async function addRoster(data: RosterEntry): Promise<RosterEntry> {
-  return withTransaction((client) => insertRoster(client, data))
+async function assertHandoffRosterEntry(
+  client: PoolClient,
+  data: RosterEntry,
+  questionnaire: QuestionnaireData,
+  reservation: Reservation,
+): Promise<void> {
+  if (
+    !isActiveParticipantQuestionnaire(questionnaire) ||
+    questionnaire.reservationId !== data.reservationId ||
+    questionnaire.checkinHoldReason?.trim() ||
+    !questionnaire.agreeRisk || !questionnaire.agreeMedical ||
+    (hasConfirmedCustomer(questionnaire) ? questionnaire.customerId ?? '' : '') !== data.customerId
+  ) {
+    throw new DataStoreError('checkin_questionnaire_changed')
+  }
+  if (!isConfirmedReservationStatus(reservation.status) || reservation.diveDate !== data.diveDate) {
+    throw new DataStoreError('reservation_not_confirmed')
+  }
+  if (data.customerId) {
+    // 顧客統合は顧客行を先にロックする。外部キー検証で相互待ちになる前に受付を中断する。
+    try {
+      const { rowCount } = await client.query(
+        'SELECT id FROM customers WHERE id = $1 FOR KEY SHARE NOWAIT',
+        [data.customerId],
+      )
+      if (!rowCount) throw new DataStoreError('checkin_questionnaire_changed')
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '55P03') {
+        throw new DataStoreError('checkin_questionnaire_changed')
+      }
+      throw error
+    }
+  }
+}
+
+export async function addRoster(
+  data: RosterEntry,
+  { requireConfirmedReservation = false }: RosterWriteOptions = {},
+): Promise<RosterEntry> {
+  return withDeadlockRetry(async (client) => {
+    if (requireConfirmedReservation) {
+      const locked = await lockQuestionnaireReservation(client, data.questionnaireId)
+      if (!locked) throw new DataStoreError('checkin_questionnaire_changed')
+      await assertHandoffRosterEntry(client, data, locked.questionnaire, locked.reservation)
+    }
+    return insertRoster(client, data)
+  })
 }
 
 export async function checkInRoster(
   questionnaireId: string,
   decide: RosterCheckinDecision,
+  { requireConfirmedReservation = false }: RosterWriteOptions = {},
 ): Promise<RosterCheckinResult> {
   return withDeadlockRetry(async (client) => {
     const locked = await lockQuestionnaireReservation(client, questionnaireId)
@@ -1072,6 +1119,9 @@ export async function checkInRoster(
     const existing = result.rows[0] ? mapRosterEntry(result.rows[0]) : undefined
     const decision = decide(questionnaire, reservation, existing)
     if ('error' in decision) return decision
+    if (!existing && requireConfirmedReservation) {
+      await assertHandoffRosterEntry(client, decision.entry, questionnaire, reservation)
+    }
     const entry = existing ?? await insertRoster(client, decision.entry)
     if (!questionnaire.qrUsed) {
       await updateEntity(client, 'questionnaires', 'questionnaire', questionnaireId, {

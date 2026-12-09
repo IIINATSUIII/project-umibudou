@@ -57,31 +57,44 @@ export function createAddressAutofill(
   applyAddress: (update: (address: string, postalCode: string) => string) => void,
   lookup: (digits: string, signal?: AbortSignal) => Promise<string> = lookupAddress,
 ) {
-  let lastFilled = ''
+  // React の再評価で直前より古い住所が戻る場合も、入力元の郵便番号を照合する。
+  const autofilledAddresses = new Map<string, string>()
   let request: AbortController | null = null
   return {
-    async input(postalCode: string): Promise<void> {
-      // 入力が変わったら、前の検索の結果は使わない
+    async input(postalCode: string): Promise<'unavailable' | undefined> {
+      // 入力が変わったら、前の検索とフォームに適用待ちの更新を取り消す。
       request?.abort()
-      const digits = postalCodeDigits(postalCode)
-      if (!digits) return
       const controller = new AbortController()
       request = controller
+
+      const digits = postalCodeDigits(postalCode)
+      function isCurrent(currentPostalCode: string) {
+        return !controller.signal.aborted && postalCodeDigits(currentPostalCode) === digits
+      }
+
+      if (autofilledAddresses.size > 0) {
+        applyAddress((current, currentPostalCode) => {
+          if (!isCurrent(currentPostalCode)) return current
+          const sourceDigits = autofilledAddresses.get(current)
+          return sourceDigits && sourceDigits !== digits ? '' : current
+        })
+      }
+      if (!digits) return
+
       const found = await lookup(digits, controller.signal)
-      if (!found || controller.signal.aborted) return
-      // React は更新の関数を2回呼ぶことがあるので、判定には呼び出し前の値を使う
-      const previous = lastFilled
+      if (controller.signal.aborted) return
+      if (!found) return 'unavailable'
       applyAddress((current, currentPostalCode) => {
-        if (controller.signal.aborted || postalCodeDigits(currentPostalCode) !== digits) return current
-        if (current.trim() !== '' && current !== previous) return current
-        lastFilled = found
+        if (!isCurrent(currentPostalCode)) return current
+        if (current.trim() !== '' && !autofilledAddresses.has(current)) return current
+        autofilledAddresses.set(found, digits)
         return found
       })
     },
     cancel(): void {
       request?.abort()
       request = null
-      lastFilled = ''
+      autofilledAddresses.clear()
     },
   }
 }

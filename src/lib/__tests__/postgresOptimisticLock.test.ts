@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RosterEntry } from '@/types'
 
 const state = vi.hoisted(() => ({
   reservation: {} as Record<string, unknown>,
@@ -6,6 +7,11 @@ const state = vi.hoisted(() => ({
   rowLockQueue: Promise.resolve() as Promise<void>,
   updatedTables: [] as string[],
   outboxQueries: 0,
+  rosterInserts: 0,
+  handoffLocks: [] as string[],
+  questionnaireActive: true,
+  questionnaireCustomerId: '',
+  customerLocked: false,
 }))
 
 vi.mock('../db', () => ({
@@ -15,11 +21,30 @@ vi.mock('../db', () => ({
     try {
       const client = {
         query: async (sql: string, values: unknown[] = []) => {
-          if (sql.startsWith('SELECT * FROM reservations WHERE id = $1 FOR UPDATE')) {
+          if (sql === 'SELECT * FROM questionnaires WHERE id = $1' ||
+              sql === 'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE') {
+            if (sql.endsWith('FOR UPDATE')) state.handoffLocks.push('questionnaire')
+            return { rows: [{
+              id: 'Q-1', reservation_id: 'R-1', agree_risk: true, agree_medical: true,
+              customer_id: state.questionnaireCustomerId,
+              participant_status: state.questionnaireActive ? 'active' : 'cancelled',
+            }] }
+          }
+          if (sql === 'SELECT * FROM reservations WHERE id = $1 FOR UPDATE' ||
+              sql === 'SELECT * FROM reservations WHERE id = $1 FOR NO KEY UPDATE') {
+            if (sql.endsWith('FOR NO KEY UPDATE')) state.handoffLocks.push('reservation')
             const previous = state.rowLockQueue
             state.rowLockQueue = new Promise<void>((resolve) => { releaseRowLock = resolve })
             await previous
             return { rows: [{ ...state.reservation }], rowCount: 1 }
+          }
+          if (sql === 'SELECT id FROM customers WHERE id = $1 FOR KEY SHARE NOWAIT') {
+            if (state.customerLocked) throw Object.assign(new Error('Row lock unavailable'), { code: '55P03' })
+            return { rows: [{ id: values[0] }], rowCount: 1 }
+          }
+          if (sql.startsWith('INSERT INTO roster_entries')) {
+            state.rosterInserts += 1
+            return { rows: [{ id: values[0], reservation_id: values[2], questionnaire_id: values[3] }], rowCount: 1 }
           }
           if (sql.startsWith('SELECT customers.*')) {
             if (!sql.includes('FOR UPDATE')) throw new Error('Customer update must lock its row')
@@ -54,7 +79,7 @@ vi.mock('../db', () => ({
   },
 }))
 
-import { updateCustomer, updateReservation } from '../postgresStore'
+import { addRoster, updateCustomer, updateReservation } from '../postgresStore'
 import { DataStoreConflictError } from '../dataStoreErrors'
 
 const previousVersion = '2026-10-01T00:00:00.000Z'
@@ -65,12 +90,41 @@ beforeEach(() => {
   state.rowLockQueue = Promise.resolve()
   state.updatedTables = []
   state.outboxQueries = 0
+  state.rosterInserts = 0
+  state.handoffLocks = []
+  state.questionnaireActive = true
+  state.questionnaireCustomerId = ''
+  state.customerLocked = false
   vi.stubEnv('SHEETS_SYNC_ENABLED', 'false')
 })
 
 afterEach(() => vi.unstubAllEnvs())
 
 describe('PostgreSQL version checks under a row lock', () => {
+  it('rechecks confirmation after a concurrent reservation update before inserting a handoff roster entry', async () => {
+    state.reservation.status = 'STS-03'
+    const entry = { id: 'L-1', reservationId: 'R-1', questionnaireId: 'Q-1', diveDate: '2026-10-20', customerId: '' } as RosterEntry
+
+    const results = await Promise.allSettled([
+      updateReservation('R-1', { status: 'STS-02' }),
+      addRoster(entry, { requireConfirmedReservation: true }),
+    ])
+    expect(results[0].status).toBe('fulfilled')
+    expect(results[1]).toMatchObject({ status: 'rejected', reason: { code: 'reservation_not_confirmed' } })
+    expect(state.rosterInserts).toBe(0)
+
+    await updateReservation('R-1', { status: 'STS-03' })
+    await expect(addRoster(entry, { requireConfirmedReservation: true })).resolves.toMatchObject({ id: 'L-1' })
+    expect(state.rosterInserts).toBe(1)
+    expect(state.handoffLocks).toEqual(['reservation', 'questionnaire', 'reservation', 'questionnaire'])
+
+    state.questionnaireActive = false
+    state.handoffLocks = []
+    await expect(addRoster(entry, { requireConfirmedReservation: true })).rejects.toMatchObject({ code: 'checkin_questionnaire_changed' })
+    expect(state.handoffLocks).toEqual(['reservation', 'questionnaire'])
+    expect(state.rosterInserts).toBe(1)
+  })
+
   it('queues Sheets updates only when sync is enabled', async () => {
     await updateReservation('R-1', { status: 'STS-02' })
     expect(state.outboxQueries).toBe(0)
@@ -78,6 +132,20 @@ describe('PostgreSQL version checks under a row lock', () => {
     vi.stubEnv('SHEETS_SYNC_ENABLED', 'true')
     await updateReservation('R-1', { status: 'STS-03' })
     expect(state.outboxQueries).toBe(1)
+  })
+
+  it('returns a retryable conflict when a merge locks the handoff customer', async () => {
+    state.reservation.status = 'STS-03'
+    state.questionnaireCustomerId = 'C-1'
+    state.customerLocked = true
+    const entry = { id: 'L-1', reservationId: 'R-1', questionnaireId: 'Q-1', diveDate: '2026-10-20', customerId: 'C-1' } as RosterEntry
+
+    await expect(addRoster(entry, { requireConfirmedReservation: true })).rejects.toMatchObject({ code: 'checkin_questionnaire_changed' })
+    expect(state.rosterInserts).toBe(0)
+
+    state.customerLocked = false
+    await expect(addRoster(entry, { requireConfirmedReservation: true })).resolves.toMatchObject({ id: 'L-1' })
+    expect(state.rosterInserts).toBe(1)
   })
 
   it('allows only one concurrent reservation update using the same expected version', async () => {

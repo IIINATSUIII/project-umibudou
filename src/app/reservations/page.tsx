@@ -208,9 +208,9 @@ function ReservationsContent() {
     return questionnaires.find((q) => q.reservationId === reservationId)?.id
   }
 
-  const filtered = reservations
+  const reservationsForDate = dateFilter ? reservations.filter((r) => r.diveDate === dateFilter) : reservations
+  const filtered = reservationsForDate
     .filter((r) =>
-      (!dateFilter || r.diveDate === dateFilter) &&
       reservationMatchesCategory(r, category) &&
       (!onlyDuplicates || duplicateCandidates.has(r.id)) &&
       (!onlyFollowUpContacts || needsShopContactFollowUp(r)) &&
@@ -220,7 +220,8 @@ function ReservationsContent() {
       TIME_SLOT_ORDER[a.timeSlot] - TIME_SLOT_ORDER[b.timeSlot] ||
       (a.time ?? '').localeCompare(b.time ?? ''))
 
-  const cancelRequestCount = reservations.filter((r) => reservationMatchesCategory(r, 'cancelRequest')).length
+  const pendingReservationCount = reservationsForDate.filter((r) => reservationMatchesCategory(r, 'progress')).length
+  const cancelRequestCount = reservationsForDate.filter((r) => reservationMatchesCategory(r, 'cancelRequest')).length
 
   async function handleSaveContactLog(reservation: Reservation) {
     setContactSaving(true)
@@ -375,7 +376,7 @@ function ReservationsContent() {
 
       <div role="group" aria-label="予約ステータスで絞り込み" className="flex flex-wrap gap-x-4 border-b border-slate-200">
         {([['all', 'すべて'], ['confirmed', '承認済み（確定）'],
-          ['progress', '進行中（受付・確認中）'], ['before', 'キャンセル／却下（確定前）'],
+          ['progress', `進行中（受付・確認中 ${pendingReservationCount}件）`], ['before', 'キャンセル／却下（確定前）'],
           ['after', '承認後キャンセル'], ['cancelRequest', `キャンセル申請（対応待ち ${cancelRequestCount}件）`]] as const).map(([value, label]) => (
           <button
             key={value}
@@ -389,7 +390,7 @@ function ReservationsContent() {
             {label}
           </button>
         ))}
-        {duplicateCandidates.size > 0 && (
+        {(duplicateCandidates.size > 0 || onlyDuplicates) && (
           <button
             type="button"
             aria-pressed={onlyDuplicates}
@@ -401,7 +402,7 @@ function ReservationsContent() {
             重複候補あり（{duplicateCandidates.size}件）
           </button>
         )}
-        {followUpContactCount > 0 && (
+        {(followUpContactCount > 0 || onlyFollowUpContacts) && (
           <button
             type="button"
             aria-pressed={onlyFollowUpContacts}

@@ -65,12 +65,12 @@ async function writeLegacy(rows: CheckinHandoff[], previousCount: number) {
   await fs.rename(temporary, file())
 }
 
-export async function listCheckinHandoffs(): Promise<CheckinHandoff[]> {
+export async function listCheckinHandoffs({ allowStaleOnRateLimit }: { allowStaleOnRateLimit?: boolean } = {}): Promise<CheckinHandoff[]> {
   if (process.env.DATA_STORE === 'postgres') {
     const result = await query('SELECT id, questionnaire_id AS "questionnaireId", created_at AS "createdAt", expires_at AS "expiresAt" FROM checkin_handoffs WHERE expires_at > now() ORDER BY created_at')
     return result.rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString(), expiresAt: new Date(row.expiresAt).toISOString() })) as CheckinHandoff[]
   }
-  return live(await (isSheetsStore() ? cachedRead('CHECKIN_HANDOFFS', readLegacy) : readLegacy()))
+  return live(await (isSheetsStore() ? cachedRead('CHECKIN_HANDOFFS', readLegacy, { allowStaleOnRateLimit }) : readLegacy()))
 }
 
 export async function enqueueCheckinHandoff(questionnaireId: string, expiresAt: string): Promise<void> {

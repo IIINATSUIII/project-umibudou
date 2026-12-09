@@ -55,11 +55,11 @@ import { profileChangeNote } from '@/lib/customerMatching'
 
 const qrToken = 'independent-reception-qr-token'
 
-function request(method: 'QR読取' | '手動照合' = 'QR読取') {
+function request(method: 'QR読取' | '手動照合' = 'QR読取', source?: 'handoff') {
   return new NextRequest('http://localhost/api/roster', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ questionnaireId: 'Q-1', qrToken, method }),
+    body: JSON.stringify({ questionnaireId: 'Q-1', qrToken, method, source }),
   })
 }
 
@@ -164,6 +164,25 @@ it('rejects a QR token that does not match the questionnaire', async () => {
   expect(response.status).toBe(400)
   expect(memory.roster).toHaveLength(0)
   expect(memory.addRoster).not.toHaveBeenCalled()
+})
+
+it('rechecks the current reservation status before saving a used QR from the handoff inbox', async () => {
+  memory.questionnaires[0].qrUsed = true
+  memory.reservations[0].status = 'STS-02'
+
+  const response = await POST(request('手動照合', 'handoff'))
+  expect(response.status).toBe(409)
+  expect(memory.addRoster).not.toHaveBeenCalled()
+
+  memory.reservations[0].status = 'STS-03'
+  expect((await POST(request('手動照合', 'handoff'))).status).toBe(200)
+  expect(memory.roster).toHaveLength(1)
+})
+
+it('keeps the existing rules for a manual check-in outside the handoff inbox', async () => {
+  memory.reservations[0].status = 'STS-02'
+  expect((await POST(request('手動照合'))).status).toBe(200)
+  expect(memory.roster).toHaveLength(1)
 })
 
 describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）', () => {

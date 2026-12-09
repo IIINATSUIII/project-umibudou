@@ -9,24 +9,24 @@ import { cachedRead } from './readCache'
 import type { Customer, QuestionnaireData, Reservation, RosterEntry } from '@/types'
 
 /** fresh: 競合後の再読込・QR照合の事前ロードなど、キャッシュを使わず最新を読む */
-export type ListReadOptions = { fresh?: boolean }
+export type ListReadOptions = { fresh?: boolean; allowStaleOnRateLimit?: boolean }
 
-export function getReservationsForList({ fresh = false }: ListReadOptions = {}): Promise<Reservation[]> {
+export function getReservationsForList({ fresh = false, allowStaleOnRateLimit }: ListReadOptions = {}): Promise<Reservation[]> {
   return USES_SHEETS_STORE
-    ? cachedRead('RESERVATIONS', () => store.getReservations(), { force: fresh })
+    ? cachedRead('RESERVATIONS', () => store.getReservations(), { force: fresh, allowStaleOnRateLimit })
     : store.getReservations()
 }
 
-export function getQuestionnairesForList({ fresh = false }: ListReadOptions = {}): Promise<QuestionnaireData[]> {
+export function getQuestionnairesForList({ fresh = false, allowStaleOnRateLimit }: ListReadOptions = {}): Promise<QuestionnaireData[]> {
   return USES_SHEETS_STORE
-    ? cachedRead('QUESTIONNAIRES', () => store.getQuestionnaires(), { force: fresh })
+    ? cachedRead('QUESTIONNAIRES', () => store.getQuestionnaires(), { force: fresh, allowStaleOnRateLimit })
     : store.getQuestionnaires()
 }
 
 /** 名簿（予約一覧の受付人数・受付画面の来店履歴で使う。Issue #96） */
-export function getRosterForList({ fresh = false }: ListReadOptions = {}): Promise<RosterEntry[]> {
+export function getRosterForList({ fresh = false, allowStaleOnRateLimit }: ListReadOptions = {}): Promise<RosterEntry[]> {
   return USES_SHEETS_STORE
-    ? cachedRead('ROSTER', () => store.getRoster(), { force: fresh })
+    ? cachedRead('ROSTER', () => store.getRoster(), { force: fresh, allowStaleOnRateLimit })
     : store.getRoster()
 }
 

@@ -72,6 +72,17 @@ describe('visibleNavItems / canCreateReservation', () => {
 })
 
 describe('メニューの表示（Navigation・AppShell）', () => {
+  it('AppShell：受付待ちの人数は問診を閲覧できる役職の両メニューに表示する', () => {
+    auth.user = userWith(['questionnaires.read'])
+    const readable = renderToStaticMarkup(<AppShell checkinCount={3}>本文</AppShell>)
+    expect(readable.match(/受付待ち 3人/g)).toHaveLength(2)
+
+    auth.user = userWith(['roster.write'])
+    const unreadable = renderToStaticMarkup(<AppShell checkinCount={3}>本文</AppShell>)
+    expect(unreadable).toContain('href="/questionnaire/scan"')
+    expect(unreadable).not.toContain('受付待ち 3人')
+  })
+
   it.each([
     ['Navigation', () => <Navigation />],
     ['AppShell', () => <AppShell title="テスト">本文</AppShell>],

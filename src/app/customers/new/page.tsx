@@ -82,7 +82,7 @@ function NewCustomerForm() {
   const [saving, setSaving] = useState(false)
   /** 同一人物の可能性がある既存顧客（サーバーの照合結果） */
   const [duplicates, setDuplicates] = useState<DuplicateCustomerCandidate[] | null>(null)
-  const { input: lookupPostalAddress } = usePostalAddress((update) => {
+  const { input: lookupPostalAddress, cancel: cancelPostalLookup, addressLookupFailed } = usePostalAddress((update) => {
     setForm((prev) => ({ ...prev, address: update(prev.address, prev.postalCode) }))
     setDuplicates(null)
   })
@@ -226,11 +226,20 @@ function NewCustomerForm() {
             </Field>
             <div className="grid grid-cols-3 gap-3">
               <Field id="customer-postalCode" label="郵便番号" error={fieldErrors.postalCode}>
-                <input {...inputProps('postalCode')} onChange={(e) => { update('postalCode', e.target.value); void lookupPostalAddress(e.target.value) }} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
+                <input {...inputProps('postalCode')} onChange={(e) => { update('postalCode', e.target.value); lookupPostalAddress(e.target.value) }} inputMode="numeric" placeholder="900-0000" autoComplete="postal-code" />
+                {addressLookupFailed && <p role="status" className="mt-1 text-xs text-amber-900">住所を自動入力できませんでした。住所を手入力してください。</p>}
               </Field>
               <div className="col-span-2">
                 <Field id="customer-address" label="住所" error={fieldErrors.address}>
-                  <input {...inputProps('address')} onChange={(e) => update('address', e.target.value)} placeholder="沖縄県那覇市…" autoComplete="street-address" />
+                  <input
+                    {...inputProps('address')}
+                    onChange={(e) => {
+                      cancelPostalLookup()
+                      update('address', e.target.value)
+                    }}
+                    placeholder="沖縄県那覇市…"
+                    autoComplete="street-address"
+                  />
                 </Field>
               </div>
             </div>

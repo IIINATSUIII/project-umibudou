@@ -98,6 +98,26 @@ describe('createAddressAutofill', () => {
     expect(state.address).toBe('')
   })
 
+  it('番号を訂正して検索できないときは前の自動入力住所を残さない', async () => {
+    const { state, input } = field()
+    await input('9000006')
+    const correction = input('0000000')
+    expect(state.address).toBe('')
+    expect(await correction).toBe('unavailable')
+    expect(state.address).toBe('')
+  })
+
+  it('番号の表記変更と検索失敗で手入力住所は消えない', async () => {
+    const { state, input } = field()
+    await input('9000006')
+    const formatting = input('〒９００－０００６')
+    expect(state.address).toBe('沖縄県那覇市おもろまち')
+    await formatting
+    state.address += '1-1-1'
+    await input('0000000')
+    expect(state.address).toBe('沖縄県那覇市おもろまち1-1-1')
+  })
+
   it('入力し直した場合は、後から届いた古い結果を使わない', async () => {
     let finishOld!: (address: string) => void
     const { state, input } = field('', (digits) =>
@@ -123,5 +143,65 @@ describe('createAddressAutofill', () => {
     await autofill.input('9000006')
     autofill.cancel()
     expect(update('', '900-0006')).toBe('')
+  })
+
+  it('フォームを入れ替えた後は適用待ちの旧自動住所クリアも破棄する', async () => {
+    const updates: Array<(address: string, postalCode: string) => string> = []
+    const autofill = createAddressAutofill((update) => { updates.push(update) }, lookup)
+    await autofill.input('9000006')
+    const savedAddress = updates[0]('', '900-0006')
+
+    expect(await autofill.input('0000000')).toBe('unavailable')
+    expect(updates).toHaveLength(2)
+    autofill.cancel()
+
+    expect(updates[1](savedAddress, '0000000')).toBe(savedAddress)
+  })
+
+  it('入力を続けて訂正したときは再評価でも旧自動入力住所を残さない', async () => {
+    const updates: Array<(address: string, postalCode: string) => string> = []
+    const autofill = createAddressAutofill((update) => { updates.push(update) }, lookup)
+    await autofill.input('9000006')
+    const previousAddress = updates[0]('', '9000006')
+
+    await autofill.input('0000000')
+    // 先にフォーム更新が評価され、その後の入力で古い更新が再評価される。
+    expect(updates[1](previousAddress, '0000000')).toBe('')
+    await autofill.input('0000001')
+    expect(updates).toHaveLength(3)
+    const restoredAddress = updates[1](previousAddress, '0000000')
+    expect(restoredAddress).toBe(previousAddress)
+    expect(updates[2](restoredAddress, '0000001')).toBe('')
+  })
+
+  it('後続の検索結果を評価してから再評価しても、その前の自動入力住所を残さない', async () => {
+    const updates: Array<(address: string, postalCode: string) => string> = []
+    const autofill = createAddressAutofill((update) => { updates.push(update) }, lookup)
+    await autofill.input('9000006')
+    const previousAddress = updates[0]('', '9000006')
+
+    await autofill.input('9012100')
+    const eagerlyCleared = updates[1](previousAddress, '9012100')
+    expect(updates[2](eagerlyCleared, '9012100')).toBe('沖縄県浦添市')
+
+    await autofill.input('0000000')
+    // 途中の検索が中断されて更新を再評価すると、最初の住所が現在値に戻る。
+    const restoredAddress = updates[2](updates[1](previousAddress, '9012100'), '9012100')
+    expect(restoredAddress).toBe(previousAddress)
+    expect(updates[3](restoredAddress, '0000000')).toBe('')
+  })
+
+  it('編集のキャンセル後は処理中の検索を破棄し、保存済み住所を保持する', async () => {
+    let finish!: (address: string) => void
+    const { state, input, cancel } = field('', (digits) =>
+      digits === '9000006' ? new Promise((resolve) => { finish = resolve }) : lookup(digits))
+    const discarded = input('9000006')
+    cancel()
+    finish('沖縄県那覇市おもろまち')
+    expect(await discarded).toBeUndefined()
+    expect(state.address).toBe('')
+    state.address = '沖縄県那覇市おもろまち'
+    await input('9012100')
+    expect(state.address).toBe('沖縄県那覇市おもろまち')
   })
 })

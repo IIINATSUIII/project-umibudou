@@ -14,8 +14,8 @@ export const POLL_MAX_INTERVAL_MS = 5 * 60_000
 /** フォーカス復帰が連続しても、この間隔以内なら取得し直さない */
 const RESUME_MIN_GAP_MS = 5_000
 
-export function nextPollDelay(consecutiveFailures: number): number {
-  return Math.min(POLL_INTERVAL_MS * 2 ** consecutiveFailures, POLL_MAX_INTERVAL_MS)
+export function nextPollDelay(consecutiveFailures: number, intervalMs = POLL_INTERVAL_MS): number {
+  return Math.min(intervalMs * 2 ** consecutiveFailures, POLL_MAX_INTERVAL_MS)
 }
 
 export function usePolling(load: () => Promise<void>, enabled: boolean): void {

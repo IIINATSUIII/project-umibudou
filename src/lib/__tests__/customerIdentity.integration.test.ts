@@ -237,7 +237,11 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
           ? { replacementToken, replacementTokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString() }
           : {}),
       })
-    const checkIn = (questionnaireId: string, checkInMethod: RosterEntry['checkInMethod'] = '手動照合') =>
+    const checkIn = (
+      questionnaireId: string,
+      checkInMethod: RosterEntry['checkInMethod'] = '手動照合',
+      requireConfirmedReservation = false,
+    ) =>
       checkInRoster(questionnaireId, (questionnaire, reservation, existing) => {
         if (!questionnaire || !reservation || !isActiveParticipantQuestionnaire(questionnaire)) {
           return { error: '枠外の参加者は受付できません' }
@@ -250,7 +254,21 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
             emergencyPhone: '', course: '', staffName: '', checkedInAt: new Date().toISOString(), checkInMethod,
           },
         }
-      })
+      }, { requireConfirmedReservation })
+
+    it('受付待ちからの原子的な名簿追加は予約の確定状態を再確認する', async () => {
+      const { questionnaire } = await submit()
+      await query("UPDATE reservations SET status = 'STS-02' WHERE id = $1", [questionnaire.reservationId])
+
+      await expect(checkIn(questionnaire.id, '手動照合', true))
+        .rejects.toEqual(new DataStoreError('reservation_not_confirmed'))
+      expect(await getRoster()).toEqual([])
+      expect((await getQuestionnaires())[0].qrUsed).toBe(false)
+
+      await query("UPDATE reservations SET status = 'STS-03' WHERE id = $1", [questionnaire.reservationId])
+      await expect(checkIn(questionnaire.id, '手動照合', true)).resolves.toMatchObject({ ok: true })
+      expect(await getRoster()).toHaveLength(1)
+    })
 
     const decideQr: CheckinQrDecision = (questionnaire, reservation) => {
       if (!questionnaire || !reservation) return { error: '受付QRが見つかりません', status: 404 }

@@ -83,6 +83,8 @@ export type CheckinQrDecision = (
   reservation: Reservation | undefined,
 ) => CheckinQrResult
 
+export type RosterWriteOptions = { requireConfirmedReservation?: boolean }
+
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
   addReservation(data: ReservationInput): Promise<Reservation>
@@ -128,9 +130,9 @@ export interface DataStore {
     },
   ): Promise<T>
   getRoster(): Promise<RosterEntry[]>
-  addRoster(data: RosterEntry): Promise<void | RosterEntry>
+  addRoster(data: RosterEntry, options?: RosterWriteOptions): Promise<void | RosterEntry>
   /** 予約・問診の最新状態を確認し、名簿とQRの使用状態を同時に更新する（PostgreSQL）。 */
-  checkInRoster?(questionnaireId: string, decide: RosterCheckinDecision): Promise<RosterCheckinResult>
+  checkInRoster?(questionnaireId: string, decide: RosterCheckinDecision, options?: RosterWriteOptions): Promise<RosterCheckinResult>
   /** 予約と問診の最新状態をロック内で確認し、QRだけを使用済みにする（PostgreSQL）。 */
   consumeCheckinQr?(token: string, decide: CheckinQrDecision): Promise<CheckinQrResult>
   /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */

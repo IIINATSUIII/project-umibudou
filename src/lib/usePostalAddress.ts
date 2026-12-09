@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createAddressAutofill } from './postalAddress'
 
 /**
@@ -9,6 +9,26 @@ import { createAddressAutofill } from './postalAddress'
  */
 export function usePostalAddress(applyAddress: Parameters<typeof createAddressAutofill>[0]) {
   const [autofill] = useState(() => createAddressAutofill(applyAddress))
-  useEffect(() => () => autofill.cancel(), [autofill])
-  return autofill
+  const [addressLookupFailed, setAddressLookupFailed] = useState(false)
+  const lookupVersion = useRef(0)
+  useEffect(() => () => {
+    lookupVersion.current += 1
+    autofill.cancel()
+  }, [autofill])
+
+  const input = useCallback((postalCode: string) => {
+    const version = ++lookupVersion.current
+    setAddressLookupFailed(false)
+    void autofill.input(postalCode).then((result) => {
+      if (version === lookupVersion.current && result === 'unavailable') setAddressLookupFailed(true)
+    })
+  }, [autofill])
+
+  const cancel = useCallback(() => {
+    lookupVersion.current += 1
+    autofill.cancel()
+    setAddressLookupFailed(false)
+  }, [autofill])
+
+  return { input, cancel, addressLookupFailed }
 }
