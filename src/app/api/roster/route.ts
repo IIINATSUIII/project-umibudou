@@ -4,7 +4,8 @@ import { store, USE_POSTGRES } from '@/lib/dataStore'
 import { DataStoreError } from '@/lib/dataStoreErrors'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { withStoreWriteLock } from '@/lib/storeLock'
-import { getRosterForList } from '@/lib/listReads'
+import { getCustomersForList, getQuestionnairesForList, getRosterForList } from '@/lib/listReads'
+import { attachDiveLevelToRoster } from '@/lib/diveLevel'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
@@ -39,7 +40,12 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response
 
   // 予約一覧が30秒ごとに読むため、Sheetsでは短期キャッシュを通す（書込で無効化される）
-  return staffJson(await getRosterForList())
+  const [roster, questionnaires, customers] = await Promise.all([
+    getRosterForList(),
+    getQuestionnairesForList(),
+    getCustomersForList(),
+  ])
+  return staffJson(attachDiveLevelToRoster(roster, questionnaires, customers))
 }
 
 /** POST /api/roster — 問診・予約・顧客を名簿へ追加（スタッフ専用） */
