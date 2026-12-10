@@ -25,6 +25,7 @@ import {
 } from '@/lib/questionnaireList'
 import type { CheckinFilter, HealthCheckFilter, IdentityFilter, QuestionnaireListFilter, QuestionnairePeriod } from '@/lib/questionnaireList'
 import type { QuestionnaireListItem } from '@/types'
+import { isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 
 /** 一度に表示する件数。残りは「さらに表示」で追加する */
 const PAGE_SIZE = 50
@@ -294,6 +295,12 @@ function QuestionnaireRow({ item }: { item: QuestionnaireListItem }) {
           {item.healthAlertCount > 0 && (
             <Badge tone={item.doctorClearance === '持参あり' ? 'green' : 'gray'}>
               許可書：{item.doctorClearance || '未確認'}
+            </Badge>
+          )}
+          {item.isMinor && (
+            <Badge tone={isGuardianConsentConfirmed(item.guardianConsentStatus) ? 'green' : 'amber'}>
+              未成年{item.ageAtDive !== null && item.ageAtDive !== undefined ? `（${item.ageAtDive}歳）` : ''}・保護者同意：
+              {item.guardianConsentStatus || '未確認'}
             </Badge>
           )}
           <Badge tone={item.qrUsed ? 'green' : 'gray'}>{item.qrUsed ? '受付済' : '未受付'}</Badge>

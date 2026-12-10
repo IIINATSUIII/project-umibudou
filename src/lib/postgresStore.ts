@@ -89,7 +89,7 @@ export const QUESTIONNAIRE_FIELDS: (keyof QuestionnaireData)[] = [
   'doctorDivingPermit', 'staffReviewStatus', 'staffReviewNotes',
   'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
   'replacementToken', 'replacementTokenExpiresAt', 'replacementUsedByQuestionnaireId',
-  'checkinHoldReason', 'checkinHeldAt',
+  'checkinHoldReason', 'checkinHeldAt', 'guardianConsentStatus',
 ]
 
 export const CUSTOMER_FIELDS: (keyof Customer)[] = [
@@ -367,6 +367,7 @@ function mapQuestionnaire(row: Row): QuestionnaireData {
     replacementUsedByQuestionnaireId: optionalString(row, 'replacement_used_by_questionnaire_id'),
     checkinHoldReason: optionalString(row, 'checkin_hold_reason'),
     checkinHeldAt: dateTimeString(row, 'checkin_held_at'),
+    guardianConsentStatus: optionalString(row, 'guardian_consent_status') as QuestionnaireData['guardianConsentStatus'],
   }
 }
 

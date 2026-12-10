@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Navigation from '@/components/Navigation'
 import PermissionGuard from '@/components/PermissionGuard'
 import StaffQuestionnaireCheck from '@/components/StaffQuestionnaireCheck'
+import { calculateAgeAtDive, isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 import QuestionnaireAnswers from '@/components/QuestionnaireAnswers'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
 import QuestionnaireIdentityReview from '@/components/QuestionnaireIdentityReview'
@@ -217,6 +218,30 @@ function QuestionnaireDetail() {
             <div className="grid gap-4 md:grid-cols-2 items-start">
               <section className="space-y-4" aria-label="確認と対応">
                 {summary?.cancellationRequestPending && <CancellationRequestAlert />}
+                {(() => {
+                  const ageAtDive = calculateAgeAtDive(questionnaire.birthDate, summary?.diveDate)
+                  if (ageAtDive === null || ageAtDive >= 18) return null
+                  const confirmed = isGuardianConsentConfirmed(questionnaire.guardianConsentStatus)
+                  return (
+                    <div
+                      role="status"
+                      className={
+                        confirmed
+                          ? 'rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900'
+                          : 'rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900'
+                      }
+                    >
+                      <p className="font-semibold">
+                        未成年参加者（{ageAtDive}歳）— 保護者同意：{questionnaire.guardianConsentStatus || '未確認'}
+                      </p>
+                      {!confirmed && (
+                        <p className="mt-0.5 text-xs">
+                          保護者同伴または事前同意書の受領を確認し、下のスタッフ確認から記録してください。
+                        </p>
+                      )}
+                    </div>
+                  )
+                })()}
                 <QuestionnaireHealthAlerts questionnaire={questionnaire} />
                 <QuestionnaireIdentityReview
                   key={questionnaire.id}
@@ -226,6 +251,7 @@ function QuestionnaireDetail() {
                 <StaffQuestionnaireCheck
                   key={`check-${questionnaire.id}`}
                   questionnaire={questionnaire}
+                  diveDate={summary?.diveDate}
                   onSaved={setQuestionnaire}
                 />
                 {canWriteQuestionnaires && (
