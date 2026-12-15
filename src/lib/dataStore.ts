@@ -8,7 +8,7 @@ import type { Customer, QuestionnaireData, QuestionnaireFormData, Reservation, R
 import * as sheets from './sheets'
 import * as local from './localStore'
 import * as postgres from './postgresStore'
-import type { CheckinVisitResult } from './visitCount'
+import type { CancelRosterVisitResult, CheckinVisitResult } from './visitCount'
 export { DataStoreError } from './dataStoreErrors'
 
 export interface PublicQuestionnaireSubmission {
@@ -135,8 +135,13 @@ export interface DataStore {
   checkInRoster?(questionnaireId: string, decide: RosterCheckinDecision, options?: RosterWriteOptions): Promise<RosterCheckinResult>
   /** 予約と問診の最新状態をロック内で確認し、QRだけを使用済みにする（PostgreSQL）。 */
   consumeCheckinQr?(token: string, decide: CheckinQrDecision): Promise<CheckinQrResult>
-  /** 本人確認の前に受付した名簿へ、決まった顧客IDを記録する（Issue #96。来店回数＝名簿の該当顧客IDの件数） */
-  updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
+  /** 本人確認の前に受付した名簿へ顧客IDを記録、または海況中止状態を更新する（Issue #96 / #177） */
+  updateRoster(
+    id: string,
+    data: Partial<Pick<RosterEntry, 'customerId' | 'visitCancelled' | 'visitCancelledAt' | 'visitCancelReason'>>,
+  ): Promise<void>
+  /** 受付後の海況中止等で名簿を来店対象外にし、来店回数・最終来店日を取り消す（PostgreSQL用・Issue #177） */
+  cancelRosterVisit?(rosterId: string, reason?: string): Promise<CancelRosterVisitResult>
   /** PostgreSQL provides cross-instance transactional implementations; legacy stores use their existing flow. */
   submitPublicQuestionnaire?(input: PublicQuestionnaireSubmission): Promise<PublicQuestionnaireSubmissionResult>
   /** Staff submissions use the same atomic identity review and linking flow without guest-link expiry checks. */

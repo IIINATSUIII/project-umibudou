@@ -57,10 +57,17 @@ export interface VisitCountStore {
   getCustomers(): Promise<Customer[]>
   getRoster(): Promise<RosterEntry[]>
   updateCustomer(id: string, data: Partial<Customer>): Promise<void>
-  updateRoster(id: string, data: Pick<RosterEntry, 'customerId'>): Promise<void>
+  updateRoster(
+    id: string,
+    data: Partial<Pick<RosterEntry, 'customerId' | 'visitCancelled' | 'visitCancelledAt' | 'visitCancelReason'>>,
+  ): Promise<void>
 }
 
 export type CheckinVisitResult = 'counted' | 'already_counted' | 'not_checked_in' | 'unconfirmed'
+export type CancelRosterVisitResult =
+  | { status: 'cancelled'; visitReverted: boolean; entry: RosterEntry }
+  | { status: 'already_cancelled'; visitReverted: false; entry: RosterEntry }
+  | { status: 'not_found' }
 
 /**
  * 呼び出し側が同じ書込ロックの中で読み終えたデータ。渡したものは読み直さない。
@@ -94,7 +101,7 @@ export async function recordCheckinVisitInLock(
   ])
   const questionnaire = questionnaires.find((item) => item.id === questionnaireId)
   if (!questionnaire || !hasConfirmedCustomer(questionnaire)) return 'unconfirmed'
-  const entry = roster.find((item) => item.questionnaireId === questionnaireId)
+  const entry = roster.find((item) => item.questionnaireId === questionnaireId && !item.visitCancelled)
   if (!entry) return 'not_checked_in'
   const reservation = reservations.find((item) => item.id === questionnaire.reservationId)
   const customer = customers.find((item) => item.id === questionnaire.customerId)
@@ -105,4 +112,117 @@ export async function recordCheckinVisitInLock(
   if (!update) return 'already_counted'
   await store.updateCustomer(customer.id, update)
   return 'counted'
+}
+
+/**
+ * 受付後に海況等で中止になった名簿エントリーについて、顧客の来店回数・最終来店日を取り消す差分を作る（Issue #177）。
+ * 未加算・既に取消済み・同一顧客×同一予約で他に有効な名簿が残っている場合は null（冪等）。
+ */
+export function buildVisitRevertUpdate(
+  customer: Customer,
+  cancelledEntry: Pick<RosterEntry, 'id' | 'customerId' | 'reservationId' | 'diveDate'>,
+  remainingActiveRoster: Pick<RosterEntry, 'id' | 'customerId' | 'reservationId' | 'diveDate' | 'visitCancelled'>[],
+  questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[],
+  reservations: Pick<Reservation, 'id' | 'diveDate'>[],
+  now: number = Date.now(),
+): Partial<Customer> | null {
+  const counted = countedReservationIds(customer, questionnaires)
+  if (!counted.includes(cancelledEntry.reservationId)) return null
+
+  const hasOtherActiveForSameReservation = remainingActiveRoster.some(
+    (entry) =>
+      !entry.visitCancelled &&
+      entry.id !== cancelledEntry.id &&
+      entry.customerId === customer.id &&
+      entry.reservationId === cancelledEntry.reservationId,
+  )
+  if (hasOtherActiveForSameReservation) return null
+
+  const nextVisitCount = Math.max(0, (Number(customer.visitCount) || 0) - 1)
+  const nextCounted = counted.filter((id) => id !== cancelledEntry.reservationId)
+
+  let lastVisit = normalizeVisitDate(customer.lastVisit)
+  const cancelledDate = normalizeVisitDate(cancelledEntry.diveDate)
+  if (nextVisitCount === 0) {
+    lastVisit = ''
+  } else if (!lastVisit || cancelledDate >= lastVisit) {
+    const reservationDateById = new Map(reservations.map((r) => [r.id, normalizeVisitDate(r.diveDate)]))
+    const candidateDates = [
+      ...remainingActiveRoster
+        .filter((entry) => !entry.visitCancelled && entry.id !== cancelledEntry.id && entry.customerId === customer.id)
+        .map((entry) => normalizeVisitDate(entry.diveDate)),
+      ...nextCounted.map((reservationId) => reservationDateById.get(reservationId) ?? ''),
+    ].filter(Boolean)
+    lastVisit = candidateDates.sort().pop() ?? ''
+  }
+
+  return {
+    visitCount: nextVisitCount,
+    countedReservationIds: JSON.stringify(nextCounted),
+    countedQuestionnaireIds: '[]',
+    lastVisit,
+    updatedAt: nextUpdatedAt(customer.updatedAt, now),
+  }
+}
+
+/**
+ * 受付済み名簿を「海況中止・来店対象外」として記録し、加算済みの来店回数・最終来店日を取り消す（JSON・Sheets用・Issue #177）。
+ * 呼び出し側が共有書込ロックを持つこと。
+ */
+export async function cancelRosterVisitInLock(
+  store: VisitCountStore,
+  rosterId: string,
+  reason = '',
+  now: number = Date.now(),
+): Promise<CancelRosterVisitResult> {
+  const roster = await store.getRoster()
+  const entry = roster.find((item) => item.id === rosterId)
+  if (!entry) return { status: 'not_found' }
+
+  const alreadyCancelled = Boolean(entry.visitCancelled)
+  let updatedEntry: RosterEntry = entry
+  if (!alreadyCancelled) {
+    const cancelledAt = new Date(now).toISOString()
+    const trimmedReason = reason.trim().slice(0, 200)
+    await store.updateRoster(entry.id, {
+      visitCancelled: true,
+      visitCancelledAt: cancelledAt,
+      visitCancelReason: trimmedReason,
+    })
+    updatedEntry = {
+      ...entry,
+      visitCancelled: true,
+      visitCancelledAt: cancelledAt,
+      visitCancelReason: trimmedReason,
+    }
+  }
+
+  if (!updatedEntry.customerId || !updatedEntry.reservationId) {
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
+  }
+
+  const [customers, questionnaires, reservations] = await Promise.all([
+    store.getCustomers(),
+    store.getQuestionnaires(),
+    store.getReservations(),
+  ])
+  const customer = customers.find((item) => item.id === updatedEntry.customerId)
+  if (!customer) {
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
+  }
+
+  const remainingActiveRoster = roster.filter((item) => item.id !== entry.id && !item.visitCancelled)
+  const update = buildVisitRevertUpdate(
+    customer,
+    updatedEntry,
+    remainingActiveRoster,
+    questionnaires,
+    reservations,
+    now,
+  )
+  if (!update) {
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
+  }
+  await store.updateCustomer(customer.id, update)
+  return { status: 'cancelled', visitReverted: true, entry: updatedEntry }
 }

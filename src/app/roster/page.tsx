@@ -14,8 +14,8 @@ import {
 import { toast } from 'sonner'
 import AppShell from '@/components/AppShell'
 import PermissionGuard from '@/components/PermissionGuard'
-import { useAuth } from '@/lib/authContext'
-import { fetchRoster } from '@/lib/api'
+import { useAuth, usePermission } from '@/lib/authContext'
+import { cancelRosterVisit, fetchRoster } from '@/lib/api'
 import { toSafeCsvCell } from '@/lib/csv'
 import type { RosterEntry } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { cn } from '@/lib/utils'
 
 const GENDER_LABELS: Record<string, string> = {
@@ -80,6 +90,8 @@ function toCsv(rows: RosterEntry[]): string {
     '担当スタッフ',
     '受付日時',
     '受付方法',
+    '状態',
+    '中止理由',
   ]
   const lines = rows.map((r) =>
     [
@@ -97,6 +109,8 @@ function toCsv(rows: RosterEntry[]): string {
       r.staffName,
       new Date(r.checkedInAt).toLocaleString('ja-JP'),
       r.checkInMethod,
+      r.visitCancelled ? '中止（来店対象外）' : '有効',
+      r.visitCancelReason ?? '',
     ]
       .map(toSafeCsvCell)
       .join(',')
@@ -115,12 +129,16 @@ export default function RosterPage() {
 
 function RosterContent() {
   const user = useAuth()
+  const canWriteRoster = usePermission('roster.write')
   const router = useRouter()
   const [roster, setRoster] = useState<RosterEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
+  const [cancelTarget, setCancelTarget] = useState<RosterEntry | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelling, setCancelling] = useState(false)
   const [visibleColumns, setVisibleColumns] = useState<Record<OptionalColumnKey, boolean>>({
     nameKana: true,
     birthDate: true,
@@ -168,6 +186,11 @@ function RosterContent() {
   }, [roster, dateFilter, courseFilter, search])
 
   const isFiltered = Boolean(search.trim() || dateFilter || courseFilter)
+  const cancelledFilteredCount = useMemo(
+    () => filtered.filter((r) => r.visitCancelled).length,
+    [filtered]
+  )
+  const activeFilteredCount = filtered.length - cancelledFilteredCount
 
   function clearFilters() {
     setSearch('')
@@ -177,6 +200,28 @@ function RosterContent() {
 
   function toggleColumn(key: OptionalColumnKey) {
     setVisibleColumns((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  async function handleConfirmCancelVisit() {
+    if (!cancelTarget || cancelling) return
+    setCancelling(true)
+    try {
+      const result = await cancelRosterVisit(cancelTarget.id, cancelReason)
+      setRoster((prev) =>
+        prev.map((item) => (item.id === result.entry.id ? { ...item, ...result.entry } : item))
+      )
+      toast.success(
+        result.visitReverted
+          ? `${cancelTarget.name}様の受付を海況中止とし、来店回数を取り消しました`
+          : `${cancelTarget.name}様の受付を海況中止（来店対象外）にしました`
+      )
+      setCancelTarget(null)
+      setCancelReason('')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '来店取り消しに失敗しました')
+    } finally {
+      setCancelling(false)
+    }
   }
 
   function handleCsvExport() {
@@ -236,7 +281,10 @@ function RosterContent() {
           参加者名簿{dateFilter ? `（${dateFilter}）` : ''}
         </h1>
         <p className="text-xs text-slate-600">
-          沖縄水上安全条例に基づく参加者名簿 ／ {filtered.length}名
+          沖縄水上安全条例に基づく参加者名簿 ／{' '}
+          {cancelledFilteredCount > 0
+            ? `有効${activeFilteredCount}名（中止${cancelledFilteredCount}名）`
+            : `${activeFilteredCount}名`}
         </p>
       </div>
 
@@ -404,13 +452,30 @@ function RosterContent() {
                 <th className={cn('whitespace-nowrap py-2.5 pl-3 pr-4 font-medium', !visibleColumns.checkInMethod && 'hidden print:table-cell')}>
                   方法
                 </th>
+                {canWriteRoster && (
+                  <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right font-medium print:hidden">
+                    操作
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((r) => (
-                <tr key={r.id} className="transition-colors hover:bg-slate-50/90">
+                <tr key={r.id} className={cn('transition-colors hover:bg-slate-50/90', r.visitCancelled && 'bg-slate-50/70 text-slate-400')}>
                   <td className="whitespace-nowrap py-3 pl-4 pr-3 font-medium text-slate-900">
-                    {r.name}
+                    <div className="flex items-center gap-1.5">
+                      <span className={cn(r.visitCancelled && 'line-through text-slate-400')}>{r.name}</span>
+                      {r.visitCancelled && (
+                        <Badge variant="outline" className="rounded-md border-amber-300 bg-amber-50 text-[10px] text-amber-800 print:border-0 print:bg-transparent">
+                          中止（来店対象外）
+                        </Badge>
+                      )}
+                    </div>
+                    {r.visitCancelled && r.visitCancelReason && (
+                      <div className="mt-0.5 text-[11px] font-normal text-slate-500">
+                        理由：{r.visitCancelReason}
+                      </div>
+                    )}
                   </td>
                   <td className={cn('whitespace-nowrap px-3 py-3 text-xs text-slate-500', !visibleColumns.nameKana && 'hidden print:table-cell')}>
                     {r.nameKana}
@@ -450,12 +515,77 @@ function RosterContent() {
                       {r.checkInMethod}
                     </Badge>
                   </td>
+                  {canWriteRoster && (
+                    <td className="whitespace-nowrap py-3 pl-2 pr-4 text-right print:hidden">
+                      {!r.visitCancelled ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => {
+                            setCancelTarget(r)
+                            setCancelReason('海況不良により中止')
+                          }}
+                        >
+                          海況中止
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">取消済</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </div>
+
+      <AlertDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open && !cancelling) {
+            setCancelTarget(null)
+            setCancelReason('')
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>海況中止・来店取り消しにしますか？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelTarget
+                ? `${cancelTarget.name}様（${cancelTarget.diveDate} / ${cancelTarget.course}）の受付を来店対象外にし、加算済みの来店回数・最終来店日を取り消します。名簿の履歴自体は残ります。`
+                : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-1.5">
+            <label htmlFor="roster-cancel-reason" className="block text-xs font-medium text-slate-600">
+              理由（任意）
+            </label>
+            <Input
+              id="roster-cancel-reason"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              maxLength={200}
+              placeholder="例: 台風のため海況中止"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelling}>キャンセル</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={cancelling}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleConfirmCancelVisit()
+              }}
+              className="bg-amber-600 text-white hover:bg-amber-700"
+            >
+              {cancelling ? '処理中…' : '来店対象外にする'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   )
 }
