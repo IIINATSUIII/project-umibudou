@@ -47,8 +47,8 @@ import { consumeRegistrationAttempt, registrationClientKey, resetRegistrationAtt
 const validBody = {
   email: ' New.Staff@Example.com ',
   displayName: '新人スタッフ',
-  password: 'secret-pass',
-  passwordConfirmation: 'secret-pass',
+  password: 'secret-passphrase',
+  passwordConfirmation: 'secret-passphrase',
 }
 
 function registerRequest(body: unknown) {
@@ -109,7 +109,7 @@ describe('招待なしのスタッフ登録', () => {
     expect(await response.json()).toEqual({ ok: true, pending: true })
     expect(response.headers.get('set-cookie')).toBeNull()
     expect(deps.registerStaffAccount).toHaveBeenCalledWith({
-      email: 'new.staff@example.com', displayName: '新人スタッフ', password: 'secret-pass',
+      email: 'new.staff@example.com', displayName: '新人スタッフ', password: 'secret-passphrase',
     })
   })
 
@@ -126,7 +126,7 @@ describe('招待なしのスタッフ登録', () => {
     expect(deps.registerStaffAccount).toHaveBeenCalledWith({
       email: 'new.staff@example.com',
       displayName: '新人スタッフ',
-      password: 'secret-pass',
+      password: 'secret-passphrase',
       requestedRoleId: 'role_instructor',
     })
 

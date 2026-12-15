@@ -203,7 +203,7 @@ export default function LoginPage() {
               <label className="flex items-center gap-2 text-xs text-gray-500">
                 <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} /> パスワードを表示
               </label>
-              <p className="text-xs text-gray-400">5文字以上で設定してください。</p>
+              <p className="text-xs text-gray-400">12文字以上で設定してください。</p>
               {adminSetupAvailable && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
                   <label htmlFor="setup-code" className="block text-sm font-medium text-amber-900 mb-1">初期設定コード（最初のオーナーのみ）</label>

@@ -68,7 +68,7 @@ import {
   registerStaffAccount,
 } from '../staffAccounts'
 
-const account = { email: 'new@example.com', displayName: '新人', password: 'secret-pass' }
+const account = { email: 'new@example.com', displayName: '新人', password: 'secret-passphrase' }
 
 beforeEach(() => {
   vi.stubEnv('DATABASE_URL', 'postgres://fake/staff-accounts-test')
