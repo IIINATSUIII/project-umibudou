@@ -113,6 +113,24 @@ export class CollectionStore {
     await done(tx)
   }
 
+  /**
+   * 複数の魚の、食べたエサの数をまとめて増やす（1回の書き込みで済ませる）。
+   * エサを1つ食べるたびに写真ごと記録を書き直すと、スマホでは書き込みが多くなるため、水槽はこれで数秒ごとにまとめて保存する。
+   * 記録が無い魚（削除された後など）は飛ばす。
+   */
+  async addFedMany(amounts: ReadonlyMap<string, number>): Promise<void> {
+    if (amounts.size === 0) return
+    const db = await this.open()
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    for (const [id, amount] of amounts) {
+      if (!(amount > 0)) continue
+      const current = await request<CollectionEntry | undefined>(store.get(id))
+      if (current) store.put({ ...current, fed: (current.fed ?? 0) + amount })
+    }
+    await done(tx)
+  }
+
   async remove(id: string): Promise<void> {
     const db = await this.open()
     const tx = db.transaction(STORE, 'readwrite')
