@@ -65,6 +65,21 @@ export async function fetchReservations({ fresh = false }: FetchListOptions = {}
   return res.json()
 }
 
+export type AssignableStaffOption = {
+  id: string
+  displayName: string
+}
+
+export async function fetchAssignableStaff(): Promise<AssignableStaffOption[]> {
+  const res = await fetch('/api/reservations/staff')
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiRequestError(body?.error || '担当スタッフ一覧を取得できませんでした', res.status)
+  }
+  const body = await res.json().catch(() => ({}))
+  return Array.isArray(body?.staff) ? body.staff : []
+}
+
 export type CreatedReservationResponse = {
   ok?: boolean
   id?: string
