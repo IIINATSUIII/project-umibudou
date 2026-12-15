@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { validateNewReservationInput } from '../reservationValidation'
 
 const validInput = {
@@ -64,4 +64,35 @@ describe('validateNewReservationInput', () => {
       })
     },
   )
+
+  describe('過去日の判定（日本時間基準・#190）', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('日本時間 0:30（UTC では前日）に日本時間の昨日の日付は「過去の日付は指定できません」になる', () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-10T00:30:00+09:00'))
+
+      const result = validateNewReservationInput(
+        { ...validInput, diveDate: '2026-12-09' },
+        { allowPastDate: false },
+      )
+      expect(result).toMatchObject({
+        ok: false,
+        fields: { diveDate: '過去の日付は指定できません' },
+      })
+    })
+
+    it('日本時間 0:30 に日本時間の今日の日付は通る', () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-10T00:30:00+09:00'))
+
+      const result = validateNewReservationInput(
+        { ...validInput, diveDate: '2026-12-10' },
+        { allowPastDate: false },
+      )
+      expect(result).toMatchObject({ ok: true })
+    })
+  })
 })

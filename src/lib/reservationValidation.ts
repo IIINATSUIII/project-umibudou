@@ -1,4 +1,5 @@
 import { COURSES, STAFF } from './masters'
+import { todayInJapan } from './questionnaireValidation'
 import type { Reservation } from '@/types'
 
 export type NewReservationInput = {
@@ -151,7 +152,7 @@ export function validateNewReservationInput(
   const diveDate = input.diveDate
   if (typeof diveDate !== 'string' || !isValidDateOnly(diveDate)) {
     fields.diveDate = 'ダイブ日を正しく入力してください'
-  } else if (options.allowPastDate === false && diveDate < new Date().toISOString().slice(0, 10)) {
+  } else if (options.allowPastDate === false && diveDate < todayInJapan()) {
     fields.diveDate = '過去の日付は指定できません'
   }
 
