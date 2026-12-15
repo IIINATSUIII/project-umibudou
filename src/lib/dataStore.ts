@@ -88,6 +88,12 @@ export type RosterWriteOptions = { requireConfirmedReservation?: boolean }
 
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
+  /** 予約1件を読む（PostgreSQL。未実装のストアは getReservations から探す） */
+  getReservationById?(id: string): Promise<Reservation | undefined>
+  /** 問診URLのトークン（共有・交代用）に対応する予約と、その予約の問診だけを読む（PostgreSQL） */
+  getQuestionnaireAccessScope?(token: string): Promise<{ reservations: Reservation[]; questionnaires: QuestionnaireData[] }>
+  /** 予約の問診だけを読む（PostgreSQL） */
+  getQuestionnairesByReservationId?(reservationId: string): Promise<QuestionnaireData[]>
   addReservation(data: ReservationInput): Promise<Reservation>
   getReservationEmails(): Promise<ReservationEmail[]>
   addReservationEmail(email: ReservationEmail): Promise<void | ReservationEmail>

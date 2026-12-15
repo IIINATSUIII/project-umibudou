@@ -42,6 +42,7 @@ import {
   SUBMISSION_IDS_HEADER,
 } from '@/lib/questionnaireCompletedSubmission'
 import { deleteQuestionnaireDraft, isSheetsDraftStore } from '@/lib/questionnaireDraftStore'
+import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 
 export const runtime = 'nodejs'
 
@@ -127,10 +128,8 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   try {
     const token = req.nextUrl.searchParams.get('accessToken') || ''
-    const [reservations, questionnaires] = await Promise.all([
-      store.getReservations(),
-      store.getQuestionnaires(),
-    ])
+    // トークンに対応する予約と、その予約の問診だけを読む（全予約・全問診を読まない）
+    const { reservations, questionnaires } = await loadQuestionnaireAccessScope(token)
     const sharedReservation = findReservationByQuestionnaireToken(reservations, token)
     const replacement = !sharedReservation
       ? findReplacementQuestionnaireAccess(reservations, questionnaires, token)

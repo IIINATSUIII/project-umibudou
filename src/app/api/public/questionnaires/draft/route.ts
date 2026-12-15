@@ -26,6 +26,7 @@ import {
 import { StoreBusyError } from '@/lib/storeLock'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
 
     const accessToken = stringValue(values.accessToken)
     const reservation = findReservationByQuestionnaireToken(
-      await store.getReservations(),
+      (await loadQuestionnaireAccessScope(accessToken)).reservations,
       accessToken,
     )
     if (!reservation) {
