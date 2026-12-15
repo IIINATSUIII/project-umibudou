@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { query } from '@/lib/db'
 import {
   getQuestionnaireAccessScope,
+  getQuestionnaireBySubmissionId,
   getQuestionnairesByReservationId,
   getReservationById,
   submitPublicQuestionnaire,
@@ -68,6 +69,12 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：公開APIの絞り込み読�
     const scope = await getQuestionnaireAccessScope('replacement-scope-token')
     expect(scope.reservations.map((reservation) => reservation.id)).toEqual(['R-SC-2'])
     expect(scope.questionnaires.map((questionnaire) => questionnaire.id)).toEqual([source.id])
+  })
+
+  it('送信IDで問診1件を読める', async () => {
+    const [questionnaire] = await getQuestionnairesByReservationId('R-SC-1')
+    expect((await getQuestionnaireBySubmissionId(questionnaire.submissionId!))?.id).toBe(questionnaire.id)
+    expect(await getQuestionnaireBySubmissionId('00000000-0000-4000-8000-000000000000')).toBeUndefined()
   })
 
   it('一致しないトークンでは何も返さない', async () => {

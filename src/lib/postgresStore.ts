@@ -899,6 +899,11 @@ export async function getQuestionnairesByReservationId(reservationId: string): P
   return result.rows.map(mapQuestionnaire)
 }
 
+export async function getQuestionnaireBySubmissionId(submissionId: string): Promise<QuestionnaireData | undefined> {
+  const result = await query('SELECT * FROM questionnaires WHERE submission_id = $1', [submissionId])
+  return result.rows[0] ? mapQuestionnaire(result.rows[0]) : undefined
+}
+
 /** 公開API用：トークンに対応する予約1件と、その予約の問診だけを読む（全件を読まない） */
 export async function getQuestionnaireAccessScope(token: string): Promise<{ reservations: Reservation[]; questionnaires: QuestionnaireData[] }> {
   const shared = await query('SELECT * FROM reservations WHERE questionnaire_token = $1', [token])

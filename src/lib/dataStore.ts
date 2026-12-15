@@ -94,6 +94,8 @@ export interface DataStore {
   getQuestionnaireAccessScope?(token: string): Promise<{ reservations: Reservation[]; questionnaires: QuestionnaireData[] }>
   /** 予約の問診だけを読む（PostgreSQL） */
   getQuestionnairesByReservationId?(reservationId: string): Promise<QuestionnaireData[]>
+  /** 送信IDの問診を読む（PostgreSQL） */
+  getQuestionnaireBySubmissionId?(submissionId: string): Promise<QuestionnaireData | undefined>
   addReservation(data: ReservationInput): Promise<Reservation>
   getReservationEmails(): Promise<ReservationEmail[]>
   addReservationEmail(email: ReservationEmail): Promise<void | ReservationEmail>

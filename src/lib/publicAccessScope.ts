@@ -58,3 +58,17 @@ export async function loadQuestionnairesForReservation(reservationId: string): P
   if (store.getQuestionnairesByReservationId) return store.getQuestionnairesByReservationId(reservationId)
   return (await store.getQuestionnaires()).filter((questionnaire) => questionnaire.reservationId === reservationId)
 }
+
+/**
+ * 公開の問診提出（PostgreSQL）用：トークンに対応する予約の範囲に、同じ送信IDの問診を加える。
+ * 送信IDが別の予約で使われていないかの確認（409）に、その問診が必要なため。
+ */
+export async function loadSubmissionScope(token: string, submissionId: string): Promise<ReservationScope> {
+  const scope = await loadQuestionnaireAccessScope(token)
+  if (!submissionId) return scope
+  const prior = store.getQuestionnaireBySubmissionId
+    ? await store.getQuestionnaireBySubmissionId(submissionId)
+    : (await store.getQuestionnaires()).find((questionnaire) => questionnaire.submissionId === submissionId)
+  if (!prior || scope.questionnaires.some((questionnaire) => questionnaire.id === prior.id)) return scope
+  return { reservations: scope.reservations, questionnaires: [...scope.questionnaires, prior] }
+}

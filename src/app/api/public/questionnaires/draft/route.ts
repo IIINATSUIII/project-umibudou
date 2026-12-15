@@ -1,4 +1,4 @@
-import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
+import { loadQuestionnaireAccessScope, loadQuestionnairesForReservation } from '@/lib/publicAccessScope'
 /**
  * 公開問診票のサーバー側一時保存・復元・破棄API（Issue #163）。
  *
@@ -69,7 +69,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'save') {
-      const questionnaires = await store.getQuestionnaires()
+      // この予約の問診だけを読む（全問診を読まない。判定は予約ごとなので結果は同じ）
+      const questionnaires = await loadQuestionnairesForReservation(reservation.id)
       if (hasAllGuestQuestionnaires(reservation, questionnaires)) {
         return NextResponse.json(
           { error: '予約人数分の問診票はすでに提出されています' },
