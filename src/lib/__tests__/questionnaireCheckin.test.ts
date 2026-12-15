@@ -98,6 +98,22 @@ it('rejects a reservation that has since been cancelled', async () => {
   expect(response.status).toBe(409)
 })
 
+it('does not look up or consume an unsubmitted questionnaire QR', async () => {
+  memory.questionnaire.submissionState = 'pending'
+  memory.consumeCheckinQr.mockImplementation(async (_token: string, decide: CheckinQrDecision) =>
+    decide(memory.questionnaire, memory.reservation),
+  )
+
+  expect((await GET(request())).status).toBe(409)
+  const response = await POST(new NextRequest('http://localhost/api/questionnaires/checkin', {
+    method: 'POST',
+    headers: { cookie: 'odp_session=staff-session' },
+    body: JSON.stringify({ token: qrToken }),
+  }))
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({ error: expect.stringContaining('提出が完了していない') })
+})
+
 it('rejects QR codes for reservations outside the current Japan date', async () => {
   memory.reservation = { ...memory.reservation, diveDate: '2026-10-07' }
 

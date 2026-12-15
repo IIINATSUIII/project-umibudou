@@ -351,6 +351,57 @@ describe.skipIf(!url)('PostgreSQL 統合テスト：名寄せと本人確認', (
       expect((await getQuestionnaires())[0].submissionState).toBe('pending')
     })
 
+    it('1名予約の移行済み未完了票を残して専用リンクから再提出できる', async () => {
+      await query("UPDATE reservations SET guest_count = 1, dive_date = (CURRENT_DATE + 1)::text WHERE id = 'R-IT-1'")
+      const { questionnaire } = await submit()
+      const recovery = {
+        questionnaireId: questionnaire.id,
+        participantStatus: 'replaced',
+        replacementToken,
+        requirePendingSubmission: true,
+      } as const
+      await expect(updateQuestionnaireParticipantStatus(recovery)).resolves.toMatchObject({ status: 'conflict' })
+      await query("UPDATE questionnaires SET submission_state = 'pending', qr_used = true WHERE id = $1", [questionnaire.id])
+      await expect(updateQuestionnaireParticipantStatus(recovery)).resolves.toMatchObject({
+        status: 'updated',
+        questionnaire: { id: questionnaire.id, submissionState: 'pending', participantStatus: 'replaced' },
+      })
+      await expect(submit()).rejects.toEqual(new DataStoreError('reservation_guest_limit'))
+
+      const replacement = await submitPublicQuestionnaire({
+        reservationId: questionnaire.reservationId,
+        reservationToken: `${TOKEN}-${questionnaire.reservationId}`,
+        replacementToken,
+        submissionId: randomUUID(),
+        formData: { ...taroForm, gender: 'male', sleepHours: null, condition: 'good', lastDiveDate: '' },
+      })
+      expect(replacement.questionnaire).toMatchObject({ submissionState: 'complete', qrUsed: false })
+      expect(await getQuestionnaires()).toContainEqual(expect.objectContaining({
+        id: questionnaire.id,
+        submissionState: 'pending',
+        replacementUsedByQuestionnaireId: replacement.questionnaire.id,
+      }))
+    })
+
+    it('期限切れで未使用の再提出リンクを最新の予約日で再発行する', async () => {
+      await query("UPDATE reservations SET guest_count = 1, dive_date = (CURRENT_DATE + 1)::text WHERE id = 'R-IT-1'")
+      const { questionnaire } = await submit()
+      await query("UPDATE questionnaires SET submission_state = 'pending' WHERE id = $1", [questionnaire.id])
+      const recovery = {
+        questionnaireId: questionnaire.id, participantStatus: 'replaced', replacementToken, requirePendingSubmission: true,
+      } as const
+      await expect(updateQuestionnaireParticipantStatus(recovery)).resolves.toMatchObject({ status: 'updated' })
+
+      const reissue = { ...recovery, replacementToken: `${replacementToken}-new` }
+      await expect(updateQuestionnaireParticipantStatus(reissue)).resolves.toMatchObject({ status: 'conflict' })
+      await query("UPDATE questionnaires SET replacement_token_expires_at = now() - interval '1 minute' WHERE id = $1", [questionnaire.id])
+      await query("UPDATE reservations SET dive_date = (CURRENT_DATE + 2)::text WHERE id = 'R-IT-1'")
+      await expect(updateQuestionnaireParticipantStatus(reissue)).resolves.toMatchObject({
+        status: 'updated', questionnaire: { replacementToken: reissue.replacementToken },
+      })
+      await expect(submit()).rejects.toEqual(new DataStoreError('reservation_guest_limit'))
+    })
+
     it('同時に交代を登録しても元の参加者が名簿に追加される場合は交代を拒む', async () => {
       const { questionnaire } = await submit()
 

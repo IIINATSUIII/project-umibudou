@@ -166,6 +166,14 @@ it('rejects a QR token that does not match the questionnaire', async () => {
   expect(memory.addRoster).not.toHaveBeenCalled()
 })
 
+it('rejects roster entry for an unsubmitted questionnaire', async () => {
+  memory.questionnaires[0].submissionState = 'pending'
+  const response = await POST(request())
+  expect(response.status).toBe(409)
+  expect(memory.addRoster).not.toHaveBeenCalled()
+  expect(memory.updateQuestionnaire).not.toHaveBeenCalled()
+})
+
 it('rechecks the current reservation status before saving a used QR from the handoff inbox', async () => {
   memory.questionnaires[0].qrUsed = true
   memory.reservations[0].status = 'STS-02'

@@ -35,6 +35,9 @@ export async function GET(req: NextRequest) { const auth = await requirePermissi
         { status: 404, headers: { 'Cache-Control': 'no-store' } },
       )
     }
+    if (questionnaire.submissionState === 'pending') {
+      return staffJson({ error: '問診票の提出が完了していないため受付できません。' }, { status: 409 })
+    }
     if (!isActiveParticipantQuestionnaire(questionnaire)) {
       return staffJson(
         { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' },
@@ -101,6 +104,9 @@ export async function GET(req: NextRequest) { const auth = await requirePermissi
 const qrNotFound = { error: '受付用QRコードが見つかりません。', status: 404 } as const
 
 function qrParticipantRejection(questionnaire: QuestionnaireData): Extract<CheckinQrResult, { error: string }> | undefined {
+  if (questionnaire.submissionState === 'pending') {
+    return { error: '問診票の提出が完了していないため受付できません。', status: 409 }
+  }
   if (!isActiveParticipantQuestionnaire(questionnaire)) {
     return { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。', status: 409 }
   }

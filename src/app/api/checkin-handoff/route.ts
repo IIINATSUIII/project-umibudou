@@ -21,7 +21,7 @@ async function authorize(req: NextRequest, mutation = false) {
 function available(q: QuestionnaireData, reservations: Reservation[]) {
   const reservation = reservations.find(r => r.id === q.reservationId)
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
-  return isActiveParticipantQuestionnaire(q) && reservation &&
+  return q.submissionState !== 'pending' && isActiveParticipantQuestionnaire(q) && reservation &&
     isConfirmedReservationStatus(reservation.status) && reservation.diveDate === today
 }
 

@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   questionnaireActive: true,
   questionnaireCustomerId: '',
   customerLocked: false,
+  simulatedDeadlocks: 0,
 }))
 
 vi.mock('../db', () => ({
@@ -21,6 +22,10 @@ vi.mock('../db', () => ({
     try {
       const client = {
         query: async (sql: string, values: unknown[] = []) => {
+          if (state.simulatedDeadlocks > 0) {
+            state.simulatedDeadlocks -= 1
+            throw Object.assign(new Error('Deadlock detected'), { code: '40P01' })
+          }
           if (sql === 'SELECT * FROM questionnaires WHERE id = $1' ||
               sql === 'SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE') {
             if (sql.endsWith('FOR UPDATE')) state.handoffLocks.push('questionnaire')
@@ -79,7 +84,7 @@ vi.mock('../db', () => ({
   },
 }))
 
-import { addRoster, updateCustomer, updateReservation } from '../postgresStore'
+import { addRoster, updateCustomer, updateQuestionnaireParticipantStatus, updateReservation } from '../postgresStore'
 import { DataStoreConflictError } from '../dataStoreErrors'
 
 const previousVersion = '2026-10-01T00:00:00.000Z'
@@ -95,12 +100,25 @@ beforeEach(() => {
   state.questionnaireActive = true
   state.questionnaireCustomerId = ''
   state.customerLocked = false
+  state.simulatedDeadlocks = 0
   vi.stubEnv('SHEETS_SYNC_ENABLED', 'false')
 })
 
 afterEach(() => vi.unstubAllEnvs())
 
 describe('PostgreSQL version checks under a row lock', () => {
+  it('retries a deadlocked participant update and checks the current submission state again', async () => {
+    state.simulatedDeadlocks = 1
+    await expect(updateQuestionnaireParticipantStatus({
+      questionnaireId: 'Q-1',
+      participantStatus: 'replaced',
+      requirePendingSubmission: true,
+    })).resolves.toMatchObject({ status: 'conflict', message: expect.stringContaining('状態が変わりました') })
+    expect(state.simulatedDeadlocks).toBe(0)
+    expect(state.handoffLocks).toEqual(['reservation', 'questionnaire'])
+    expect(state.updatedTables).toEqual([])
+  })
+
   it('rechecks confirmation after a concurrent reservation update before inserting a handoff roster entry', async () => {
     state.reservation.status = 'STS-03'
     const entry = { id: 'L-1', reservationId: 'R-1', questionnaireId: 'Q-1', diveDate: '2026-10-20', customerId: '' } as RosterEntry

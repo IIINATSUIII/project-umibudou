@@ -24,6 +24,9 @@ export function getQuestionnaireScanError(
   now = Date.now(),
 ): string | null {
   if (!questionnaire) return 'MSG-11：該当する問診情報が見つかりません。'
+  if (questionnaire.submissionState === 'pending') {
+    return '問診票の提出が完了していません。問診票管理で再提出の案内を確認してください。'
+  }
   if (questionnaire.qrUsed) return 'MSG-22：このQRコードは受付済みです。'
   if (
     (questionnaire.qrToken === value || method === 'QR読取') &&

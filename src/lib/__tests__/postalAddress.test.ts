@@ -191,6 +191,21 @@ describe('createAddressAutofill', () => {
     expect(updates[3](restoredAddress, '0000000')).toBe('')
   })
 
+  it('以前の補完結果と同じ住所を手入力し直しても、郵便番号の訂正で上書きしない', async () => {
+    const { state, input, cancel } = field()
+    await input('9000006')
+    const manualAddress = state.address
+    await input('9012100')
+    expect(state.address).not.toBe(manualAddress)
+
+    // 住所欄の onChange と同じ順で補完を取り消してから手入力値を保存する。
+    cancel()
+    state.address = manualAddress
+    await input('0000000')
+    await input('9012100')
+    expect(state.address).toBe(manualAddress)
+  })
+
   it('編集のキャンセル後は処理中の検索を破棄し、保存済み住所を保持する', async () => {
     let finish!: (address: string) => void
     const { state, input, cancel } = field('', (digits) =>

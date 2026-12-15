@@ -190,6 +190,8 @@ it('checks the current dive date and fails closed for invalid dates', () => {
 })
 it('maps missing, expired, and used QR scans to their documented messages', () => {
   expect(getQuestionnaireScanError(undefined, 'unknown', 'QR読取')).toContain('MSG-11')
+  expect(getQuestionnaireScanError({ ...memory.qs[0], submissionState: 'pending' }, memory.qs[0].id, '手動照合'))
+    .toContain('再提出')
   expect(getQuestionnaireScanError({ ...memory.qs[0], qrUsed: true }, memory.qs[0].qrToken!, 'QR読取')).toContain('MSG-22')
   expect(getQuestionnaireScanError({ ...memory.qs[0], qrExpiresAt: '2026-10-05T15:00:00.000Z' }, memory.qs[0].qrToken!, 'QR読取')).toContain('MSG-10')
   expect(getQuestionnaireScanError({ ...memory.qs[0], qrExpiresAt: '2026-10-05T15:00:00.000Z' }, memory.qs[0].id, '手動照合')).toBeNull()

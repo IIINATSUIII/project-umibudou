@@ -262,6 +262,7 @@ export async function updateQuestionnaireParticipantStatus(
   id: string,
   participantStatus: 'active' | 'cancelled' | 'replaced',
   participantStatusNote?: string,
+  requirePendingSubmission = false,
 ): Promise<QuestionnaireData> {
   const res = await fetch('/api/questionnaires', {
     method: 'PATCH',
@@ -269,6 +270,7 @@ export async function updateQuestionnaireParticipantStatus(
     body: JSON.stringify({
       id,
       participantStatus,
+      ...(requirePendingSubmission && { requirePendingSubmission: true }),
       ...(participantStatusNote !== undefined ? { participantStatusNote } : {}),
     }),
   })

@@ -154,6 +154,7 @@ export interface DataStore {
   updateQuestionnaireParticipantStatus?(input: {
     questionnaireId: string
     participantStatus: 'active' | 'cancelled' | 'replaced'
+    requirePendingSubmission?: boolean
     participantStatusNote?: string
     replacementToken?: string
     replacementTokenExpiresAt?: string

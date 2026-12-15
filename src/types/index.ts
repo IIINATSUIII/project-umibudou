@@ -217,6 +217,7 @@ export type QuestionnaireSummary = Pick<
  */
 export type QuestionnaireListItem = QuestionnaireSummary &
   Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus' | 'staffCheckStatus' | 'doctorClearance' | 'qrUsed'> & {
+    pendingSubmission?: 'needsRecovery' | 'recoveryIssued' | 'inactive'
     healthAlertCount: number
     /** 予約が見つからない場合は空文字 */
     diveDate: string

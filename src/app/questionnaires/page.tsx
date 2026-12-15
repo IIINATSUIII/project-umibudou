@@ -282,21 +282,30 @@ function QuestionnaireRow({ item }: { item: QuestionnaireListItem }) {
           )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap mt-1">
-          <Badge tone={identity === 'needsReview' ? 'amber' : identity === 'linked' ? 'green' : 'gray'}>
-            {IDENTITY_STATUS_LABELS[identity]}
-          </Badge>
-          <Badge tone={health === '要対応' ? 'amber' : health === '確認済' ? 'green' : 'gray'}>
-            健康確認：{health}
-          </Badge>
-          {item.healthAlertCount > 0 && (
-            <Badge tone="red">要注意 {item.healthAlertCount}件</Badge>
-          )}
-          {item.healthAlertCount > 0 && (
-            <Badge tone={item.doctorClearance === '持参あり' ? 'green' : 'gray'}>
-              許可書：{item.doctorClearance || '未確認'}
+          {item.pendingSubmission ? (
+            <Badge tone={item.pendingSubmission === 'needsRecovery' ? 'amber' : 'gray'}>
+              {item.pendingSubmission === 'needsRecovery' ? '提出未完了'
+                : item.pendingSubmission === 'recoveryIssued' ? '再提出リンク発行済み' : '提出枠外'}
             </Badge>
+          ) : (
+            <>
+              <Badge tone={identity === 'needsReview' ? 'amber' : identity === 'linked' ? 'green' : 'gray'}>
+                {IDENTITY_STATUS_LABELS[identity]}
+              </Badge>
+              <Badge tone={health === '要対応' ? 'amber' : health === '確認済' ? 'green' : 'gray'}>
+                健康確認：{health}
+              </Badge>
+              {item.healthAlertCount > 0 && (
+                <Badge tone="red">要注意 {item.healthAlertCount}件</Badge>
+              )}
+              {item.healthAlertCount > 0 && (
+                <Badge tone={item.doctorClearance === '持参あり' ? 'green' : 'gray'}>
+                  許可書：{item.doctorClearance || '未確認'}
+                </Badge>
+              )}
+              <Badge tone={item.qrUsed ? 'green' : 'gray'}>{item.qrUsed ? '受付済' : '未受付'}</Badge>
+            </>
           )}
-          <Badge tone={item.qrUsed ? 'green' : 'gray'}>{item.qrUsed ? '受付済' : '未受付'}</Badge>
           {item.cancellationRequestPending && <Badge tone="red">キャンセル申請あり</Badge>}
         </div>
       </div>

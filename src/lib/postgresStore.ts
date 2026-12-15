@@ -1439,19 +1439,25 @@ export async function submitStaffQuestionnaire(
 export async function updateQuestionnaireParticipantStatus(input: {
   questionnaireId: string
   participantStatus: 'active' | 'cancelled' | 'replaced'
+  requirePendingSubmission?: boolean
   participantStatusNote?: string
   replacementToken?: string
   replacementTokenExpiresAt?: string
 }): Promise<QuestionnaireParticipantStatusResult> {
-  return withTransaction(async (client) => {
+  return withDeadlockRetry(async (client) => {
     const locked = await lockQuestionnaireReservation(client, input.questionnaireId)
     if (!locked) return { status: 'not_found' }
     const { questionnaire: existing, reservation } = locked
+    if (input.requirePendingSubmission &&
+        (input.participantStatus !== 'replaced' || existing.submissionState !== 'pending')) {
+      return { status: 'conflict', message: '問診票の状態が変わりました。画面を更新して確認してください。' }
+    }
 
     if (existing.replacementUsedByQuestionnaireId) {
       return { status: 'conflict', message: 'すでに交代者の問診が提出済みのため状態を変更できません' }
     }
-    if (existing.qrUsed && input.participantStatus !== 'active') {
+    // 旧版は名簿に追加せず、未完了票のQRだけを使用済みにできた。再提出時は下の名簿確認で判定する。
+    if (existing.qrUsed && input.participantStatus !== 'active' && !input.requirePendingSubmission) {
       return { status: 'conflict', message: '受付済みの問診票は交代・一部キャンセルに変更できません' }
     }
 
@@ -1462,7 +1468,11 @@ export async function updateQuestionnaireParticipantStatus(input: {
     }
 
     if (input.participantStatus === 'replaced') {
-      if (existing.participantStatus === 'cancelled' || existing.participantStatus === 'replaced') {
+      const now = Date.now()
+      const canReissuePending = input.requirePendingSubmission &&
+        existing.participantStatus === 'replaced' &&
+        !(Date.parse(existing.replacementTokenExpiresAt ?? '') > now)
+      if (!isActiveParticipantQuestionnaire(existing) && !canReissuePending) {
         return { status: 'conflict', message: '有効な参加者の問診票のみ交代登録できます' }
       }
       const rosterResult = await client.query(
@@ -1475,8 +1485,12 @@ export async function updateQuestionnaireParticipantStatus(input: {
       if (!isQuestionnaireReservationAllowed(reservation.status)) {
         return { status: 'conflict', message: '有効な予約が見つかりません' }
       }
+      const replacementExpiry = questionnaireTokenExpiryForDiveDate(reservation.diveDate)
+      if (input.requirePendingSubmission && !(Date.parse(replacementExpiry) > now)) {
+        return { status: 'conflict', message: '予約の問診受付期間が終了しているため、再提出リンクを発行できません。' }
+      }
       patch.replacementToken = input.replacementToken ?? ''
-      patch.replacementTokenExpiresAt = input.replacementTokenExpiresAt ?? questionnaireTokenExpiryForDiveDate(reservation.diveDate)
+      patch.replacementTokenExpiresAt = input.replacementTokenExpiresAt ?? replacementExpiry
       patch.replacementUsedByQuestionnaireId = ''
     } else if (input.participantStatus === 'cancelled') {
       patch.replacementToken = ''

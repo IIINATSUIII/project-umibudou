@@ -288,6 +288,11 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })
     }
+    const requirePendingSubmission = body.requirePendingSubmission === true
+    if (requirePendingSubmission &&
+        (body.participantStatus !== 'replaced' || !USE_POSTGRES || !store.updateQuestionnaireParticipantStatus)) {
+      return staffJson({ error: 'この問診票には再提出リンクを発行できません。' }, { status: 400 })
+    }
     const delta: Partial<QuestionnaireData> = {}
     if (body.doctorClearance !== undefined) {
       if (!['持参あり', 'なし', ''].includes(body.doctorClearance)) {
@@ -343,6 +348,7 @@ export async function PATCH(req: NextRequest) {
           const pgResult = await store.updateQuestionnaireParticipantStatus({
             questionnaireId: body.id,
             participantStatus: delta.participantStatus,
+            ...(requirePendingSubmission && { requirePendingSubmission: true }),
             ...(delta.participantStatusNote !== undefined
               ? { participantStatusNote: delta.participantStatusNote }
               : {}),

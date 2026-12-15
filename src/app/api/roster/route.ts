@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
     }
     const decide: RosterCheckinDecision = (q, reservation, existing) => {
       if (!q) return { error: '問診情報が見つかりません' }
+      if (q.submissionState === 'pending') return { error: '問診票の提出が完了していないため受付できません。' }
       if (!isActiveParticipantQuestionnaire(q)) {
         return { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' }
       }
@@ -148,6 +149,7 @@ export async function POST(req: NextRequest) {
       const status =
         errorMessage.includes('MSG-22') ||
         errorMessage === HANDOFF_RESERVATION_CHANGED ||
+        errorMessage.includes('提出が完了していない') ||
         errorMessage.includes('本日の予約') ||
         errorMessage.includes('未来日の予約') ||
         errorMessage.includes('復旧受付できる期間') ||
