@@ -291,13 +291,12 @@ export default function AquariumPage() {
     const observer = new ResizeObserver(resize)
     if (wrapRef.current) observer.observe(wrapRef.current)
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const reduced = motionPreference.matches
     const state = stateRef.current
     let frame = 0
     let last = performance.now()
     let running = true
 
-    const draw = (now: number) => {
+    const draw = (now: number, reduced: boolean) => {
       const { cssWidth, cssHeight, ratio } = state.size
       context.setTransform(ratio, 0, 0, ratio, 0, 0)
       if (state.backdrop) context.drawImage(state.backdrop, 0, 0, cssWidth, cssHeight)
@@ -402,10 +401,10 @@ export default function AquariumPage() {
 
     const loop = (now: number) => {
       if (!running) return
-      const elapsed = (now - last) / 1000
-      const dt = reduced ? elapsed * 0.5 : elapsed
+      const dt = (now - last) / 1000
+      const reduced = motionPreference.matches
       last = now
-      const result = step(state.fishes, state.foods, state.tank, dt, Math.random)
+      const result = step(state.fishes, state.foods, state.tank, dt, Math.random, reduced)
       state.fishes = result.fishes
       state.foods = result.foods
       // 食べたエサの数を保存する。段階が上がったら、知らせる
@@ -423,7 +422,7 @@ export default function AquariumPage() {
         state.poops = addPoops(state.poops, result.dropped, state.tank, state.nextPoopId)
         state.nextPoopId += result.dropped.length
       }
-      state.poops = stepPoops(state.poops, state.tank, dt)
+      state.poops = stepPoops(state.poops, state.tank, dt, reduced)
       if (result.dropped.length > 0) setPoopCount(state.poops.length)
       if (!reduced) for (const bubble of state.bubbles) {
         bubble.y -= bubble.speed * Math.min(dt, 0.1)
@@ -433,7 +432,7 @@ export default function AquariumPage() {
           bubble.x = Math.random() * state.size.cssWidth
         }
       }
-      draw(now)
+      draw(now, reduced)
       frame = requestAnimationFrame(loop)
     }
 
