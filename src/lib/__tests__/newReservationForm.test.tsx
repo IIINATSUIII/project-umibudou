@@ -32,15 +32,18 @@ describe('新規予約登録フォーム — メールアドレス必須表示�
 
     expect(html).not.toContain('メールアドレス（任意）')
     expect(html).toMatch(/<label[^>]*for="guestEmail"[^>]*>メールアドレス <span[^>]*>\*<\/span><\/label>/)
-    expect(html).toMatch(/<input[^>]*type="email"[^>]*id="guestEmail"[^>]*required=""/)
+    const inputMatch = html.match(/<input[^>]*id="guestEmail"[^>]*>/)
+    expect(inputMatch).not.toBeNull()
+    expect(inputMatch![0]).toContain('type="email"')
+    expect(inputMatch![0]).toMatch(/\brequired(?:=""|\b)/)
   })
 
-  it('手動登録の入力検証では空のメールアドレスをエラーにする', () => {
+  it.each(['', '   '])('手動登録の入力検証では空・空白のみのメールアドレス（%j）をエラーにする', (guestEmail) => {
     const result = validateNewReservationInput(
       {
         guestName: '空欄 三郎',
         guestPhone: '090-0000-0304',
-        guestEmail: '',
+        guestEmail,
         diveDate: '2026-09-10',
         timeSlot: 'morning',
         courseId: 'CRS-001',
