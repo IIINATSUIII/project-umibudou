@@ -26,6 +26,7 @@ import {
   hasQuestionnaireGuestSlot,
   isActiveParticipantQuestionnaire,
 } from '@/lib/questionnaireCompletion'
+import { GUARDIAN_CONSENT_STATUSES } from '@/lib/questionnaireValidation'
 
 export const runtime = 'nodejs'
 
@@ -288,6 +289,11 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.id !== 'string') {
       return staffJson({ error: '問診IDが必要です' }, { status: 400 })
     }
+    const requirePendingSubmission = body.requirePendingSubmission === true
+    if (requirePendingSubmission &&
+        (body.participantStatus !== 'replaced' || !USE_POSTGRES || !store.updateQuestionnaireParticipantStatus)) {
+      return staffJson({ error: 'この問診票には再提出リンクを発行できません。' }, { status: 400 })
+    }
     const delta: Partial<QuestionnaireData> = {}
     if (body.doctorClearance !== undefined) {
       if (!['持参あり', 'なし', ''].includes(body.doctorClearance)) {
@@ -335,10 +341,13 @@ export async function PATCH(req: NextRequest) {
       delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
     }
     if (body.guardianConsentStatus !== undefined) {
-      if (!['', '未確認', '同伴確認済', '事前同意書受領済'].includes(body.guardianConsentStatus)) {
+      if (
+        typeof body.guardianConsentStatus !== 'string' ||
+        !(GUARDIAN_CONSENT_STATUSES as readonly string[]).includes(body.guardianConsentStatus)
+      ) {
         return staffJson({ error: '保護者同意の確認状態が不正です' }, { status: 400 })
       }
-      delta.guardianConsentStatus = body.guardianConsentStatus
+      delta.guardianConsentStatus = body.guardianConsentStatus as QuestionnaireData['guardianConsentStatus']
     }
     try {
       if (delta.participantStatus !== undefined) {
@@ -349,6 +358,7 @@ export async function PATCH(req: NextRequest) {
           const pgResult = await store.updateQuestionnaireParticipantStatus({
             questionnaireId: body.id,
             participantStatus: delta.participantStatus,
+            ...(requirePendingSubmission && { requirePendingSubmission: true }),
             ...(delta.participantStatusNote !== undefined
               ? { participantStatusNote: delta.participantStatusNote }
               : {}),

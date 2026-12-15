@@ -179,6 +179,9 @@ export const HEADERS = {
     'staffName',
     'checkedInAt',
     'checkInMethod',
+    'visitCancelled',
+    'visitCancelledAt',
+    'visitCancelReason',
   ],
   RESERVATION_EMAILS: [
     'id',
@@ -460,7 +463,13 @@ export function normalizeRecord(
   if (kind === 'RESERVATION_EMAILS') return normalizeReservationEmail(v)
   if (kind === 'QUESTIONNAIRES') return normalizeQuestionnaire(v)
   if (kind === 'CUSTOMERS') return normalizeCustomer(v)
-  return { ...v, age: Number(v.age) } as unknown as RosterEntry
+  return {
+    ...v,
+    age: Number(v.age),
+    visitCancelled: bool(v.visitCancelled),
+    visitCancelledAt: optional(v.visitCancelledAt),
+    visitCancelReason: optional(v.visitCancelReason),
+  } as unknown as RosterEntry
 }
 export function assertKnownHeaders(kind: StoreKind, headers: string[]): void {
   if (new Set(headers).size !== headers.length || headers.some((h) => !h))
@@ -481,7 +490,7 @@ export function assertKnownHeaders(kind: StoreKind, headers: string[]): void {
         : kind === 'CUSTOMERS'
           ? ['id', 'lastName', 'firstName', 'phone', 'email']
         : kind === 'ROSTER'
-          ? HEADERS.ROSTER
+          ? ['id', 'diveDate', 'reservationId', 'questionnaireId', 'name']
           : ['id', 'reservationId', 'requestKey', 'recipientEmail', 'status']
   if (!required.every((h) => headers.includes(h)))
     throw new Error(

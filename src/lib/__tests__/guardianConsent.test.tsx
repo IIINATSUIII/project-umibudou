@@ -109,6 +109,19 @@ describe('ダイブ日基準の未成年判定（#175）', () => {
   it('生年月日が空または不正な場合は null / false を返す', () => {
     expect(calculateAgeAtDive('', '2026-08-10')).toBeNull()
     expect(isMinorAtDive('invalid', '2026-08-10')).toBe(false)
+    expect(calculateAgeAtDive('2027-01-01', '2026-08-10')).toBeNull()
+  })
+
+  it('うるう年生まれや不正暦日のダイブ日を正しく処理する', () => {
+    expect(calculateAgeAtDive('2008-02-29', '2026-02-28')).toBe(17)
+    expect(isMinorAtDive('2008-02-29', '2026-02-28')).toBe(true)
+    expect(calculateAgeAtDive('2008-02-29', '2026-03-01')).toBe(18)
+    expect(isMinorAtDive('2008-02-29', '2026-03-01')).toBe(false)
+
+    // 不正暦日の diveDate は日本時間の本日へフォールバックする
+    expect(calculateAgeAtDive('2008-02-29', '2026-02-31')).toBe(
+      calculateAgeAtDive('2008-02-29'),
+    )
   })
 })
 
@@ -131,6 +144,24 @@ describe('問診票一覧の未成年・保護者同意フラグ（#175）', () 
       [baseReservation]
     )[0]
     expect(needsAttention(preSigned)).toBe(false)
+  })
+
+  it('提出未完了票（pendingSubmission）は未成年であっても未完了ステータス基準で判定する', () => {
+    const [recoveryIssued] = toQuestionnaireListItems(
+      [baseQuestionnaire({ submissionState: 'pending', participantStatus: 'replaced', replacementToken: 'tok-1' })],
+      [baseReservation],
+      { includePending: true },
+    )
+    expect(recoveryIssued.pendingSubmission).toBe('recoveryIssued')
+    expect(needsAttention(recoveryIssued)).toBe(false)
+
+    const [needsRecovery] = toQuestionnaireListItems(
+      [baseQuestionnaire({ submissionState: 'pending' })],
+      [baseReservation],
+      { includePending: true },
+    )
+    expect(needsRecovery.pendingSubmission).toBe('needsRecovery')
+    expect(needsAttention(needsRecovery)).toBe(true)
   })
 })
 
@@ -171,6 +202,26 @@ describe('PATCH /api/questionnaires — guardianConsentStatus（#175）', () => 
       })
     )
     expect(res.status).toBe(400)
+    expect(mock.updateQuestionnaire).not.toHaveBeenCalled()
+
+    const nullRes = await PATCH(
+      new NextRequest('http://localhost/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', cookie: 'odp_session=staff-session' },
+        body: JSON.stringify({ id: 'Q-MINOR-1', guardianConsentStatus: null }),
+      })
+    )
+    expect(nullRes.status).toBe(400)
+    expect(nullRes.headers.get('cache-control')).toBe('no-store')
+
+    const unauth = await PATCH(
+      new NextRequest('http://localhost/api/questionnaires', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'Q-MINOR-1', guardianConsentStatus: '同伴確認済' }),
+      })
+    )
+    expect(unauth.status).toBe(401)
     expect(mock.updateQuestionnaire).not.toHaveBeenCalled()
   })
 })

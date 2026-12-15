@@ -64,6 +64,7 @@ const actions = [
   { path: '/api/customers/visit-review', method: 'POST', handler: visitReview.POST, body: {}, status: 400 },
   { path: '/api/roster', method: 'GET', handler: roster.GET, status: 200 },
   { path: '/api/roster', method: 'POST', handler: roster.POST, body: { questionnaireId: 'missing', method: '手動照合' }, status: 404 },
+  { path: '/api/roster', method: 'PATCH', handler: roster.PATCH, body: { id: 'missing', action: 'cancel_visit' }, status: 404 },
   { path: '/api/setup', method: 'POST', handler: setup.POST, body: {}, status: 200 },
   { path: '/api/reservations/questionnaire-url', method: 'POST', handler: urls.POST, body: { id: 'R-test' }, status: 200 },
   { path: '/api/reservations/questionnaire-url', method: 'DELETE', handler: urls.DELETE, body: { id: 'R-test' }, status: 200 },
@@ -230,6 +231,7 @@ it('classifies every exported API operation so a newly added route cannot silent
     'POST /api/public/cancellation-requests',
     'GET /api/cron/sheets-outbox', 'POST /api/cron/sheets-outbox',
     'GET /api/cron/reservation-emails', 'POST /api/cron/reservation-emails',
+    'POST /api/cron/questionnaire-drafts',
   ]
   expect(exported.sort()).toEqual([...actions.map(action => `${action.method} ${action.path}`), ...nonStaff].sort())
 })

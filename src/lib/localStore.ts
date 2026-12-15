@@ -215,6 +215,27 @@ export async function addQuestionnaire(
   return saved
 }
 
+export async function addReplacementQuestionnaire(
+  sourceId: string,
+  data: Omit<QuestionnaireData, 'id'>,
+): Promise<QuestionnaireData> {
+  return withStoreWriteLock(async () => {
+    const all = await getQuestionnaires()
+    const source = all.find((questionnaire) => questionnaire.id === sourceId)
+    if (
+      !source || source.reservationId !== data.reservationId ||
+      source.participantStatus !== 'replaced' || !source.replacementToken || source.replacementUsedByQuestionnaireId
+    ) {
+      throw new Error('Replacement slot is no longer available')
+    }
+    const saved = { ...data, id: nextQuestionnaireId(all) }
+    source.replacementUsedByQuestionnaireId = saved.id
+    all.push(saved)
+    await write('QUESTIONNAIRES', all)
+    return saved
+  })
+}
+
 export const searchQuestionnaires = async (query: string) =>
   (await getQuestionnaires()).filter((questionnaire) =>
     matchesQuestionnaire(questionnaire, query)
@@ -250,8 +271,10 @@ export const searchCustomers = async (query: string) =>
 
 export const getRoster = () => read<RosterEntry>('ROSTER')
 export const addRoster = (data: RosterEntry) => add('ROSTER', data)
-export const updateRoster = (id: string, data: Pick<RosterEntry, 'customerId'>) =>
-  update<RosterEntry>('ROSTER', id, data)
+export const updateRoster = (
+  id: string,
+  data: Partial<Pick<RosterEntry, 'customerId' | 'visitCancelled' | 'visitCancelledAt' | 'visitCancelReason'>>,
+) => update<RosterEntry>('ROSTER', id, data)
 export const getReservationEmails = () => read<ReservationEmail>('RESERVATION_EMAILS')
 export const addReservationEmail = (v: ReservationEmail) => add('RESERVATION_EMAILS', v)
 export const updateReservationEmail = (id: string, v: Partial<ReservationEmail>) =>

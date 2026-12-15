@@ -71,7 +71,7 @@ function StaffQuestionnaireCheckForm({
   >(questionnaire.doctorClearance || '')
   const [guardianConsentStatus, setGuardianConsentStatus] = useState<
     NonNullable<QuestionnaireData['guardianConsentStatus']>
-  >(questionnaire.guardianConsentStatus || '')
+  >(questionnaire.guardianConsentStatus === '未確認' ? '' : (questionnaire.guardianConsentStatus || ''))
   const [staffCheckStatus, setStatus] = useState(questionnaire.staffCheckStatus || '未確認')
   const [staffCheckNote, setNote] = useState(questionnaire.staffCheckNote || '')
   const [saving, setSaving] = useState(false)

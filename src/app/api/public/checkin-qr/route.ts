@@ -48,7 +48,8 @@ export async function POST(req: NextRequest) {
     }
 
     const questionnaires = (await store.getQuestionnaires())
-      .filter((item) => item.reservationId === reservation.id && isActiveParticipantQuestionnaire(item))
+      .filter((item) => item.reservationId === reservation.id &&
+        item.submissionState !== 'pending' && isActiveParticipantQuestionnaire(item))
     const participants = questionnaires.map((item) => {
       const expiresAt = item.qrExpiresAt
       const expiry = expiresAt ? new Date(expiresAt).getTime() : Number.NaN

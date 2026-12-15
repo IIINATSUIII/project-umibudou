@@ -79,14 +79,14 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   if (text.startsWith('SELECT id FROM questionnaires WHERE reservation_id')) {
     return result(db.questionnaires.filter((row) => row.reservation_id === values[0]).map((row) => ({ id: row.id })))
   }
-  if (text === 'SELECT id FROM questionnaires') return result(db.questionnaires.map((row) => ({ id: row.id })))
+  if (text === 'SELECT id FROM questionnaires UNION ALL SELECT id FROM legacy_questionnaire_exclusions') return result(db.questionnaires.map((row) => ({ id: row.id })))
   if (text === 'SELECT id FROM customers') return result(db.customers.map((row) => ({ id: row.id })))
   if (text.startsWith('SELECT * FROM reservations WHERE id = $1')) {
-    if (text.includes('FOR UPDATE')) db.locks.push('reservation')
+    if (/FOR (?:NO KEY )?UPDATE/.test(text)) db.locks.push('reservation')
     return result(db.reservations.filter((row) => row.id === values[0]))
   }
   if (text.startsWith('SELECT customers.*') && text.includes('WHERE id = $1')) {
-    if (text.includes('FOR UPDATE')) db.locks.push('customer')
+    if (/FOR (?:NO KEY )?UPDATE/.test(text)) db.locks.push('customer')
     return result(db.customers.filter((row) => row.id === values[0]).map(customerRow))
   }
   if (text.startsWith('SELECT customers.*') && text.includes('normalize(btrim(birth_date), NFKC)')) {

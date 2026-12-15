@@ -260,6 +260,7 @@ describe('複数人予約の参加者交代・一部キャンセル (#122)', () 
     )
     expect(checkinGet.status).toBe(409)
 
+    storeMock.getReservations.mockClear()
     const checkinPost = await postCheckin(
       new NextRequest('http://localhost/api/questionnaires/checkin', {
         method: 'POST',
@@ -268,6 +269,7 @@ describe('複数人予約の参加者交代・一部キャンセル (#122)', () 
       }),
     )
     expect(checkinPost.status).toBe(409)
+    expect(storeMock.getReservations).not.toHaveBeenCalled()
 
     const rosterPost = await postRoster(
       new NextRequest('http://localhost/api/roster', {

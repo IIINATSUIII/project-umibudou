@@ -54,7 +54,7 @@ export function buildPendingHealthChecks(params: {
     | 'staffCheckStatus'
     | 'qrUsed'
   >[]
-  roster: Pick<RosterEntry, 'questionnaireId'>[] | null
+  roster: (Pick<RosterEntry, 'questionnaireId'> & Partial<Pick<RosterEntry, 'visitCancelled'>>)[] | null
   targetDate: string
 }): PendingHealthCheckItem[] {
   const { reservations, questionnaires, roster, targetDate } = params
@@ -66,7 +66,12 @@ export function buildPendingHealthChecks(params: {
   }
 
   const rosterQuestionnaireIds = roster
-    ? new Set(roster.map((entry) => entry.questionnaireId).filter(Boolean))
+    ? new Set(
+        roster
+          .filter((entry) => !entry.visitCancelled)
+          .map((entry) => entry.questionnaireId)
+          .filter(Boolean),
+      )
     : null
 
   const items: PendingHealthCheckItem[] = []

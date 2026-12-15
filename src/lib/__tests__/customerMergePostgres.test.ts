@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   questionnaires: [] as Row[],
   rosterEntries: [] as Row[],
   counts: [] as { customer_id: string; reservation_id: string; counted_at?: string }[],
+  transaction: vi.fn(),
 }))
 
 function snake(field: string): string {
@@ -63,7 +64,7 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
   if (text.startsWith('SELECT id FROM questionnaires WHERE reservation_id')) {
     return result(db.questionnaires.filter((r) => r.reservation_id === values[0]).map((r) => ({ id: r.id })))
   }
-  if (text === 'SELECT id FROM questionnaires') return result(db.questionnaires.map((r) => ({ id: r.id })))
+  if (text === 'SELECT id FROM questionnaires UNION ALL SELECT id FROM legacy_questionnaire_exclusions') return result(db.questionnaires.map((r) => ({ id: r.id })))
   if (text === 'SELECT id FROM customers') return result(db.customers.map((r) => ({ id: r.id })))
   if (text.startsWith('SELECT * FROM reservations WHERE id = $1')) {
     return result(db.reservations.filter((r) => r.id === values[0]))
@@ -163,8 +164,7 @@ async function fakeQuery(sql: string, values: unknown[] = []): Promise<{ rows: R
 
 vi.mock('../db', () => ({
   query: fakeQuery,
-  withTransaction: async <T,>(work: (client: { query: typeof fakeQuery }) => Promise<T>) =>
-    work({ query: fakeQuery }),
+  withTransaction: db.transaction,
 }))
 
 import {
@@ -195,9 +195,31 @@ beforeEach(() => {
   db.questionnaires = []
   db.rosterEntries = []
   db.counts = []
+  db.transaction.mockReset().mockImplementation(
+    (work: (client: { query: typeof fakeQuery }) => Promise<unknown>) => work({ query: fakeQuery }),
+  )
 })
 
 describe('PostgreSQL: 重複顧客の統合（Issue #106）', () => {
+  it('受付とのデッドロックでロールバックされた統合は再試行する', async () => {
+    seedCustomer(taroCustomer({ id: 'C-0001' }))
+    seedCustomer(taroCustomer({ id: 'C-0002' }))
+    db.transaction.mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }))
+
+    const result = await mergeCustomers('C-0001', 'C-0002', 'admin@example.com')
+
+    expect(result).toMatchObject({ status: 'merged', source: { mergedIntoCustomerId: 'C-0001' } })
+    expect(db.transaction).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['40P01', 3], ['23505', 1]])('SQLSTATE %s で試行回数を %i 回に制限する', async (code, attempts) => {
+    const error = Object.assign(new Error('DB failure'), { code })
+    db.transaction.mockRejectedValue(error)
+
+    await expect(mergeCustomers('C-0001', 'C-0002', 'admin@example.com')).rejects.toBe(error)
+    expect(db.transaction).toHaveBeenCalledTimes(attempts)
+  })
+
   it('統合後に問診・予約・名簿・来店マーカーが移行され、照合とダイブ履歴が正しく動く', async () => {
     seedCustomer(taroCustomer({ id: 'C-0001', visitCount: 1, lastVisit: '2026-06-01', guideNotes: 'メモ1' }), ['R-1'])
     seedCustomer(taroCustomer({ id: 'C-0002', visitCount: 1, lastVisit: '2026-07-01', guideNotes: 'メモ2' }), ['R-2'])

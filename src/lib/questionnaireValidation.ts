@@ -24,16 +24,20 @@ export function isGuardianConsentConfirmed(status?: string): boolean {
   return status === '同伴確認済' || status === '事前同意書受領済'
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
 export function calculateAge(birthDate: string, referenceDate = todayInJapan()): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || birthDate > referenceDate) return null
-  const parsed = new Date(`${birthDate}T00:00:00Z`)
-  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== birthDate || birthDate.startsWith('0000')) return null
+  if (!isValidIsoDate(birthDate) || !isValidIsoDate(referenceDate) || birthDate > referenceDate) return null
   return Number(referenceDate.slice(0, 4)) - Number(birthDate.slice(0, 4)) - (referenceDate.slice(5) < birthDate.slice(5) ? 1 : 0)
 }
 
 /** ダイブ日時点（不正・未指定時は日本時間の本日）の年齢を算出する（Issue #175） */
 export function calculateAgeAtDive(birthDate: string, diveDate?: string): number | null {
-  const reference = diveDate && /^\d{4}-\d{2}-\d{2}$/.test(diveDate) ? diveDate : todayInJapan()
+  const reference = diveDate && isValidIsoDate(diveDate) ? diveDate : todayInJapan()
   return calculateAge(birthDate, reference)
 }
 
