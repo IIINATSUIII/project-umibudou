@@ -5,6 +5,7 @@ import { DEFAULT_STATUS_ID, getCourseName } from '@/lib/masters'
 import { validateNewReservationInput, ReservationValidationError } from '@/lib/reservationValidation'
 import { normalizeReservationInput } from '@/lib/reservationNormalization'
 import { generateQuestionnaireToken, getQuestionnaireExpiry } from '@/lib/questionnaireToken'
+import { todayInJapan } from '@/lib/questionnaireValidation'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
 import { MSG } from '@/lib/messages'
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
 
     if (!isDate(diveDate))
       return NextResponse.json({ error: '日付が不正です' }, { status: 400 })
-    if (diveDate < new Date().toISOString().slice(0, 10))
+    if (diveDate < todayInJapan())
       return NextResponse.json({ error: '過去の日付は指定できません' }, { status: 400 })
     if (exactTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(exactTime))
       return NextResponse.json({ error: '時間が不正です' }, { status: 400 })
