@@ -77,7 +77,8 @@ export async function POST(req: NextRequest) {
     const isNewForm = typeof values.courseId === 'string' && typeof values.guestEmail === 'string' && !hasExactLegacyTime
     if (isNewForm) {
       const rawStaffId = typeof values.staffId === 'string' ? values.staffId.trim() : ''
-      const assignedStaff = rawStaffId ? await getAssignableStaffById(rawStaffId) : null
+      const assignedStaff =
+        rawStaffId && rawStaffId.length <= 50 ? await getAssignableStaffById(rawStaffId) : null
       const validation = validateNewReservationInput(body, {
         allowOta: false,
         ...(rawStaffId ? { validStaffIds: assignedStaff ? [assignedStaff.id] : [] } : {}),
@@ -133,9 +134,28 @@ export async function POST(req: NextRequest) {
     if (typeof values.time === 'string' && values.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(values.time)) {
       return staffJson({ error: '時間が不正です' }, { status: 400 })
     }
+    let legacyAssignedStaff: { id: string; displayName: string } | null = null
+    if (values.staffId !== undefined && values.staffId !== null && values.staffId !== '') {
+      if (typeof values.staffId !== 'string') {
+        return staffJson({ error: '担当スタッフが不正です' }, { status: 400 })
+      }
+      const targetStaffId = values.staffId.trim()
+      if (targetStaffId) {
+        if (targetStaffId.length > 50) {
+          return staffJson({ error: '担当スタッフIDは50文字以内で入力してください' }, { status: 400 })
+        }
+        legacyAssignedStaff = await getAssignableStaffById(targetStaffId)
+        if (!legacyAssignedStaff) {
+          return staffJson({ error: '担当スタッフが不正です' }, { status: 400 })
+        }
+      }
+    }
+    const { staffId: _ignoredStaffId, staffName: _ignoredStaffName, ...safeLegacyValues } = values
+    void _ignoredStaffId
+    void _ignoredStaffName
     const now = new Date().toISOString()
     const input: ReservationInput = {
-      ...values,
+      ...safeLegacyValues,
       id: await generateReservationId(diveDate),
       createdAt: now,
       updatedAt: now,
@@ -148,6 +168,9 @@ export async function POST(req: NextRequest) {
       timeSlot: slot as ReservationTimeSlot,
       channel: typeof values.channel === 'string' ? values.channel as ReservationInput['channel'] : 'hp',
       status: typeof values.status === 'string' ? values.status : CONFIRMED_STATUS_ID,
+      ...(legacyAssignedStaff
+        ? { staffId: legacyAssignedStaff.id, staffName: legacyAssignedStaff.displayName }
+        : {}),
       questionnaireCompleted: false,
       questionnaireToken: generateQuestionnaireToken(),
       questionnaireTokenExpiresAt: getQuestionnaireExpiry(diveDate),
@@ -234,6 +257,8 @@ export async function PATCH(req: NextRequest) {
       const targetStaffId = delta.staffId.trim()
       if (!targetStaffId) {
         delta = { ...delta, staffId: '', staffName: '' }
+      } else if (targetStaffId.length > 50) {
+        return staffJson({ error: '担当スタッフIDは50文字以内で入力してください' }, { status: 400 })
       } else {
         const assignedStaff = await getAssignableStaffById(targetStaffId)
         if (!assignedStaff) {

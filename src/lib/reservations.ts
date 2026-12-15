@@ -120,10 +120,11 @@ export async function createReservation(
   input: NewReservationInput,
   options: CreateReservationOptions = {},
 ): Promise<Reservation> {
+  const trimmedStaffId = input.staffId?.trim()
   const validated = assertValidNewReservationInput(
     input,
-    options.resolvedStaffName !== undefined && input.staffId
-      ? { validStaffIds: [input.staffId] }
+    options.resolvedStaffName !== undefined && trimmedStaffId
+      ? { validStaffIds: [trimmedStaffId] }
       : {},
   )
   if (options.sendReceipt && !options.requestKey) {

@@ -21,7 +21,7 @@ export function buildVisitHistory(
   reservation: Pick<Reservation, 'id' | 'diveDate'> | undefined,
   customers: Customer[],
   questionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[],
-  roster: Pick<RosterEntry, 'customerId' | 'reservationId' | 'diveDate'>[],
+  roster: (Pick<RosterEntry, 'customerId' | 'reservationId' | 'diveDate'> & Partial<Pick<RosterEntry, 'visitCancelled'>>)[],
 ): VisitHistory {
   const unconfirmed = {
     status: 'unconfirmed',
@@ -46,7 +46,7 @@ export function buildVisitHistory(
   const lastVisit = normalizeVisitDate(customer.lastVisit)
   const dates = [
     ...roster
-      .filter((entry) => entry.customerId === customer.id && entry.reservationId !== reservationId)
+      .filter((entry) => !entry.visitCancelled && entry.customerId === customer.id && entry.reservationId !== reservationId)
       .map((entry) => normalizeVisitDate(entry.diveDate))
       .filter(onOrBefore),
     ...(lastVisit && (!today || lastVisit < today) ? [lastVisit] : []),

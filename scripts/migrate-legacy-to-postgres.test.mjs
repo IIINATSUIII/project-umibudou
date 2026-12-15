@@ -20,6 +20,7 @@ const source = () => ({
   roster: [{
     id: 'N-1', diveDate: '2026-10-28', reservationId: 'R-1', questionnaireId: 'Q-1',
     customerId: 'C-1', age: 30, checkedInAt: '2026-10-28T09:30:00.000Z', checkInMethod: 'QR読取',
+    visitCancelled: true, visitCancelledAt: '2026-10-28T10:00:00.000Z', visitCancelReason: '台風中止',
   }],
   reservationEmails: [{
     id: 'E-1', reservationId: 'R-1', requestKey: 'key-1', recipientEmail: 'guest@example.com',
@@ -58,6 +59,7 @@ describe('legacy PostgreSQL import', () => {
     })
     expect(rows.roster[0]).toMatchObject({
       reservation_id: 'R-1', questionnaire_id: 'Q-1', checked_in_at: '2026-10-28T09:30:00.000Z',
+      visit_cancelled: true, visit_cancelled_at: '2026-10-28T10:00:00.000Z', visit_cancel_reason: '台風中止',
     })
     expect(rows.reservationEmails[0]).toMatchObject({
       request_key: 'key-1', status: 'sent', attempt_count: 1,

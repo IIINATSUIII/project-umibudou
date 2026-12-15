@@ -6,7 +6,8 @@ import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
 
 type ProgressQuestionnaire = Pick<QuestionnaireData, 'id' | 'reservationId' | 'qrUsed' | 'submissionState' | 'participantStatus'>
-type ProgressRosterEntry = Pick<RosterEntry, 'id' | 'reservationId' | 'questionnaireId'>
+type ProgressRosterEntry = Pick<RosterEntry, 'id' | 'reservationId' | 'questionnaireId'> &
+  Partial<Pick<RosterEntry, 'visitCancelled'>>
 
 export interface ReservationProgress {
   /** 予約人数（0以下や未入力のときは 0） */
@@ -35,7 +36,7 @@ export function buildReservationProgress(
   }
   const checkedIn = new Map<string, Set<string>>()
   for (const entry of roster ?? []) {
-    if (!entry.reservationId) continue
+    if (!entry.reservationId || entry.visitCancelled) continue
     // 同じ問診が二重に名簿へ入っていても1人として数える
     addTo(checkedIn, entry.reservationId, entry.questionnaireId || entry.id)
   }

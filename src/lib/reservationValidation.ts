@@ -49,7 +49,13 @@ const TIME_SLOT_VALUES: readonly Reservation['timeSlot'][] = [
   'unspecified',
 ]
 
-const MANUAL_CHANNEL_VALUES: readonly Reservation['channel'][] = ['hp', 'email', 'phone']
+export const MANUAL_CHANNEL_VALUES = ['hp', 'email', 'phone'] as const satisfies readonly Reservation['channel'][]
+export type ManualChannel = (typeof MANUAL_CHANNEL_VALUES)[number]
+export const MANUAL_CHANNEL_LABELS: Record<ManualChannel, string> = {
+  hp: 'HP手動入力',
+  email: 'メール',
+  phone: '電話',
+}
 const ALL_CHANNEL_VALUES: readonly Reservation['channel'][] = [...MANUAL_CHANNEL_VALUES, 'ota']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -174,7 +180,7 @@ export function validateNewReservationInput(
   }
 
   const staffId = optionalText(input, 'staffId', '担当スタッフID', 50, fields)
-  if (staffId) {
+  if (staffId && !fields.staffId) {
     const allowedStaffIds = options.validStaffIds ?? STAFF.map((staff) => staff.id)
     if (!allowedStaffIds.includes(staffId)) {
       fields.staffId = '担当スタッフが不正です'
