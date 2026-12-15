@@ -47,7 +47,13 @@ const TIME_SLOT_VALUES: readonly Reservation['timeSlot'][] = [
   'unspecified',
 ]
 
-const MANUAL_CHANNEL_VALUES: readonly Reservation['channel'][] = ['hp', 'email', 'phone']
+export const MANUAL_CHANNEL_VALUES = ['hp', 'email', 'phone'] as const satisfies readonly Reservation['channel'][]
+export type ManualChannel = (typeof MANUAL_CHANNEL_VALUES)[number]
+export const MANUAL_CHANNEL_LABELS: Record<ManualChannel, string> = {
+  hp: 'HP手動入力',
+  email: 'メール',
+  phone: '電話',
+}
 const ALL_CHANNEL_VALUES: readonly Reservation['channel'][] = [...MANUAL_CHANNEL_VALUES, 'ota']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
