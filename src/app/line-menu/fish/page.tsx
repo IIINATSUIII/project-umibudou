@@ -217,8 +217,8 @@ export default function FishGuidePage() {
           {judgmentState === 'judging' && <p role="status" className="text-center text-sm text-slate-600">判定中…</p>}
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
           {judgmentState === 'load-error' && image && (
-            <button type="button" onClick={() => void judge(image, lastFocus)}
-              className="w-full rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 transition hover:bg-teal-50">判定を再試行</button>
+            <button type="button" onClick={() => void judge(image, lastFocus)} disabled={choosingOrSaving || saveState === 'saved'}
+              className="w-full rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 transition hover:bg-teal-50 disabled:opacity-50">判定を再試行</button>
           )}
 
           {result && !focus && (
@@ -251,8 +251,8 @@ export default function FishGuidePage() {
                 <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3" data-testid="collection-add">
                   <label className="block text-sm font-medium text-slate-700">
                     コレクションに追加する魚
-                    <select value={pickedSpecies} onChange={(e) => { setPickedSpecies(e.target.value); setSaveState('idle'); setSaveMessage(''); setChoosing(null) }}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm">
+                    <select value={pickedSpecies} disabled={choosingOrSaving} onChange={(e) => { setPickedSpecies(e.target.value); setSaveState('idle'); setSaveMessage(''); setChoosing(null) }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm disabled:opacity-60">
                       {topCandidate && <option value="">{topCandidate.species.ja}（判定の1位）</option>}
                       {result?.candidates.slice(1).map((candidate) => (
                         <option key={candidate.species.id} value={candidate.species.id}>{candidate.species.ja}</option>
