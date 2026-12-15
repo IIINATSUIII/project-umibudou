@@ -1,9 +1,12 @@
 'use client'
 
+import { useEffect } from 'react'
 import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
 import { useAuthUser } from '@/lib/authContext'
 import { hasAnyPermission, hasPermission, type PermissionKey } from '@/lib/permissions'
+import { staffLoginUrl } from '@/lib/staffLoginDestination'
 
 type PermissionGuardProps = {
   permission?: PermissionKey
@@ -23,8 +26,16 @@ export default function PermissionGuard({
   children,
 }: PermissionGuardProps) {
   const user = useAuthUser()
+  const router = useRouter()
+  const pathname = usePathname()
 
-  if (user === undefined) {
+  useEffect(() => {
+    if (user === null) {
+      router.replace(staffLoginUrl(pathname ?? ''))
+    }
+  }, [user, router, pathname])
+
+  if (user === undefined || user === null) {
     return (
       <div className="min-h-screen bg-slate-50/60">
         <Navigation />

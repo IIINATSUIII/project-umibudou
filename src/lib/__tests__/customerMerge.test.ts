@@ -20,6 +20,7 @@ vi.mock('@/lib/dataStore', () => ({
 
 const mergeRoute = await import('@/app/api/customers/merge/route')
 const customersRoute = await import('@/app/api/customers/route')
+const rosterRoute = await import('@/app/api/roster/route')
 
 const secret = 'test-secret-for-issue-106'
 
@@ -138,8 +139,9 @@ describe('customerMerge 純粋ロジック', () => {
       cCardType: 'AOW',
     })
     const { delta, mergedReservationIds } = buildMergedCustomerUpdate(target, source, [
-      { id: 'M-1', reservationId: 'R-1', submittedAt: '2026-05-01T00:00:00Z' },
-      { id: 'M-2', reservationId: 'R-3', submittedAt: '2026-08-10T00:00:00Z' },
+      { reservationId: 'R-1', diveDate: '2026-05-01' },
+      { reservationId: 'R-3', diveDate: '2026-08-10' },
+      { reservationId: 'R-CANCELLED', diveDate: '2026-09-01', visitCancelled: true },
     ])
     expect(mergedReservationIds.sort()).toEqual(['R-1', 'R-2', 'R-3'])
     expect(delta.visitCount).toBe(3)
@@ -148,6 +150,26 @@ describe('customerMerge 純粋ロジック', () => {
     expect(delta.guideNotes).toContain('統合元のメモ')
     expect(delta.hasCCard).toBe(true)
     expect(delta.cCardType).toBe('AOW')
+  })
+
+  it('受付済みの名簿がない場合は既存の加算済み履歴・最終来店日をそのまま維持する（#188）', () => {
+    const target = makeCustomer({
+      id: 'C-9001',
+      visitCount: 1,
+      lastVisit: '2026-11-15',
+      countedReservationIds: JSON.stringify(['R-PAST-1']),
+    })
+    const source = makeCustomer({
+      id: 'C-9005',
+      visitCount: 0,
+      lastVisit: '',
+      countedReservationIds: JSON.stringify([]),
+    })
+
+    const { delta, mergedReservationIds } = buildMergedCustomerUpdate(target, source, [])
+    expect(mergedReservationIds).toEqual(['R-PAST-1'])
+    expect(delta.visitCount).toBe(1)
+    expect(delta.lastVisit).toBe('2026-11-15')
   })
 })
 
@@ -261,5 +283,66 @@ describe('Issue #106: 重複顧客の統合（JSON / Sheets 経路）', () => {
       }),
     )
     expect(reMergeRes.status).toBe(409)
+  })
+
+  it('未受付の予約に紐付いた問診がある状態で統合しても加算済みにせず、その後の受付で1回加算される（#188）', async () => {
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+    const pastDate = '2026-05-01'
+    const target = makeCustomer({
+      id: 'C-9001',
+      visitCount: 1,
+      lastVisit: pastDate,
+      countedReservationIds: JSON.stringify(['R-PAST-1']),
+    })
+    const source = makeCustomer({
+      id: 'C-9005',
+      visitCount: 0,
+      lastVisit: '',
+      countedReservationIds: JSON.stringify([]),
+    })
+    await store.addCustomer(target)
+    await store.addCustomer(source)
+    await store.addReservation(
+      makeReservation({ id: 'R-TEST-A', customerId: 'C-9001', diveDate: today, status: 'STS-03' }),
+    )
+    const unCheckedInQ = await store.addQuestionnaire(
+      makeQuestionnaire({
+        reservationId: 'R-TEST-A',
+        customerId: 'C-9001',
+        submittedAt: `${today}T08:00:00.000Z`,
+        staffReviewStatus: '確認済',
+      }),
+    )
+
+    const token = await staffToken()
+    const mergeRes = await mergeRoute.POST(
+      new NextRequest('http://localhost/api/customers/merge', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `${SESSION_COOKIE}=${token}` },
+        body: JSON.stringify({ targetCustomerId: 'C-9001', sourceCustomerId: 'C-9005' }),
+      }),
+    )
+    expect(mergeRes.status).toBe(200)
+    const mergeBody = await mergeRes.json()
+    expect(mergeBody.target.visitCount).toBe(1)
+    expect(mergeBody.target.lastVisit).toBe(pastDate)
+    expect(JSON.parse(mergeBody.target.countedReservationIds)).toEqual(['R-PAST-1'])
+
+    // 統合後に当日受付（名簿追加）を行うと、来店回数が 1 回加算されて 2 になり最終来店日が当日になる
+    const checkinRes = await rosterRoute.POST(
+      new NextRequest('http://localhost/api/roster', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `${SESSION_COOKIE}=${token}` },
+        body: JSON.stringify({ questionnaireId: unCheckedInQ.id, method: '手動照合' }),
+      }),
+    )
+    expect(checkinRes.status).toBe(200)
+    const checkinBody = await checkinRes.json()
+    expect(checkinBody.visit).toBe('counted')
+
+    const updatedCustomer = (await store.getCustomers()).find((c) => c.id === 'C-9001')
+    expect(updatedCustomer?.visitCount).toBe(2)
+    expect(updatedCustomer?.lastVisit).toBe(today)
+    expect(JSON.parse(updatedCustomer?.countedReservationIds ?? '[]').sort()).toEqual(['R-PAST-1', 'R-TEST-A'])
   })
 })

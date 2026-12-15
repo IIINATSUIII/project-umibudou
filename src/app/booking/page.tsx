@@ -7,6 +7,7 @@ import { Input, Select, Textarea } from '@/components/ui/input'
 import { buildCheckinPath, saveCheckin } from '@/lib/checkinLink'
 import { buildCancellationRequestPath, CANCELLATION_REQUEST_CUTOFF_HOUR_JST } from '@/lib/cancellationRequest'
 import { COURSES, getCourseName } from '@/lib/masters'
+import { todayInJapan } from '@/lib/questionnaireValidation'
 import { validateNewReservationInput, type ReservationFieldErrors } from '@/lib/reservationValidation'
 import type { ReservationTimeSlot } from '@/types'
 
@@ -41,7 +42,7 @@ function fieldId(name: BookingFieldName) {
 }
 
 function setMinimumDate(input: HTMLInputElement | null) {
-  if (input) input.min = new Date().toISOString().slice(0, 10)
+  if (input) input.min = todayInJapan()
 }
 
 function BookingField({ name, label, marker, hint, error, children }: {

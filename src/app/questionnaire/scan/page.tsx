@@ -15,6 +15,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
+import ScanRosterAction from '@/components/ScanRosterAction'
 import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import { calculateAgeAtDive, isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
@@ -29,6 +30,7 @@ import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
 import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
@@ -344,7 +346,9 @@ function ScanContent() {
     }
   }
   const rosterEntry = roster?.find((entry) => entry.questionnaireId === resultId)
-  const checkedIn = added || Boolean(rosterEntry)
+  // 名簿だけ保存されて来店記録に失敗した場合は、既存の受付を再操作して完了できる。
+  const needsRosterRetry = Boolean(rosterEntry && !rosterEntry.visitCancelled && (addError || result?.qrUsed === false))
+  const checkedIn = added || Boolean(rosterEntry && !needsRosterRetry)
   const holdReason = result?.checkinHoldReason?.trim()
   const blockedReason = result && !isActiveParticipantQuestionnaire(result)
     ? 'この問診票は参加者交代または一部キャンセルにより受付対象外です。'
@@ -381,9 +385,8 @@ function ScanContent() {
   }
 
   async function handleAdd() {
-    if (!result || !canWriteRoster || adding || checkedIn || blockedReason) return
+    if (!result || !canWriteRoster || adding || checkedIn || blockedReason || reservationUnconfirmed) return
     const sequence = lookupSequenceRef.current
-    setAddError('')
     setAdding(true)
     try {
       const addedResult = (await addRoster({
@@ -393,6 +396,7 @@ function ScanContent() {
         source: checkInMethod === '手動照合' && legacyHandoffId === result.id ? 'handoff' : undefined,
       })) as { entry?: RosterEntry } | undefined
       if (sequence === lookupSequenceRef.current) {
+        setAddError('')
         setAdded(true)
         setResult((current) => current?.id === result.id ? { ...current, qrUsed: true } : current)
       }
@@ -452,6 +456,9 @@ function ScanContent() {
 
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
+  const reservationUnconfirmed = Boolean(
+    reservation && !isConfirmedReservationStatus(reservation.status)
+  )
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
   const fallbackGuidance = buildScanFallbackGuidance({
     kind: fallbackKind,
@@ -674,8 +681,9 @@ function ScanContent() {
                 <div role="status">
                   {rosterEntry?.visitCancelled ? <Badge variant="warning">海況中止</Badge>
                     : checkedIn ? <Badge variant="success"><CheckCircle2 className="size-3.5" aria-hidden="true" />受付済み</Badge>
+                    : needsRosterRetry ? <Badge variant="warning">来店記録の確認が必要</Badge>
                     : holdReason ? <Badge variant="warning">受付保留</Badge>
-                    : blockedReason ? <Badge variant="warning">受付前に確認が必要</Badge>
+                    : blockedReason || reservationUnconfirmed ? <Badge variant="warning">受付前に確認が必要</Badge>
                     : result.qrUsed ? <Badge variant="warning">QR使用済み</Badge>
                     : <Badge variant="ocean">名簿追加待ち</Badge>}
                 </div>
@@ -764,13 +772,16 @@ function ScanContent() {
                 <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                   {blockedReason}
                 </p>
-              ) : canWriteRoster && (
-                <>
-                  <Button type="button" variant="success" disabled={adding} onClick={handleAdd} className="min-h-11 w-full">
-                    {adding ? '追加中…' : '名簿に追加して受付を完了'}
-                  </Button>
-                  <p className="text-xs text-slate-500">{visitCountGuide(result)}</p>
-                </>
+              ) : (
+                <ScanRosterAction
+                  reservation={reservation}
+                  canReadReservations={canReadReservations}
+                  canWriteRoster={canWriteRoster}
+                  adding={adding}
+                  retryingExisting={needsRosterRetry}
+                  onAdd={handleAdd}
+                  visitCountGuideText={visitCountGuide(result)}
+                />
               )}
             </section>
           )}

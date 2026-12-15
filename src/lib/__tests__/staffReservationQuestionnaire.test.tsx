@@ -111,41 +111,66 @@ describe('POST /api/reservations — 問診票トークン返却（#142）', () 
     })
   })
 
-  it.each([
-    ['STS-04 キャンセル', '2099-01-01', 'STS-04', '2099-01-01T15:00:00.000Z'],
-    ['STS-06 返金済', '2099-01-01', 'STS-06', '2099-01-01T15:00:00.000Z'],
-    ['過去日の予約', '2020-01-01', 'STS-03', '2020-01-01T15:00:00.000Z'],
-  ])(
-    '新規予約フォーム経由でも %s ではトークンを返さない',
-    async (_label, diveDate, status, expiresAt) => {
-      mock.createReservation.mockResolvedValue({
-        id: 'R-excluded-uuid',
-        diveDate,
-        status,
-        questionnaireToken: 'tok_should_not_expose',
-        questionnaireTokenExpiresAt: expiresAt,
-      })
+  it('新規予約フォーム経由でも 過去日の予約 ではトークンを返さない', async () => {
+    mock.createReservation.mockResolvedValue({
+      id: 'R-excluded-uuid',
+      diveDate: '2020-01-01',
+      status: 'STS-03',
+      questionnaireToken: 'tok_should_not_expose',
+      questionnaireTokenExpiresAt: '2020-01-01T15:00:00.000Z',
+    })
 
+    const res = await POST(
+      postJson({
+        guestName: '山田 太郎',
+        guestPhone: '090-1234-5678',
+        guestEmail: 'taro@example.com',
+        diveDate: '2020-01-01',
+        timeSlot: 'morning',
+        courseId: 'CRS-001',
+        guestCount: 2,
+        channel: 'phone',
+        status: 'STS-03',
+      })
+    )
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({
+      ok: true,
+      id: 'R-excluded-uuid',
+    })
+  })
+
+  it.each([
+    ['STS-04 キャンセル', 'STS-04'],
+    ['STS-05 実施済', 'STS-05'],
+    ['STS-06 返金済', 'STS-06'],
+  ])(
+    '新規予約フォーム経由で %s を指定すると 400 で拒否される（#187）',
+    async (_label, status) => {
       const res = await POST(
         postJson({
-          guestName: '山田 太郎',
-          guestPhone: '090-1234-5678',
-          guestEmail: 'taro@example.com',
-          diveDate,
+          guestName: '送信 七郎',
+          guestPhone: '090-0000-0307',
+          guestEmail: 'r7@example.com',
+          diveDate: '2099-01-01',
           timeSlot: 'morning',
           courseId: 'CRS-001',
-          guestCount: 2,
+          guestCount: 1,
           channel: 'phone',
           status,
         })
       )
 
-      expect(res.status).toBe(200)
+      expect(res.status).toBe(400)
       expect(res.headers.get('cache-control')).toBe('no-store')
       expect(await res.json()).toEqual({
-        ok: true,
-        id: 'R-excluded-uuid',
+        error: 'VALIDATION_ERROR',
+        message: '入力内容を確認してください',
+        fields: { status: '予約ステータスが不正です' },
       })
+      expect(mock.createReservation).not.toHaveBeenCalled()
     }
   )
 
@@ -178,10 +203,7 @@ describe('POST /api/reservations — 問診票トークン返却（#142）', () 
     expect(body.questionnaireToken.length).toBeGreaterThan(20)
   })
 
-  it('レガシー形式でもキャンセルステータスではトークンを返さない', async () => {
-    mock.generateReservationId.mockResolvedValue('R-20990102-legacy-cancel')
-    mock.addReservation.mockImplementation(async (reservation) => reservation)
-
+  it('レガシー形式でもキャンセルステータスは 400 で拒否される（#187）', async () => {
     const res = await POST(
       postJson({
         diveDate: '2099-01-02',
@@ -195,11 +217,11 @@ describe('POST /api/reservations — 問診票トークン返却（#142）', () 
       })
     )
 
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(400)
     expect(await res.json()).toEqual({
-      ok: true,
-      id: 'R-20990102-legacy-cancel',
+      error: '予約ステータスが不正です',
     })
+    expect(mock.addReservation).not.toHaveBeenCalled()
   })
 
   it('未認証リクエストは 401 で拒否され保存処理は呼ばれない', async () => {
