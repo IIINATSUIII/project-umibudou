@@ -61,4 +61,12 @@ describe('新規予約登録フォーム — メールアドレス必須表示�
       },
     })
   })
+
+  it('予約ステータスの選択肢は新規登録で許可された3種類（STS-01〜03）のみ表示される', () => {
+    const html = renderToStaticMarkup(<NewReservationPage />)
+    const selectMatch = html.match(/<select[^>]*id="status"[^>]*>([\s\S]*?)<\/select>/)
+    expect(selectMatch).not.toBeNull()
+    const optionValues = Array.from(selectMatch![1].matchAll(/<option[^>]*value="([^"]*)"/g)).map((m) => m[1])
+    expect(optionValues).toEqual(['STS-01', 'STS-02', 'STS-03'])
+  })
 })

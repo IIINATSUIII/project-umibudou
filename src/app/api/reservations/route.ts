@@ -13,6 +13,7 @@ import {
 import { CONFIRMED_STATUS_ID, STATUSES } from '@/lib/masters'
 import { MSG } from '@/lib/messages'
 import {
+  isNewReservationStatusId,
   validateNewReservationInput,
   ReservationValidationError,
 } from '@/lib/reservationValidation'
@@ -123,6 +124,9 @@ export async function POST(req: NextRequest) {
     }
     if (typeof values.time === 'string' && values.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(values.time)) {
       return staffJson({ error: '時間が不正です' }, { status: 400 })
+    }
+    if (values.status !== undefined && !isNewReservationStatusId(values.status)) {
+      return staffJson({ error: '予約ステータスが不正です' }, { status: 400 })
     }
     const now = new Date().toISOString()
     const input: ReservationInput = {

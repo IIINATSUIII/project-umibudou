@@ -48,4 +48,20 @@ describe('validateNewReservationInput', () => {
     const errors = validateNewReservationInput({ ...validInput, guestEmail: 'not-an-email' })
     expect(errors).toMatchObject({ok:false,fields:{guestEmail:expect.any(String)}})
   })
+
+  it.each(['STS-01', 'STS-02', 'STS-03'])('新規登録で許可されたステータス（%s）は通る', (status) => {
+    expect(validateNewReservationInput({ ...validInput, status })).toMatchObject({ ok: true })
+  })
+
+  it.each(['STS-04', 'STS-05', 'STS-06', 'STS-99', ''])(
+    '新規登録で使えないステータス（%s）はエラーになる',
+    (status) => {
+      const result = validateNewReservationInput({ ...validInput, status })
+      expect(result).toEqual({
+        ok: false,
+        message: '入力内容を確認してください',
+        fields: { status: '予約ステータスが不正です' },
+      })
+    },
+  )
 })
