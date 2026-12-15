@@ -81,8 +81,8 @@ function successPayload(questionnaire: QuestionnaireData) {
   }
 }
 
-function successResponse(questionnaire: QuestionnaireData): NextResponse {
-  return NextResponse.json(successPayload(questionnaire), {
+function successResponse(questionnaire: QuestionnaireData, hasNextParticipant: boolean): NextResponse {
+  return NextResponse.json({ ...successPayload(questionnaire), hasNextParticipant }, {
     headers: { 'Cache-Control': 'no-store' },
   })
 }
@@ -251,7 +251,12 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json(
       ownQuestionnaire
-        ? { ...successPayload(ownQuestionnaire), submissionId: ownQuestionnaire.submissionId, submitted }
+        ? {
+            ...successPayload(ownQuestionnaire),
+            submissionId: ownQuestionnaire.submissionId,
+            submitted,
+            hasNextParticipant: hasQuestionnaireGuestSlot(reservation, questionnaires),
+          }
         : { submitted },
       { headers: { 'Cache-Control': 'no-store' } },
     )
@@ -491,7 +496,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
           formData,
           ...(draftResumeCode ? { draftResumeCode } : {}),
         })
-        return successResponse(result.questionnaire)
+        return successResponse(result.questionnaire, result.hasNextParticipant)
       } catch (error) {
         if (error instanceof DataStoreError) {
           if (error.code === 'reservation_not_found') {
@@ -637,7 +642,12 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
       })
     }
 
-    return successResponse(completed)
+    return successResponse(
+      completed,
+      !isReplacementSubmission &&
+        findReservationByQuestionnaireToken([reservation], accessToken) !== undefined &&
+        hasQuestionnaireGuestSlot(reservation, priorQuestionnaire ? questionnaires : [...questionnaires, completed]),
+    )
   } catch (err) {
     if (err instanceof StoreBusyError) {
       return NextResponse.json({ error: err.message }, { status: 503, headers: { 'Cache-Control': 'no-store' } })

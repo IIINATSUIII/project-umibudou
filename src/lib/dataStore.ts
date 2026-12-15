@@ -32,6 +32,7 @@ export type PublicQuestionnaireSubmissionResult = {
   status: 'saved' | 'replayed'
   questionnaire: QuestionnaireData
   requiresStaffReview: boolean
+  hasNextParticipant: boolean
 }
 
 export type QuestionnaireResolutionResult =

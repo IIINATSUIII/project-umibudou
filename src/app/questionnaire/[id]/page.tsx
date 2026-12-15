@@ -192,6 +192,7 @@ export default function QuestionnairePage() {
   // 完了画面に表示中の受付QRの送信ID。次の参加者の入力を始める時に端末から消す。
   const [shownSubmissionId, setShownSubmissionId] = useState('')
   const [allSubmitted, setAllSubmitted] = useState(false)
+  const [hasNextParticipant, setHasNextParticipant] = useState(false)
   const [isReplacementUrl, setIsReplacementUrl] = useState(false)
   const [replacementResume, setReplacementResume] = useState<ReplacementResume | null>(null)
   const [accessRecheck, setAccessRecheck] = useState<ReplacementResume | null>(null)
@@ -364,6 +365,7 @@ export default function QuestionnairePage() {
            !Number.isFinite(Date.parse(data.qrExpiresAt)) || Date.parse(data.qrExpiresAt) <= Date.now())))
           throw new Error('送信状態を確認できませんでした。再読み込みしてください。')
         if (!active) return
+        setHasNextParticipant(data.hasNextParticipant === true)
         setIsReplacementUrl(data.isReplacement === true)
         setReplacementResume(
           data.isReplacement === true && pendingIds.includes(data.resumeSubmissionId)
@@ -753,6 +755,7 @@ export default function QuestionnairePage() {
       setQrToken(Date.parse(data.qrExpiresAt) > Date.now() ? data.qrToken : '')
       setQrExpiresAt(data.qrExpiresAt)
       setQId(data.questionnaireId)
+      setHasNextParticipant(data.hasNextParticipant === true)
       setStep('done')
       window.scrollTo(0, 0)
     } catch (error) {
@@ -1581,7 +1584,7 @@ export default function QuestionnairePage() {
                 ))}
               </div>
             )}
-            {!isReplacementUrl && (
+            {!isReplacementUrl && hasNextParticipant && (
               <button type="button" onClick={startNextParticipant}
                 className="w-full border border-ocean-300 text-ocean-700 py-3 rounded-xl font-medium hover:bg-ocean-50">
                 次の参加者の問診票を入力する

@@ -355,4 +355,10 @@ export interface RosterEntry {
   visitCancelledAt?: string
   /** 中止・来店取消の理由メモ */
   visitCancelReason?: string
+  /** GET /api/roster で表示用に結合するダイブレベル情報（永続化列ではない・Issue #176） */
+  hasCCard?: boolean
+  cCardType?: string
+  cCardOrg?: string
+  totalDives?: number | null
+  lastDivePeriod?: string
 }

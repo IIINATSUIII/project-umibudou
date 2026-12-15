@@ -23,6 +23,11 @@ const SCRYPT_KEY_LENGTH = 32
 
 export type StaffStatus = 'active' | 'suspended'
 
+export type AssignableStaffOption = {
+  id: string
+  displayName: string
+}
+
 export type StaffUser = {
   id: string
   email: string
@@ -447,6 +452,62 @@ export async function listStaffUsers(): Promise<StaffUser[]> {
     `${STAFF_USER_SELECT} ORDER BY u.display_name ASC, u.email ASC`,
   )
   return result.rows.map(mapUser)
+}
+
+/**
+ * 予約の担当スタッフ選択肢として利用できる承認済み・有効アカウント（ID と氏名のみ）を返す。
+ * メールアドレスや権限などの管理情報は含めない。
+ */
+export async function listAssignableStaff(): Promise<AssignableStaffOption[]> {
+  if (hasStaffDatabase()) {
+    const result = await query<{ id: string; display_name: string }>(
+      `SELECT id, display_name
+         FROM staff_users
+        WHERE status = 'active'
+        ORDER BY display_name ASC, id ASC`,
+    )
+    return result.rows.map((row) => ({
+      id: row.id,
+      displayName: row.display_name,
+    }))
+  }
+  if (canUseLocalStaffAuth()) {
+    const rows = await readLocalStaffUsers()
+    return rows
+      .filter((row) => row.status === 'active' && Boolean(row.id?.trim()))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.id.localeCompare(b.id))
+      .map((row) => ({
+        id: row.id,
+        displayName: row.displayName,
+      }))
+  }
+  throw new StaffAuthDatabaseError('DATABASE_URL is not configured')
+}
+
+/**
+ * 担当スタッフIDから承認済み・有効スタッフ（ID と氏名）を解決する。
+ * 停止中・承認待ち・存在しないIDは null を返す。
+ */
+export async function getAssignableStaffById(userId: string): Promise<AssignableStaffOption | null> {
+  if (hasStaffDatabase()) {
+    const result = await query<{ id: string; display_name: string }>(
+      `SELECT id, display_name
+         FROM staff_users
+        WHERE id = $1 AND status = 'active'
+        LIMIT 1`,
+      [userId],
+    )
+    return result.rows[0]
+      ? { id: result.rows[0].id, displayName: result.rows[0].display_name }
+      : null
+  }
+  if (canUseLocalStaffAuth()) {
+    const row = (await readLocalStaffUsers()).find(
+      (item) => item.id === userId && item.status === 'active',
+    )
+    return row ? { id: row.id, displayName: row.displayName } : null
+  }
+  throw new StaffAuthDatabaseError('DATABASE_URL is not configured')
 }
 
 export async function updateStaffUser(input: {

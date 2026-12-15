@@ -17,7 +17,7 @@ import { normalizeReservationInput, normalizeReservationPatch } from './reservat
 import { createReservationQuestionnaireToken, questionnaireTokenExpiryForDiveDate } from './reservationQuestionnaireToken'
 import { isConfirmedReservationStatus, isQuestionnaireReservationAllowed } from './reservationStatus'
 import { isActiveParticipantQuestionnaire } from './questionnaireCompletion'
-import { getQrError } from './questionnaireToken'
+import { getQrError, isQuestionnaireUrlValid } from './questionnaireToken'
 import { query, withTransaction } from './db'
 import {
   isReservationRepresentative,
@@ -1430,6 +1430,7 @@ async function submitQuestionnaire(
     }
 
     let replacementSourceId: string | null = null
+    let remainingGuestSlots = 0
     if (isPublicSubmission && replacementToken) {
       const sourceResult = await client.query(
         "SELECT * FROM questionnaires WHERE reservation_id = $1 AND participant_status = 'replaced' AND replacement_token = $2 FOR UPDATE",
@@ -1453,6 +1454,7 @@ async function submitQuestionnaire(
           status: 'replayed',
           questionnaire: prior,
           requiresStaffReview: prior.staffReviewStatus === '要対応',
+          hasNextParticipant: false,
         }
       }
       if (source.replacementUsedByQuestionnaireId) {
@@ -1478,34 +1480,44 @@ async function submitQuestionnaire(
       if (isPublicSubmission && prior.submissionState === 'pending') {
         throw new DataStoreError('questionnaire_replay_incomplete')
       }
+    }
+
+    if (isPublicSubmission && !replacementToken) {
+      const expiry = reservation.questionnaireTokenExpiresAt ? new Date(reservation.questionnaireTokenExpiresAt) : null
+      const expired = !expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()
+      if (!prior && expired) {
+        throw new DataStoreError('questionnaire_expired')
+      }
+
+      if (!expired) {
+        const capacity = Number.isFinite(reservation.guestCount)
+          ? Math.max(1, Math.floor(reservation.guestCount))
+          : 1
+        const countResult = await client.query(
+          `SELECT COUNT(*) AS count FROM questionnaires
+           WHERE reservation_id = $1 AND (
+             COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
+             OR (
+               participant_status = 'replaced'
+               AND COALESCE(replacement_token, '') <> ''
+               AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
+             )
+           )`,
+          [reservation.id],
+        )
+        remainingGuestSlots = capacity - Number(countResult.rows[0]?.count ?? 0)
+      }
+      if (!prior && remainingGuestSlots <= 0) {
+        throw new DataStoreError('reservation_guest_limit')
+      }
+    }
+
+    if (prior) {
       return {
         status: 'replayed',
         questionnaire: prior,
         requiresStaffReview: prior.staffReviewStatus === '要対応',
-      }
-    } else if (isPublicSubmission) {
-      const expiry = reservation.questionnaireTokenExpiresAt ? new Date(reservation.questionnaireTokenExpiresAt) : null
-      if (!expiry || Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
-        throw new DataStoreError('questionnaire_expired')
-      }
-
-      const capacity = Number.isFinite(reservation.guestCount)
-        ? Math.max(1, Math.floor(reservation.guestCount))
-        : 1
-      const countResult = await client.query(
-        `SELECT COUNT(*) AS count FROM questionnaires
-         WHERE reservation_id = $1 AND (
-           COALESCE(NULLIF(participant_status, ''), 'active') = 'active'
-           OR (
-             participant_status = 'replaced'
-             AND COALESCE(replacement_token, '') <> ''
-             AND COALESCE(replacement_used_by_questionnaire_id, '') = ''
-           )
-         )`,
-        [reservation.id],
-      )
-      if (Number(countResult.rows[0]?.count ?? 0) >= capacity) {
-        throw new DataStoreError('reservation_guest_limit')
+        hasNextParticipant: remainingGuestSlots > 0 && isQuestionnaireUrlValid(reservation),
       }
     }
 
@@ -1554,6 +1566,7 @@ async function submitQuestionnaire(
       status: 'saved',
       questionnaire,
       requiresStaffReview,
+      hasNextParticipant: remainingGuestSlots > 1 && isQuestionnaireUrlValid(reservation),
     }
   })
 }

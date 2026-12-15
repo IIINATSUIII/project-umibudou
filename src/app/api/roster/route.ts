@@ -1,10 +1,14 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { hasPermission } from '@/lib/permissions'
 import { store, type RosterCheckinDecision, type RosterCheckinResult } from '@/lib/dataStore'
 import { DataStoreConflictError, DataStoreError } from '@/lib/dataStoreErrors'
 import type { RosterEntry } from '@/types'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
-import { getRosterForList } from '@/lib/listReads'
+import { getCustomersForList, getQuestionnairesForList, getRosterForList } from '@/lib/listReads'
+import { attachDiveLevelToRoster } from '@/lib/diveLevel'
+import { RateLimitedError } from '@/lib/withRetry'
+import { MSG } from '@/lib/messages'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
@@ -38,8 +42,26 @@ export async function GET(req: NextRequest) {
   const auth = await requirePermission(req, 'roster.read')
   if (!auth.ok) return auth.response
 
-  // 予約一覧が30秒ごとに読むため、Sheetsでは短期キャッシュを通す（書込で無効化される）
-  return staffJson(await getRosterForList())
+  try {
+    // 予約一覧が30秒ごとに読むため、Sheetsでは短期キャッシュを通す（書込で無効化される）
+    const roster = await getRosterForList()
+    if (req.nextUrl.searchParams.get('includeDiveLevel') !== '1') {
+      return staffJson(roster)
+    }
+    const canReadQuestionnaires = hasPermission(auth.session, 'questionnaires.read')
+    const canReadCustomers = hasPermission(auth.session, 'customers.read')
+    const [questionnaires, customers] = await Promise.all([
+      canReadQuestionnaires ? getQuestionnairesForList().catch(() => []) : Promise.resolve([]),
+      canReadCustomers ? getCustomersForList().catch(() => []) : Promise.resolve([]),
+    ])
+    return staffJson(attachDiveLevelToRoster(roster, questionnaires, customers))
+  } catch (err) {
+    if (err instanceof RateLimitedError) {
+      return staffJson({ error: MSG.RATE_LIMITED }, { status: 503 })
+    }
+    console.error('[GET /api/roster] failed')
+    return staffJson({ error: '名簿の取得に失敗しました' }, { status: 500 })
+  }
 }
 
 /** POST /api/roster — 問診・予約・顧客を名簿へ追加（スタッフ専用） */

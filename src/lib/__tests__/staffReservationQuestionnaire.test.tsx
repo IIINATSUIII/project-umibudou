@@ -34,6 +34,8 @@ vi.mock('@/lib/session', () => ({
 }))
 vi.mock('@/lib/staffAccounts', () => ({
   getStaffUserById: mock.getStaffUserById,
+  getAssignableStaffById: vi.fn().mockResolvedValue(null),
+  StaffAuthDatabaseError: class StaffAuthDatabaseError extends Error {},
 }))
 vi.mock('@/lib/googleFormImport', () => ({
   importGoogleFormBookings: async () => ({ errors: [] }),

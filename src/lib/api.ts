@@ -65,6 +65,21 @@ export async function fetchReservations({ fresh = false }: FetchListOptions = {}
   return res.json()
 }
 
+export type AssignableStaffOption = {
+  id: string
+  displayName: string
+}
+
+export async function fetchAssignableStaff(): Promise<AssignableStaffOption[]> {
+  const res = await fetch('/api/reservations/staff')
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiRequestError(body?.error || '担当スタッフ一覧を取得できませんでした', res.status)
+  }
+  const body = await res.json().catch(() => ({}))
+  return Array.isArray(body?.staff) ? body.staff : []
+}
+
 export type CreatedReservationResponse = {
   ok?: boolean
   id?: string
@@ -410,8 +425,9 @@ export async function patchCustomer(
   return { status: 'error', message: body?.message ?? '保存に失敗しました。' }
 }
 
-export async function fetchRoster(): Promise<RosterEntry[]> {
-  const r = await fetch('/api/roster')
+export async function fetchRoster(options?: { includeDiveLevel?: boolean }): Promise<RosterEntry[]> {
+  const url = options?.includeDiveLevel ? '/api/roster?includeDiveLevel=1' : '/api/roster'
+  const r = await fetch(url)
   if (!r.ok) throw new Error('名簿を取得できません')
   return r.json()
 }
