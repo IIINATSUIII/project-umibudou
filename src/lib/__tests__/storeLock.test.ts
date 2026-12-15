@@ -1,13 +1,22 @@
 import { it,expect,vi,afterEach } from 'vitest'
-const document=vi.hoisted(()=>({held:false,active:0,maxActive:0,created:0}))
+const document=vi.hoisted(()=>({held:false,active:0,maxActive:0,created:0,owner:'',acquiredAt:'',deleted:0}))
 vi.mock('googleapis',()=>({google:{auth:{GoogleAuth:class {}},firestore:()=>({projects:{databases:{documents:{
-  createDocument:async()=>{
+  createDocument:async(params:{requestBody:{fields:{owner:{stringValue:string},acquiredAt:{timestampValue:string}}}})=>{
     if(document.held) throw Object.assign(new Error('exists'),{code:409})
     document.held=true;document.created++
+    document.owner=params.requestBody.fields.owner.stringValue
+    document.acquiredAt=params.requestBody.fields.acquiredAt.timestampValue
   },
-  delete:async()=>{document.held=false},
+  get:async()=>{
+    if(!document.held) throw Object.assign(new Error('not found'),{code:404})
+    return {data:{updateTime:`t-${document.created}`,fields:{owner:{stringValue:document.owner},acquiredAt:{timestampValue:document.acquiredAt}}}}
+  },
+  delete:async(params:{'currentDocument.updateTime'?:string})=>{
+    if(params['currentDocument.updateTime']&&params['currentDocument.updateTime']!==`t-${document.created}`) throw Object.assign(new Error('precondition'),{code:400})
+    document.held=false;document.deleted++
+  },
 }}}})}}))
-afterEach(()=>vi.unstubAllEnvs())
+afterEach(()=>{vi.unstubAllEnvs();vi.resetModules()})
 it('独立した実行インスタンスのSheets書き込みをFirestoreで直列化する',async()=>{
   vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_EMAIL','test@example.com');vi.stubEnv('GOOGLE_PRIVATE_KEY','fake');vi.stubEnv('GOOGLE_SPREADSHEET_ID','fake');vi.stubEnv('GOOGLE_DATASTORE_LOCK_PROJECT_ID','test')
   document.held=false;document.active=0;document.maxActive=0;document.created=0
@@ -37,3 +46,66 @@ it('PostgreSQLをprimaryにする場合はローカル・Firestoreロックを�
   expect(write).toHaveBeenCalledOnce()
   expect(document.created).toBe(0)
 })
+
+const stubSheets=()=>{
+  vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_EMAIL','test@example.com');vi.stubEnv('GOOGLE_PRIVATE_KEY','fake');vi.stubEnv('GOOGLE_SPREADSHEET_ID','fake');vi.stubEnv('GOOGLE_DATASTORE_LOCK_PROJECT_ID','test')
+}
+
+it('期限切れで残ったFirestoreロックは引き継いで書き込める', async () => {
+  stubSheets()
+  document.held=true;document.owner='crashed';document.acquiredAt=new Date(Date.now()-10*60_000).toISOString();document.created=1;document.deleted=0
+  const { withStoreWriteLock } = await import('../storeLock')
+  await expect(withStoreWriteLock(async()=>'saved')).resolves.toBe('saved')
+  expect(document.held).toBe(false)
+  expect(document.deleted).toBe(2)
+})
+
+it('期限内のFirestoreロックは奪わず、待ってから保存処理中にする', async () => {
+  stubSheets()
+  vi.stubEnv('STORE_LOCK_WAIT_MS', '300')
+  try {
+    document.held=true;document.owner='other';document.acquiredAt=new Date().toISOString();document.created=1;document.deleted=0
+    vi.stubEnv('STORE_LOCK_LEASE_MS', String(60 * 60_000))
+    const { withStoreWriteLock, StoreBusyError } = await import('../storeLock')
+    const write = vi.fn()
+    await expect(withStoreWriteLock(write)).rejects.toBeInstanceOf(StoreBusyError)
+    expect(write).not.toHaveBeenCalled()
+    expect(document.owner).toBe('other')
+    expect(document.deleted).toBe(0)
+  } finally {
+    document.held=false
+  }
+})
+
+it('自分のロックが引き継がれていたら、解除で他人のロックを消さない', async () => {
+  stubSheets()
+  document.held=false;document.created=0;document.deleted=0
+  const { withStoreWriteLock } = await import('../storeLock')
+  await withStoreWriteLock(async () => {
+    // 処理が長引いている間に、別のプロセスが期限切れとして引き継いだ
+    document.owner='taker'
+  })
+  expect(document.held).toBe(true)
+  expect(document.deleted).toBe(0)
+  document.held=false
+})
+
+it('期限切れで残ったローカルロック（開発中の強制終了など）は引き継いで書き込める', async () => {
+  const { mkdtemp, mkdir, writeFile, rm, access } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const pathModule = await import('node:path')
+  const dir = await mkdtemp(pathModule.join(tmpdir(), 'lock-'))
+  try {
+    vi.stubEnv('LOCAL_DATA_DIR', dir)
+    vi.stubEnv('GOOGLE_PRIVATE_KEY', '')
+    const lock = pathModule.join(dir, '.write-lock')
+    await mkdir(lock)
+    await writeFile(pathModule.join(lock, 'owner.json'), JSON.stringify({ owner: 'crashed', acquiredAt: new Date(Date.now() - 10 * 60_000).toISOString() }))
+    const { withStoreWriteLock } = await import('../storeLock')
+    await expect(withStoreWriteLock(async () => 'saved')).resolves.toBe('saved')
+    await expect(access(lock)).rejects.toThrow()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
