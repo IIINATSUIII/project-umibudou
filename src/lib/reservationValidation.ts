@@ -28,6 +28,8 @@ export type ReservationValidationOptions = {
   allowOta?: boolean
   /** 公開予約など、過去日を許可しない経路で false にする。 */
   allowPastDate?: boolean
+  /** 担当スタッフIDの許可リスト（指定時は固定マスタではなくこの一覧で検証する）。 */
+  validStaffIds?: readonly string[]
 }
 
 export class ReservationValidationError extends Error {
@@ -178,8 +180,11 @@ export function validateNewReservationInput(
   }
 
   const staffId = optionalText(input, 'staffId', '担当スタッフID', 50, fields)
-  if (staffId && !STAFF.some((staff) => staff.id === staffId)) {
-    fields.staffId = '担当スタッフが不正です'
+  if (staffId && !fields.staffId) {
+    const allowedStaffIds = options.validStaffIds ?? STAFF.map((staff) => staff.id)
+    if (!allowedStaffIds.includes(staffId)) {
+      fields.staffId = '担当スタッフが不正です'
+    }
   }
 
   if (Object.keys(fields).length > 0) {
@@ -206,8 +211,11 @@ export function validateNewReservationInput(
   }
 }
 
-export function assertValidNewReservationInput(input: NewReservationInput): NewReservationInput {
-  const result = validateNewReservationInput(input, { allowOta: true })
+export function assertValidNewReservationInput(
+  input: NewReservationInput,
+  options: ReservationValidationOptions = {},
+): NewReservationInput {
+  const result = validateNewReservationInput(input, { allowOta: true, ...options })
   if (!result.ok) throw new ReservationValidationError(result.fields, result.message)
   return result.data
 }

@@ -27,6 +27,8 @@ export type CreateReservationOptions = {
   sendReceipt?: boolean
   /** 公開POSTの再送を同じ予約へ収束させるキー。 */
   requestKey?: string
+  /** 承認済みスタッフアカウントから解決した担当スタッフ名（指定時は固定マスタより優先）。 */
+  resolvedStaffName?: string
 }
 
 export class ReservationIdempotencyConflictError extends Error {
@@ -118,7 +120,13 @@ export async function createReservation(
   input: NewReservationInput,
   options: CreateReservationOptions = {},
 ): Promise<Reservation> {
-  const validated = assertValidNewReservationInput(input)
+  const trimmedStaffId = input.staffId?.trim()
+  const validated = assertValidNewReservationInput(
+    input,
+    options.resolvedStaffName !== undefined && trimmedStaffId
+      ? { validStaffIds: [trimmedStaffId] }
+      : {},
+  )
   if (options.sendReceipt && !options.requestKey) {
     throw new Error('公開予約の再送キーがありません')
   }
@@ -151,7 +159,9 @@ export async function createReservation(
       guestCount: validated.guestCount,
       status: validated.status ?? DEFAULT_STATUS_ID,
       staffId: validated.staffId,
-      staffName: getStaffName(validated.staffId),
+      staffName: validated.staffId
+        ? (options.resolvedStaffName ?? getStaffName(validated.staffId))
+        : '',
       channel: validated.channel,
       questionnaireCompleted: false,
       questionnaireToken: generateQuestionnaireToken(),
@@ -206,7 +216,9 @@ export async function patchReservation(
         typeof delta.courseId === 'string' ? getCourseName(delta.courseId) : ''
     }
     if (Object.prototype.hasOwnProperty.call(delta, 'staffId')) {
-      patch.staffName = getStaffName(delta.staffId)
+      patch.staffName = Object.prototype.hasOwnProperty.call(delta, 'staffName')
+        ? delta.staffName
+        : getStaffName(delta.staffId)
     }
     try {
       await store.updateReservation(id, patch, expectedUpdatedAt)
