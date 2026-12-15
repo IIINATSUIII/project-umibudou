@@ -7,7 +7,9 @@ import { ChevronDown, LogOut, Plus, Waves, X } from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
 import { Button } from '@/components/ui/button'
+import CheckinNavCount from '@/components/CheckinNavCount'
 import { canCreateReservation, visibleNavItems } from '@/lib/navigation'
+import { useNavigationCheckinCount } from '@/lib/useCheckinInbox'
 import { cn } from '@/lib/utils'
 
 /**
@@ -18,17 +20,20 @@ export default function AppShell({
   title,
   subtitle,
   actions,
+  checkinCount,
   children,
 }: {
   title?: string
   subtitle?: string
   actions?: React.ReactNode
+  checkinCount?: number | null
   children: React.ReactNode
 }) {
   const pathname = usePathname()
   const router = useRouter()
   const refreshAuth = useAuthRefresh()
   const user = useAuthUser()
+  const pendingCheckinCount = useNavigationCheckinCount(user, checkinCount)
 
   const [menuOpen, setMenuOpen] = useState(false)
   const drawerRef = useRef<HTMLDialogElement>(null)
@@ -196,6 +201,7 @@ export default function AppShell({
                   )}
                 />
                 <span className="truncate">{item.label}</span>
+                <CheckinNavCount href={item.href} count={pendingCheckinCount} className="ml-auto" />
               </Link>
             )
           })}
@@ -269,11 +275,12 @@ export default function AppShell({
               >
                 <span
                   className={cn(
-                    'flex h-7 w-10 items-center justify-center rounded-full transition-colors',
+                    'relative flex h-7 w-10 items-center justify-center rounded-full transition-colors',
                     active && 'bg-ocean-50 text-ocean-700'
                   )}
                 >
                   <Icon className="h-4 w-4" />
+                  <CheckinNavCount href={item.href} count={pendingCheckinCount} className="absolute -right-1 -top-1" />
                 </span>
                 <span>{item.mobileLabel}</span>
               </Link>

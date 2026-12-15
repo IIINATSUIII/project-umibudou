@@ -22,7 +22,7 @@ JWTは既存のHTTP-only Cookie `odp_session`を使用する。HS256の署名、
 
 `src/proxy.ts`で画面の未認証アクセスを `/login` へ誘導する。公開APIは `/api/public/` 配下、ログインAPIは `/api/auth` の完全一致で区分する。`/api/publicity`、`/api/auth-extra` 等を公開扱いにしない。`/questionnaire/scan` とその配下は保護する。公開リッチメニュー画像は `/line-rich-menu.png` の完全一致だけを例外とする。
 
-公開予約・公開問診・QRの既存フローは、スタッフCookieなしで利用できる。問診・受付QRは既存の予約トークン、有効期限、予約状態、使用済み状態の検証を維持する。`/api/cron/sheets-outbox` は `CRON_SECRET` による独立したBearer認証を行う。
+公開予約・公開問診・QRの既存フローは、スタッフCookieなしで利用できる。問診・受付QRは既存の予約トークン、有効期限、予約状態、使用済み状態の検証を維持する。`/api/cron/sheets-outbox`、`/api/cron/reservation-emails`、`/api/cron/questionnaire-drafts` は `CRON_SECRET` による独立したBearer認証を行う。
 
 ## Sheets初期化・移行
 

@@ -159,8 +159,11 @@ describe('PostgreSQL 海況中止・来店回数取り消し（#177）', () => {
   it('recordCheckinVisit は roster_entries を FOR UPDATE でロックして海況中止との並行レースを防ぐ', async () => {
     db.query.mockImplementation(async (sql: string) => {
       const text = sql.trim()
-      if (text.startsWith('SELECT * FROM questionnaires WHERE id = $1 FOR UPDATE')) {
+      if (text.startsWith('SELECT * FROM questionnaires WHERE id = $1')) {
         return { rows: [{ id: 'Q-2', reservation_id: 'R-2', customer_id: 'C-1', staff_review_status: '確認済' }] }
+      }
+      if (text.startsWith('SELECT * FROM reservations WHERE id = $1')) {
+        return { rows: [{ id: 'R-2', dive_date: '2026-08-20', status: 'STS-03' }] }
       }
       if (text.startsWith('SELECT id, customer_id FROM roster_entries')) {
         return { rows: [] }

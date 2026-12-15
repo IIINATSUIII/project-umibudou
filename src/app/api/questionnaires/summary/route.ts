@@ -4,6 +4,7 @@ import { getQuestionnairesForList, getReservationsForList } from '@/lib/listRead
 import { toQuestionnaireListItems } from '@/lib/questionnaireList'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { USE_POSTGRES } from '@/lib/dataStore'
 
 export const runtime = 'nodejs'
 
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       getReservationsForList({ fresh }),
     ])
     const targets = id ? questionnaires.filter((questionnaire) => questionnaire.id === id) : questionnaires
-    return staffJson(toQuestionnaireListItems(targets, reservations))
+    return staffJson(toQuestionnaireListItems(targets, reservations, { includePending: USE_POSTGRES }))
   } catch (err) {
     console.error('[GET /api/questionnaires/summary]', err)
     if (err instanceof RateLimitedError)

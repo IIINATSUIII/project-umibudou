@@ -1,19 +1,21 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
-import { store, USE_POSTGRES } from '@/lib/dataStore'
-import { DataStoreConflictError } from '@/lib/dataStoreErrors'
-import type { QuestionnaireData, RosterEntry } from '@/types'
+import { store, type RosterCheckinDecision, type RosterCheckinResult } from '@/lib/dataStore'
+import { DataStoreConflictError, DataStoreError } from '@/lib/dataStoreErrors'
+import type { RosterEntry } from '@/types'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { cancelRosterVisitInLock, hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
 
 /** 通信断などで当日記録できなかった案件を翌日以降に復旧できる最大遡及日数（Issue #125）。 */
 const RECOVERY_MAX_DAYS = 30
+const HANDOFF_RESERVATION_CHANGED = '確定済みの当日予約を確認できません。予約状況を確認してください。'
 
 function daysBetweenYmd(olderYmd: string, newerYmd: string): number {
   const older = new Date(`${olderYmd}T00:00:00Z`).getTime()
@@ -50,6 +52,7 @@ export async function POST(req: NextRequest) {
       questionnaireId?: string
       qrToken?: string
       method?: RosterEntry['checkInMethod']
+      source?: 'handoff'
       /** 通信断などで当日記録できなかった案件を翌日以降に手動復旧する場合のみ true（Issue #125） */
       recovery?: boolean
     }
@@ -59,24 +62,19 @@ export async function POST(req: NextRequest) {
     }
     const method = body.method
     const recovery = body.recovery === true
+    const handoff = body.source === 'handoff'
+    if (handoff && (method !== '手動照合' || recovery)) {
+      return staffJson({ error: '受付待ちからの名簿追加は当日の手動照合でのみ実行できます。' }, { status: 400 })
+    }
     if (recovery && method !== '手動照合') {
       return staffJson({ error: '日付をまたぐ復旧受付は手動照合でのみ実行できます。' }, { status: 400 })
     }
-    const result = await withStoreWriteLock(async () => {
-      const [questionnaires, reservations, roster] = await Promise.all([
-        store.getQuestionnaires(), store.getReservations(), store.getRoster(),
-      ])
-      // 名簿追加＝当日受付。本人確認済みの顧客に紐付く票なら来店回数を1回だけ加算する（Issue #96）。
-      // JSON・Sheetsはここで読んだ問診・予約・名簿を渡し、読み直すのは顧客だけにする（Sheetsの読取枠、Issue #68）。
-      const countVisit = (id: string, rosterAfter: RosterEntry[]) => USE_POSTGRES && store.recordCheckinVisit
-        ? store.recordCheckinVisit(id)
-        : recordCheckinVisitInLock(store, id, { questionnaires, reservations, roster: rosterAfter })
-      const q = questionnaires.find((item) => item.id === questionnaireId) as QuestionnaireData | undefined
+    const decide: RosterCheckinDecision = (q, reservation, existing) => {
       if (!q) return { error: '問診情報が見つかりません' }
+      if (q.submissionState === 'pending') return { error: '問診票の提出が完了していないため受付できません。' }
       if (!isActiveParticipantQuestionnaire(q)) {
         return { error: 'この問診票は参加者交代または一部キャンセルにより枠外となっているため受付できません。' }
       }
-      const existing = roster.find((item) => item.questionnaireId === q.id)
       if (method === 'QR読取') {
         if (!body.qrToken || body.qrToken !== q.qrToken) return { error: 'QRコードが無効です' }
         // 名簿に追加済みの問診は、QRが使用済み・期限切れでも下の「追加済み」の処理へ進める。
@@ -85,7 +83,6 @@ export async function POST(req: NextRequest) {
         if (qrError === 'QR_USED') return { error: 'MSG-22：このQRコードは受付済みです。' }
         if (qrError) return { error: 'MSG-10：QRコードの有効期限が切れています。' }
       }
-      const reservation = reservations.find((item) => item.id === q.reservationId)
       if (!reservation) return { error: '予約情報が見つかりません' }
       if (!isReservationActive(reservation)) return { error: '予約情報が無効です' }
       const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
@@ -103,9 +100,10 @@ export async function POST(req: NextRequest) {
         if (existing.visitCancelled) {
           return { error: 'この問診票は海況中止（来店対象外）として処理済みのため再受付できません。' }
         }
-        if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
-        // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
-        return { ok: true, entry: existing, alreadyExists: true, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, roster) }
+        return { entry: existing }
+      }
+      if (handoff && !isConfirmedReservationStatus(reservation.status)) {
+        return { error: HANDOFF_RESERVATION_CHANGED }
       }
       if (q.checkinHoldReason?.trim()) {
         return { error: '受付保留中のため名簿へ追加できません。保留を解除してから受付してください。' }
@@ -124,16 +122,39 @@ export async function POST(req: NextRequest) {
         course: reservation.courseName, staffName: reservation.staffName || '', checkedInAt: new Date().toISOString(),
         checkInMethod: recovery ? '手動復旧' : method,
       }
-      const savedEntry = await store.addRoster(entry)
-      // 手動照合でも名簿に追加された問診は再受付不可とする。
-      if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
-      const saved = savedEntry ?? entry
-      return { ok: true, entry: saved, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, [...roster, saved]) }
-    })
-    if (result.error) {
+      return { entry }
+    }
+
+    let result: RosterCheckinResult
+    if (store.checkInRoster) {
+      result = await store.checkInRoster(questionnaireId, decide, { requireConfirmedReservation: handoff })
+    } else {
+      result = await withStoreWriteLock(async (): Promise<RosterCheckinResult> => {
+        const [questionnaires, reservations, roster] = await Promise.all([
+          store.getQuestionnaires(), store.getReservations(), store.getRoster(),
+        ])
+        const questionnaire = questionnaires.find((item) => item.id === questionnaireId)
+        const reservation = reservations.find((item) => item.id === questionnaire?.reservationId)
+        const existing = roster.find((item) => item.questionnaireId === questionnaireId)
+        const decision = decide(questionnaire, reservation, existing)
+        if ('error' in decision) return decision
+
+        const saved = existing ?? (await store.addRoster(decision.entry)) ?? decision.entry
+        if (!questionnaire?.qrUsed) await store.updateQuestionnaire(questionnaireId, { qrUsed: true })
+        // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
+        // 共有ロック内で読んだデータを再利用し、Sheetsの読取回数を抑える。
+        const visit = await recordCheckinVisitInLock(store, questionnaireId, {
+          questionnaires, reservations, roster: existing ? roster : [...roster, saved],
+        })
+        return { ok: true, entry: saved, ...(existing ? { alreadyExists: true } : {}), visit }
+      })
+    }
+    if ('error' in result) {
       const errorMessage = result.error
       const status =
         errorMessage.includes('MSG-22') ||
+        errorMessage === HANDOFF_RESERVATION_CHANGED ||
+        errorMessage.includes('提出が完了していない') ||
         errorMessage.includes('本日の予約') ||
         errorMessage.includes('未来日の予約') ||
         errorMessage.includes('復旧受付できる期間') ||
@@ -147,8 +168,14 @@ export async function POST(req: NextRequest) {
           : 400
       return staffJson({ error: errorMessage }, { status })
     }
-    return staffJson(result)
+    return staffJson({ ...result, ...(recovery ? { recovered: true } : {}) })
   } catch (err) {
+    if (err instanceof DataStoreError && err.code === 'reservation_not_confirmed') {
+      return staffJson({ error: HANDOFF_RESERVATION_CHANGED }, { status: 409 })
+    }
+    if (err instanceof DataStoreError && err.code === 'checkin_questionnaire_changed') {
+      return staffJson({ error: '問診票の状態が変更されました。受付待ちから開き直して確認してください。' }, { status: 409 })
+    }
     console.error('[POST /api/roster]', err)
     return staffJson({ error: '名簿への追加に失敗しました' }, { status: 500 })
   }

@@ -12,6 +12,8 @@
 
 /** 状態確認GETで送信IDを送るヘッダー（カンマ区切り・新しい順）。 */
 export const SUBMISSION_IDS_HEADER = 'x-submission-ids'
+/** 同じURLで未完了の送信を再送するための確認用。QRや氏名の表示資格には使わない。 */
+export const PENDING_SUBMISSION_IDS_HEADER = 'x-pending-submission-ids'
 /** 端末に残す・サーバーが受け付ける送信IDの上限。 */
 export const MAX_COMPLETED_SUBMISSIONS = 5
 
@@ -69,17 +71,18 @@ export function readCompletedSubmissions(
   }
 }
 
-/** 送信に成功した送信IDを先頭に保存する。保存領域が使えなくても例外にしない。 */
+/** 送信に成功した送信IDを先頭に保存する。保存できなければ false を返す。 */
 export function rememberCompletedSubmission(
   submissionId: string,
   storage: StorageGetter = browserStorage,
-): void {
-  if (!UUID_PATTERN.test(submissionId)) return
+): boolean {
+  if (!UUID_PATTERN.test(submissionId)) return false
   try {
     const store = storage()
     save(store, [submissionId, ...parse(store.getItem(STORAGE_KEY))])
+    return true
   } catch {
-    // Without storage the QR is still shown now; staff can check in manually later.
+    return false
   }
 }
 
