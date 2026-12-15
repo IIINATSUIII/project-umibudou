@@ -12,7 +12,6 @@ describe('ScanRosterAction — 未確定・非確定予約の警告表示と名�
           canReadReservations={true}
           canWriteRoster={true}
           adding={false}
-          added={false}
           onAdd={vi.fn()}
           visitCountGuideText="ガイド文言"
         />,
@@ -21,7 +20,7 @@ describe('ScanRosterAction — 未確定・非確定予約の警告表示と名�
       expect(html).toContain('role="alert"')
       expect(html).toContain('予約が確定していないため受付できません。予約管理で確定してください。')
       expect(html).toContain('href="/reservations"')
-      const buttonMatch = html.match(/<button[^>]*>名簿へ追加<\/button>/)
+      const buttonMatch = html.match(/<button[^>]*>名簿に追加して受付を完了<\/button>/)
       expect(buttonMatch).not.toBeNull()
       expect(buttonMatch![0]).toMatch(/\sdisabled(?:=""|\s|>)/)
     },
@@ -36,7 +35,6 @@ describe('ScanRosterAction — 未確定・非確定予約の警告表示と名�
           canReadReservations={true}
           canWriteRoster={true}
           adding={false}
-          added={false}
           onAdd={vi.fn()}
           visitCountGuideText="ガイド文言"
         />,
@@ -45,7 +43,7 @@ describe('ScanRosterAction — 未確定・非確定予約の警告表示と名�
       expect(html).toContain('role="alert"')
       expect(html).toContain('この予約は確定済みではないため受付できません。予約状況を確認してください。')
       expect(html).not.toContain('予約管理で確定してください')
-      const buttonMatch = html.match(/<button[^>]*>名簿へ追加<\/button>/)
+      const buttonMatch = html.match(/<button[^>]*>名簿に追加して受付を完了<\/button>/)
       expect(buttonMatch).not.toBeNull()
       expect(buttonMatch![0]).toMatch(/\sdisabled(?:=""|\s|>)/)
     },
@@ -60,14 +58,13 @@ describe('ScanRosterAction — 未確定・非確定予約の警告表示と名�
           canReadReservations={true}
           canWriteRoster={true}
           adding={false}
-          added={false}
           onAdd={vi.fn()}
           visitCountGuideText="ガイド文言"
         />,
       )
 
       expect(html).not.toContain('role="alert"')
-      const buttonMatch = html.match(/<button[^>]*>名簿へ追加<\/button>/)
+      const buttonMatch = html.match(/<button[^>]*>名簿に追加して受付を完了<\/button>/)
       expect(buttonMatch).not.toBeNull()
       expect(buttonMatch![0]).not.toMatch(/\sdisabled(?:=""|\s|>)/)
     },

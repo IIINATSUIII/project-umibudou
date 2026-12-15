@@ -9,7 +9,7 @@ export type ScanRosterActionProps = {
   canReadReservations: boolean
   canWriteRoster: boolean
   adding: boolean
-  added: boolean
+  retryingExisting?: boolean
   onAdd: () => void
   visitCountGuideText: string
 }
@@ -28,7 +28,7 @@ export default function ScanRosterAction({
   canReadReservations,
   canWriteRoster,
   adding,
-  added,
+  retryingExisting = false,
   onAdd,
   visitCountGuideText,
 }: ScanRosterActionProps) {
@@ -57,11 +57,11 @@ export default function ScanRosterAction({
           <Button
             type="button"
             variant="success"
-            disabled={adding || added || reservationUnconfirmed}
+            disabled={adding || reservationUnconfirmed}
             onClick={onAdd}
-            className="w-full"
+            className="min-h-11 w-full"
           >
-            {adding ? '追加中…' : added ? '名簿に追加しました' : '名簿へ追加'}
+            {adding ? '処理中…' : retryingExisting ? '来店記録を再確認' : '名簿に追加して受付を完了'}
           </Button>
           <p className="text-xs text-slate-500">{visitCountGuideText}</p>
         </>
