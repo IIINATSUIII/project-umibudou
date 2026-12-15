@@ -8,6 +8,7 @@
 
 import { normalizeCustomerText } from './customerSearch'
 import type { Customer } from '@/types'
+import { isValidTotalDives } from './diveLevel'
 
 // ─── Cカード種別による絞り込み（DB設計 §3-1 No.17） ─────────────
 
@@ -120,13 +121,21 @@ export function formatLastVisitAgo(lastVisit: string, today: Date = new Date()):
 
 // ─── 並び替え ─────────────────────────────────────────────────
 
-export const CUSTOMER_SORTS = ['lastVisitDesc', 'visitCountDesc', 'kanaAsc'] as const
+export const CUSTOMER_SORTS = [
+  'lastVisitDesc',
+  'visitCountDesc',
+  'totalDivesDesc',
+  'totalDivesAsc',
+  'kanaAsc',
+] as const
 
 export type CustomerSort = (typeof CUSTOMER_SORTS)[number]
 
 export const CUSTOMER_SORT_LABELS: Record<CustomerSort, string> = {
   lastVisitDesc:  '最終来店が新しい順',
-  visitCountDesc: '来店回数が多い順',
+  visitCountDesc: '来店回数（当店）が多い順',
+  totalDivesDesc: '経験本数（総本数）が多い順',
+  totalDivesAsc:  '経験本数（総本数）が少ない順',
   kanaAsc:        'かな五十音順',
 }
 
@@ -139,6 +148,25 @@ export function sortCustomers(customers: Customer[], sort: CustomerSort): Custom
       return sorted.sort((a, b) => (b.lastVisit || '').localeCompare(a.lastVisit || ''))
     case 'visitCountDesc':
       return sorted.sort((a, b) => b.visitCount - a.visitCount)
+    case 'totalDivesDesc':
+      // 未回答（null・NaN等）は常に末尾へ
+      return sorted.sort((a, b) => {
+        const aVal = isValidTotalDives(a.totalDives) ? a.totalDives : null
+        const bVal = isValidTotalDives(b.totalDives) ? b.totalDives : null
+        if (aVal === null && bVal === null) return 0
+        if (aVal === null) return 1
+        if (bVal === null) return -1
+        return bVal - aVal
+      })
+    case 'totalDivesAsc':
+      return sorted.sort((a, b) => {
+        const aVal = isValidTotalDives(a.totalDives) ? a.totalDives : null
+        const bVal = isValidTotalDives(b.totalDives) ? b.totalDives : null
+        if (aVal === null && bVal === null) return 0
+        if (aVal === null) return 1
+        if (bVal === null) return -1
+        return aVal - bVal
+      })
     case 'kanaAsc':
       return sorted.sort((a, b) => customerKanaKey(a).localeCompare(customerKanaKey(b), 'ja'))
   }
