@@ -101,7 +101,7 @@ export default function FishCollectionPage() {
   const percent = Math.round((progress.found / progress.total) * 100)
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
+    <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
         <Link href="/line-menu/fish" className="text-sm font-medium text-teal-800 hover:underline">← おさかな図鑑へ</Link>
         <header className="mb-5 mt-5 text-center">
@@ -134,7 +134,7 @@ export default function FishCollectionPage() {
 
             {entries.length > 0 && (
               <Link href="/line-menu/fish/aquarium" data-testid="aquarium-link"
-                className="mt-3 flex items-center justify-between rounded-2xl bg-gradient-to-r from-sky-500 to-teal-500 p-4 text-white shadow-sm transition hover:brightness-105">
+                className="mt-3 flex items-center justify-between rounded-lg bg-ocean-600 p-4 text-white transition-colors hover:bg-ocean-700">
                 <span className="font-bold">🐠 マイ水槽で泳がせる</span>
                 <span className="text-xs opacity-90">タップで名前・エサやり →</span>
               </Link>
