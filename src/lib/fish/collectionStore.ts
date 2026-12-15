@@ -3,7 +3,9 @@
  * テストでは、IDBFactory を差し替えて使う（fake-indexeddb）。
  */
 import {
+  COLLECTION_MESSAGES,
   CollectionError,
+  isSpeciesId,
   validateNewEntry,
   type CollectionEntry,
 } from './collection'
@@ -100,6 +102,23 @@ export class CollectionStore {
     const store = tx.objectStore(STORE)
     const current = await request<CollectionEntry | undefined>(store.get(id))
     if (current) store.put({ ...current, sprite })
+    await done(tx)
+  }
+
+  /**
+   * 魚の種類を直す（誤った判定や「わからない」で保存した記録を、あとから正しい魚にする）。
+   * 自分で選び直した記録になる（source: 'manual'）。写真・切り抜き・育てた成長（fed）はそのまま残す。
+   * 記録がなければ何もしない。
+   */
+  async setSpecies(id: string, speciesId: number | null): Promise<void> {
+    if (speciesId !== null && !isSpeciesId(speciesId)) {
+      throw new CollectionError('INVALID_SPECIES', COLLECTION_MESSAGES.INVALID_SPECIES)
+    }
+    const db = await this.open()
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const current = await request<CollectionEntry | undefined>(store.get(id))
+    if (current) store.put({ ...current, speciesId, source: 'manual' })
     await done(tx)
   }
 
