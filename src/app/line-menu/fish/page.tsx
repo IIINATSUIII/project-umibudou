@@ -7,6 +7,7 @@ import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
 import { CollectionStore, isCollectionSupported, requestPersistentStorage } from '@/lib/fish/collectionStore'
 import { countFound } from '@/lib/fish/collection'
 import { downscalePhoto } from '@/lib/fish/downscalePhoto'
+import { MODEL_VERSION } from '@/lib/fish/classify'
 import FishFocusPreview from './FishFocusPreview'
 import SpriteChooser from './SpriteChooser'
 
@@ -153,6 +154,8 @@ export default function FishGuidePage() {
         speciesId: speciesIdToAdd,
         source: pickedSpecies === '' ? 'ai' : 'manual',
         topProbability: topCandidate?.probability ?? 0,
+        // どのモデルの判定だったかを残す（判定の結果が無いときは残さない）
+        ...(topCandidate ? { modelVersion: MODEL_VERSION } : {}),
         photo: choosing,
         sprite,
       })

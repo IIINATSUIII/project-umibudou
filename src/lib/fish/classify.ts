@@ -27,7 +27,12 @@ const STD = [0.229, 0.224, 0.225] as const
 /** 1位のスコアと、2位との差が両方の基準を満たしたときに1位を初期選択する。 */
 export const CONFIDENT_THRESHOLD = 0.5
 export const CONFIDENT_MARGIN = 0.12
-export const MODEL_URL = '/models/fish/fish-s150-v1.onnx'
+/**
+ * 魚の判定モデルの版。記録に残して、あとで「どのモデルの判定だったか」を区別できるようにする（#213）。
+ * モデルを差し替えるときは、ファイル名といっしょにこの値も変える
+ */
+export const MODEL_VERSION = 'fish-s150-v1'
+export const MODEL_URL = `/models/fish/${MODEL_VERSION}.onnx`
 
 /** 毒・とげ・かみつきの注意（名前による簡易の判定。正確な安全情報ではない） */
 const CAUTIONS: ReadonlyArray<readonly [string, string]> = [
