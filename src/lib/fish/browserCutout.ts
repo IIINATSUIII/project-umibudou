@@ -30,15 +30,16 @@ const STD = [0.229, 0.224, 0.225] as const
 let sessionLoading: Promise<OrtSession> | null = null
 
 function loadCutoutModel(): Promise<OrtSession> {
-  // 通信が止まっても「魚を切り抜いています…」のまま戻らないよう、時間切れにする（切り抜けなかった扱いで泡になる）
-  sessionLoading ??= withTimeout((async () => {
+  sessionLoading ??= (async () => {
     const ort = await loadOrt()
     return ort.InferenceSession.create(CUTOUT_MODEL_URL, { executionProviders: ['wasm'] })
-  })(), MODEL_LOAD_TIMEOUT_MS).catch((error) => {
+  })().catch((error) => {
     sessionLoading = null
     throw error
   })
-  return sessionLoading
+  // 通信が止まっても「魚を切り抜いています…」のまま戻らないよう、待つのは時間までにする
+  // （切り抜けなかった扱いで泡になる）。読み込み自体は続け、次に切り抜くときに使う
+  return withTimeout(sessionLoading, MODEL_LOAD_TIMEOUT_MS)
 }
 
 function makeCanvas(width: number, height: number): HTMLCanvasElement {

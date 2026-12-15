@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decodeOptionsForMaxSide, readImageSize } from '../fish/imageSize'
-import { GIF_HEAD, JPEG_HEAD, PNG_HEAD, WEBPL_HEAD, WEBP_HEAD } from './fixtures/imageHeaders'
+import { decodeOptionsForMaxSide, readImageInfo, readImageSize } from '../fish/imageSize'
+import { GIF_HEAD, JPEG_HEAD, JPEG_ROT6_HEAD, JPEG_ROT8_HEAD, PNG_HEAD, WEBPL_HEAD, WEBP_HEAD } from './fixtures/imageHeaders'
 import { ModelLoadTimeoutError, withTimeout } from '../fish/browserClassifier'
 
 const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, 'base64'))
@@ -41,6 +41,31 @@ describe('decodeOptionsForMaxSide(展開と同時に縮小する設定)', () => 
     expect(decodeOptionsForMaxSide({ width: 3000, height: 4000 }, 2048)).toEqual({ resizeWidth: 1536, resizeQuality: 'high' })
     expect(decodeOptionsForMaxSide({ width: 2048, height: 1000 }, 2048)).toEqual({})
     expect(decodeOptionsForMaxSide(null, 2048)).toEqual({})
+  })
+})
+
+describe('写真の向き（EXIF）を考えた縮小', () => {
+  it('JPEG の撮影情報から向きを読む（回転なしは 1）', () => {
+    expect(readImageInfo(bytes(JPEG_ROT6_HEAD.base64))).toEqual({ width: 8000, height: 6000, orientation: 6 })
+    expect(readImageInfo(bytes(JPEG_ROT8_HEAD.base64))).toEqual({ width: 4000, height: 1000, orientation: 8 })
+    expect(readImageInfo(bytes(JPEG_HEAD.base64))?.orientation).toBe(1)
+    expect(readImageInfo(bytes(PNG_HEAD.base64))?.orientation).toBe(1)
+  })
+
+  it('90度回転する写真は、回転後の幅で指定して、どちらの辺も上限に収める', () => {
+    // 8000×6000 を縦向きに表示 → 6000×8000 → 長い辺 2048 にするには幅 1536
+    expect(decodeOptionsForMaxSide({ width: 8000, height: 6000, orientation: 6 }, 2048).resizeWidth).toBe(1536)
+    // 横長パノラマ 20000×1000 を縦向きに表示 → 1000×20000 → 幅 102（高さ約 2040）
+    expect(decodeOptionsForMaxSide({ width: 20000, height: 1000, orientation: 6 }, 2048).resizeWidth).toBe(102)
+    // 回転しない向き（1〜4）は、そのままの幅
+    expect(decodeOptionsForMaxSide({ width: 8000, height: 6000, orientation: 3 }, 2048).resizeWidth).toBe(2048)
+  })
+
+  it('撮影情報が壊れていても、向きなし（1）として扱い、例外にしない', () => {
+    const broken = bytes(JPEG_ROT6_HEAD.base64)
+    const exifAt = Buffer.from(broken).indexOf('Exif')
+    broken[exifAt + 6] = 0x00 // バイト順の印を壊す
+    expect(readImageInfo(broken)?.orientation).toBe(1)
   })
 })
 
