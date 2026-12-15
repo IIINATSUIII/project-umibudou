@@ -187,10 +187,11 @@ it('rechecks the current reservation status before saving a used QR from the han
   expect(memory.roster).toHaveLength(1)
 })
 
-it('keeps the existing rules for a manual check-in outside the handoff inbox', async () => {
+it('rejects a manual check-in outside the handoff inbox when the reservation is not confirmed (#189)', async () => {
   memory.reservations[0].status = 'STS-02'
-  expect((await POST(request('手動照合'))).status).toBe(200)
-  expect(memory.roster).toHaveLength(1)
+  const response = await POST(request('手動照合'))
+  expect(response.status).toBe(409)
+  expect(memory.roster).toHaveLength(0)
 })
 
 describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）', () => {
@@ -317,4 +318,32 @@ describe('来店回数（Issue #96：受付＝名簿追加で1回だけ加算）
     expect(memory.roster[0].customerId).toBe('')
     expect(memory.updateCustomer).not.toHaveBeenCalled()
   })
+
+  it.each(['STS-01', 'STS-02', 'pending'])(
+    '未確定の予約（%s）は手動照合でも名簿へ追加できず 409 を返す（#189）',
+    async (status) => {
+      memory.reservations[0].status = status
+
+      const response = await POST(request('手動照合'))
+
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({
+        error: '予約が確定していないため受付できません。予約管理で確定してください。',
+      })
+      expect(memory.addRoster).not.toHaveBeenCalled()
+      expect(memory.updateCustomer).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['STS-03', 'confirmed'])(
+    '確定済みの予約（%s）は手動照合で名簿へ追加できる（#189）',
+    async (status) => {
+      memory.reservations[0].status = status
+
+      const response = await POST(request('手動照合'))
+
+      expect(response.status).toBe(200)
+      expect(memory.addRoster).toHaveBeenCalledTimes(1)
+    },
+  )
 })

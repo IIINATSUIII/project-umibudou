@@ -12,7 +12,7 @@ import { MSG } from '@/lib/messages'
 import { randomUUID } from 'crypto'
 import { getQrError, isReservationActive } from '@/lib/questionnaireToken'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
-import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
+import { isConfirmedReservationStatus, isPendingReservationStatus } from '@/lib/reservationStatus'
 import { cancelRosterVisitInLock, hasConfirmedCustomer, recordCheckinVisitInLock } from '@/lib/visitCount'
 
 export const dynamic = 'force-dynamic'
@@ -20,6 +20,8 @@ export const dynamic = 'force-dynamic'
 /** 通信断などで当日記録できなかった案件を翌日以降に復旧できる最大遡及日数（Issue #125）。 */
 const RECOVERY_MAX_DAYS = 30
 const HANDOFF_RESERVATION_CHANGED = '確定済みの当日予約を確認できません。予約状況を確認してください。'
+const RESERVATION_NOT_CONFIRMED = '予約が確定していないため受付できません。予約管理で確定してください。'
+const RESERVATION_STATUS_UNAVAILABLE = 'この予約は確定済みではないため受付できません。予約状況を確認してください。'
 
 function daysBetweenYmd(olderYmd: string, newerYmd: string): number {
   const older = new Date(`${olderYmd}T00:00:00Z`).getTime()
@@ -124,8 +126,13 @@ export async function POST(req: NextRequest) {
         }
         return { entry: existing }
       }
-      if (handoff && !isConfirmedReservationStatus(reservation.status)) {
-        return { error: HANDOFF_RESERVATION_CHANGED }
+      if (!isConfirmedReservationStatus(reservation.status)) {
+        if (handoff) return { error: HANDOFF_RESERVATION_CHANGED }
+        return {
+          error: isPendingReservationStatus(reservation.status)
+            ? RESERVATION_NOT_CONFIRMED
+            : RESERVATION_STATUS_UNAVAILABLE,
+        }
       }
       if (q.checkinHoldReason?.trim()) {
         return { error: '受付保留中のため名簿へ追加できません。保留を解除してから受付してください。' }
@@ -176,6 +183,8 @@ export async function POST(req: NextRequest) {
       const status =
         errorMessage.includes('MSG-22') ||
         errorMessage === HANDOFF_RESERVATION_CHANGED ||
+        errorMessage === RESERVATION_NOT_CONFIRMED ||
+        errorMessage === RESERVATION_STATUS_UNAVAILABLE ||
         errorMessage.includes('提出が完了していない') ||
         errorMessage.includes('本日の予約') ||
         errorMessage.includes('未来日の予約') ||

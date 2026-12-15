@@ -14,6 +14,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
+import ScanRosterAction from '@/components/ScanRosterAction'
 import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import { calculateAgeAtDive, isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
@@ -27,6 +28,7 @@ type VisitHistoryView = VisitHistory | { status: 'forbidden' }
 import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
+import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
 import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
@@ -338,7 +340,7 @@ function ScanContent() {
     }
   }
   async function handleAdd() {
-    if (!result || !canWriteRoster || adding || added) return
+    if (!result || !canWriteRoster || adding || added || reservationUnconfirmed) return
     setAdding(true)
     try {
       const addedResult = (await addRoster({
@@ -402,6 +404,9 @@ function ScanContent() {
 
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
+  const reservationUnconfirmed = Boolean(
+    reservation && !isConfirmedReservationStatus(reservation.status)
+  )
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
   const fallbackGuidance = buildScanFallbackGuidance({
     kind: fallbackKind,
@@ -686,20 +691,15 @@ function ScanContent() {
                   </Link>
                 </Button>
               )}
-              {canWriteRoster && (
-                <>
-                  <Button
-                    type="button"
-                    variant="success"
-                    disabled={adding || added}
-                    onClick={handleAdd}
-                    className="w-full"
-                  >
-                    {adding ? '追加中…' : added ? '名簿に追加しました' : '名簿へ追加'}
-                  </Button>
-                  <p className="text-xs text-slate-500">{visitCountGuide(result)}</p>
-                </>
-              )}
+              <ScanRosterAction
+                reservation={reservation}
+                canReadReservations={canReadReservations}
+                canWriteRoster={canWriteRoster}
+                adding={adding}
+                added={added}
+                onAdd={handleAdd}
+                visitCountGuideText={visitCountGuide(result)}
+              />
             </section>
           )}
           {!result && candidates.length === 0 && fallbackGuidance && (
