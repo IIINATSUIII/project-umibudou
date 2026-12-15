@@ -54,6 +54,7 @@ const ROSTER_COLUMNS = [
   'id', 'dive_date', 'reservation_id', 'questionnaire_id', 'customer_id', 'name', 'name_kana',
   'birth_date', 'age', 'gender', 'address', 'phone', 'emergency_contact', 'emergency_phone',
   'course', 'staff_name', 'checked_in_at', 'check_in_method',
+  'visit_cancelled', 'visit_cancelled_at', 'visit_cancel_reason',
 ]
 const RESERVATION_EMAIL_COLUMNS = [
   'id', 'reservation_id', 'request_key', 'recipient_email', 'guest_name', 'dive_date',
@@ -404,6 +405,9 @@ export function buildRows(sourceRows, sourceKind, issues) {
           staff_name: rawText(source.staffName),
           checked_in_at: parseTimestamp(source.checkedInAt, { entity, id, field: 'checkedInAt', required: true }, issues),
           check_in_method: rawText(source.checkInMethod),
+          visit_cancelled: parseBoolean(source.visitCancelled, { entity, id, field: 'visitCancelled' }, issues),
+          visit_cancelled_at: parseTimestamp(source.visitCancelledAt, { entity, id, field: 'visitCancelledAt', required: false }, issues),
+          visit_cancel_reason: rawText(source.visitCancelReason),
         })
         if (!['QR読取', '手動照合', '手動復旧'].includes(rawText(source.checkInMethod))) {
           issues.push({ entity, id, reason: 'invalid_checkInMethod' })
