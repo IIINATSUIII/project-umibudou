@@ -17,7 +17,9 @@ export class StoreBusyError extends Error {}
  * 書き込み中のロックを奪わないよう、サーバー処理の最大実行時間より十分長くする。
  */
 export const DEFAULT_LOCK_LEASE_MS = 5 * 60 * 1000
-/** ロックが空くのを待つ時間（テストでは STORE_LOCK_WAIT_MS で短くする） */
+/** 期限の下限。短くしすぎると、処理中のロックが奪われて排他が効かなくなる */
+export const MIN_LOCK_LEASE_MS = 60 * 1000
+/** ロックが空くのを待つ時間（既定10秒。テストでは STORE_LOCK_WAIT_MS で短くする） */
 function acquireTimeoutMs(): number {
   const configured = Number(process.env.STORE_LOCK_WAIT_MS)
   return Number.isFinite(configured) && configured > 0 ? configured : 10_000
@@ -25,7 +27,7 @@ function acquireTimeoutMs(): number {
 
 export function lockLeaseMs(): number {
   const configured = Number(process.env.STORE_LOCK_LEASE_MS)
-  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_LOCK_LEASE_MS
+  return Number.isFinite(configured) && configured > 0 ? Math.max(configured, MIN_LOCK_LEASE_MS) : DEFAULT_LOCK_LEASE_MS
 }
 
 function isExpired(acquiredAt: number, now = Date.now()): boolean {
@@ -95,7 +97,13 @@ async function acquireFirestoreLock(documents: FirestoreDocuments, parent: strin
       }
       await documents.delete({ name, ...(data.updateTime ? { 'currentDocument.updateTime': data.updateTime } : {}) })
     } catch (err) {
-      if (errorCode(err) === 404) return
+      const code = errorCode(err)
+      if (code === 404) return
+      // 確認の直後に別のプロセスが引き継いだ（前提条件の不一致）。書き込みは終わっているので、失敗にしない
+      if (code === 400 || code === 409 || code === 412) {
+        console.warn('[storeLock] 解除の直前に書き込みロックが引き継がれたため、解除しません')
+        return
+      }
       throw err
     }
   }
@@ -117,6 +125,48 @@ async function readLocalLockAcquiredAt(lockPath: string): Promise<number> {
   }
 }
 
+/** 引き継ぎ用の補助ロックが、取得したプロセスの異常終了で残ったとみなす時間 */
+const TAKEOVER_STALE_MS = 30_000
+
+/**
+ * 期限切れのローカルロックを引き継ぐ（消す）。
+ * 「期限切れか確かめる」と「消す」の間に、別のプロセスが古いロックを消して新しいロックを取ることがあるため、
+ * 引き継ぎ用の補助ロック（.write-lock.takeover）を取ってから、期限切れをもう一度確かめて消す。
+ */
+async function takeOverExpiredLocalLock(lockPath: string): Promise<void> {
+  const takeoverPath = `${lockPath}.takeover`
+  try {
+    await fs.mkdir(takeoverPath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    // 補助ロックが異常終了で残っていたら消す（30秒以上前のもの）。消したら次の周回で取り直す
+    const stat = await fs.stat(takeoverPath).catch(() => null)
+    if (stat && Date.now() - stat.mtimeMs >= TAKEOVER_STALE_MS) await fs.rm(takeoverPath, { recursive: true, force: true })
+    else await wait(30)
+    return
+  }
+  try {
+    // 補助ロックを取った後に、もう一度確かめる（その間に取り直された新しいロックは消さない）
+    if (!isExpired(await readLocalLockAcquiredAt(lockPath))) return
+    const stale = `${lockPath}.stale-${randomUUID()}`
+    try {
+      await fs.rename(lockPath, stale)
+    } catch (renameError) {
+      if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError
+      return
+    }
+    // 確かめた後に元の持ち主が解除し、別のプロセスが新しいロックを取っていた場合は、元に戻す
+    if (!isExpired(await readLocalLockAcquiredAt(stale))) {
+      await fs.rename(stale, lockPath).catch(() => undefined)
+      return
+    }
+    await fs.rm(stale, { recursive: true, force: true })
+    console.warn('[storeLock] 期限切れのローカル書き込みロックを引き継ぎました')
+  } finally {
+    await fs.rm(takeoverPath, { recursive: true, force: true })
+  }
+}
+
 async function acquireLocalLock(owner: string): Promise<() => Promise<void>> {
   const directory = process.env.LOCAL_DATA_DIR || path.join(process.cwd(), 'data')
   await fs.mkdir(directory, { recursive: true })
@@ -131,15 +181,7 @@ async function acquireLocalLock(owner: string): Promise<() => Promise<void>> {
       const acquiredAt = await readLocalLockAcquiredAt(lockPath)
       if (Number.isNaN(acquiredAt)) continue // 確認の間に解除された
       if (isExpired(acquiredAt)) {
-        // 名前を変えてから消す。同時に引き継ごうとしたプロセスのうち1つだけが成功する
-        const stale = `${lockPath}.stale-${randomUUID()}`
-        try {
-          await fs.rename(lockPath, stale)
-          await fs.rm(stale, { recursive: true, force: true })
-          console.warn('[storeLock] 期限切れのローカル書き込みロックを引き継ぎました')
-        } catch (renameError) {
-          if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError
-        }
+        await takeOverExpiredLocalLock(lockPath)
         continue
       }
       if (Date.now() >= deadline)
