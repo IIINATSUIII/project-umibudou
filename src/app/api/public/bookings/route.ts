@@ -9,6 +9,8 @@ import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
+import { containsUrlLikeText, consumePublicQuota, PUBLIC_RATE_LIMITED_MESSAGE, PUBLIC_RATE_LIMITS, rateLimitKey } from '@/lib/publicRateLimit'
+import { registrationClientKey } from '@/lib/registerRateLimit'
 
 export const runtime = 'nodejs'
 
@@ -47,6 +49,26 @@ export async function POST(req: NextRequest) {
     const timeSlot = values.timeSlot === undefined || values.timeSlot === null || values.timeSlot === ''
       ? 'unspecified'
       : values.timeSlot
+
+    // 受付メールの本文に氏名が載るため、URLのような文字列は受け付けない（リンクとしての悪用防止）
+    if (containsUrlLikeText(guestName)) {
+      return NextResponse.json({
+        error: 'VALIDATION_ERROR',
+        message: '入力内容を確認してください。',
+        fields: { guestName: 'お名前にURLは入力できません。' },
+      }, { status: 400 })
+    }
+
+    // 回数制限（送信元ごと・全体・受付メールの宛先ごと）。上限を超えたら保存もメール送信もしない
+    const client = registrationClientKey(req)
+    const limited = await consumePublicQuota([
+      ...(client ? [{ key: rateLimitKey('booking-client', client), rule: PUBLIC_RATE_LIMITS.bookingPerClient }] : []),
+      { key: 'booking-global', rule: PUBLIC_RATE_LIMITS.bookingGlobal },
+      ...(guestEmail ? [{ key: rateLimitKey('receipt-recipient', guestEmail), rule: PUBLIC_RATE_LIMITS.receiptPerRecipient }] : []),
+    ])
+    if (limited) {
+      return NextResponse.json({ error: PUBLIC_RATE_LIMITED_MESSAGE }, { status: 429, headers: { 'Retry-After': '3600' } })
+    }
 
     const isNewForm = Boolean(courseId && guestEmail)
     const validated = isNewForm

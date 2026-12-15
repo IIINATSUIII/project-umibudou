@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 function matchesToken(provided: string, expected: string): boolean {
   const providedBytes = Buffer.from(provided)
@@ -15,6 +16,8 @@ function matchesToken(provided: string, expected: string): boolean {
  * 問診票の健康情報は公開APIから返さない。
  */
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const body: unknown = await req.json()
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

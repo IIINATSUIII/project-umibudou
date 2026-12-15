@@ -26,6 +26,7 @@ import {
 import { StoreBusyError } from '@/lib/storeLock'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,6 +38,8 @@ function stringValue(value: unknown): string {
 }
 
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const body: unknown = await req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

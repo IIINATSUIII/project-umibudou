@@ -42,6 +42,7 @@ import {
   SUBMISSION_IDS_HEADER,
 } from '@/lib/questionnaireCompletedSubmission'
 import { deleteQuestionnaireDraft, isSheetsDraftStore } from '@/lib/questionnaireDraftStore'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 
@@ -99,6 +100,8 @@ function qrExpiryForDiveDate(diveDate: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   if (USE_POSTGRES) return handlePost(req)
   try {
     // Legacy Sheets/JSON stores need the shared lock for the multi-write flow.
@@ -125,6 +128,8 @@ export async function POST(req: NextRequest) {
  * A device may send several IDs (newest first); IDs of other reservations never match.
  */
 export async function GET(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const token = req.nextUrl.searchParams.get('accessToken') || ''
     const [reservations, questionnaires] = await Promise.all([
