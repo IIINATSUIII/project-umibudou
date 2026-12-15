@@ -54,7 +54,7 @@ function makeReservation(overrides: Partial<Reservation> = {}): Reservation {
     guestPhone: '090-1111-2222',
     guestCount: 1,
     channel: 'hp',
-    status: 'STS-02',
+    status: 'STS-03',
     ...overrides,
   }
 }
@@ -342,6 +342,36 @@ describe('問診・QRを利用できない場合の代替受付・保留・復�
       }),
     )
     expect(cancelledRes.status).toBe(404)
+
+    // 5. 未確定の予約（STS-01 / STS-02）は recovery: true でも 409 で拒否（#189）
+    for (const status of ['STS-01', 'STS-02']) {
+      storeMock.getReservations.mockResolvedValue([makeReservation({ id: 'R-Y', diveDate: yesterday, status })])
+      const unconfirmedRes = await postRoster(
+        new NextRequest('http://localhost/api/roster', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questionnaireId: 'Q-y', method: '手動照合', recovery: true }),
+        }),
+      )
+      expect(unconfirmedRes.status).toBe(409)
+      expect(await unconfirmedRes.json()).toEqual({
+        error: '予約が確定していないため受付できません。予約管理で確定してください。',
+      })
+    }
+
+    // 6. 実施済（STS-05）の過去予約も確定済みではないため recovery: true でも 409 で拒否（#189）
+    storeMock.getReservations.mockResolvedValue([makeReservation({ id: 'R-Y', diveDate: yesterday, status: 'STS-05' })])
+    const completedRes = await postRoster(
+      new NextRequest('http://localhost/api/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionnaireId: 'Q-y', method: '手動照合', recovery: true }),
+      }),
+    )
+    expect(completedRes.status).toBe(409)
+    expect(await completedRes.json()).toEqual({
+      error: 'この予約は確定済みではないため受付できません。予約状況を確認してください。',
+    })
   })
 
   it('同姓同名の候補が2名いても指定した questionnaireId だけが受付・QR使用済みになる', async () => {

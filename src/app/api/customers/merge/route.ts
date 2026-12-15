@@ -96,13 +96,13 @@ export async function POST(req: NextRequest) {
         await store.updateRoster(entry.id, { customerId: targetCustomerId })
       }
 
-      const targetQuestionnairesAfterMerge = questionnaires.filter(
-        (q) => q.customerId === targetCustomerId || q.customerId === sourceCustomerId,
+      const targetRosterAfterMerge = roster.filter(
+        (entry) => entry.customerId === targetCustomerId || entry.customerId === sourceCustomerId,
       )
       const { delta: targetDelta } = buildMergedCustomerUpdate(
         target,
         source,
-        targetQuestionnairesAfterMerge,
+        targetRosterAfterMerge,
         questionnaires,
       )
 

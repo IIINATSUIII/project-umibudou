@@ -2,7 +2,7 @@
  * 重複した顧客を1人に統合する業務ロジック（Issue #106）。
  * JSON / Google Sheets / PostgreSQL の全保存方式で共通のルールを使う。
  */
-import type { Customer, QuestionnaireData } from '@/types'
+import type { Customer, QuestionnaireData, RosterEntry } from '@/types'
 import { countedReservationIds, normalizeVisitDate } from './customerLedger'
 import { mergePrivacyRequestLogs } from './privacyRequests'
 
@@ -54,21 +54,25 @@ const COMPLEMENT_FIELDS = [
   'healthNotes',
 ] as const
 
+export type MergeRosterEntry = Pick<RosterEntry, 'reservationId' | 'diveDate' | 'visitCancelled'>
+
 /**
  * 残す顧客（target）へ統合元（source）の履歴・メモ・空欄プロフィールを寄せた更新差分を組み立てる。
- * 来店回数・最終来店日は付け替え後の内容から再計算する。
+ * 来店回数・最終来店日は統合済みの加算記録と付け替え後の有効な名簿（受付）記録から再計算する。
+ * 問診票の提出だけでは未受付のため来店に含めない（docs/12・docs/13）。
  */
 export function buildMergedCustomerUpdate(
   target: Customer,
   source: Customer,
-  targetQuestionnairesAfterMerge: Pick<QuestionnaireData, 'id' | 'reservationId' | 'submittedAt'>[],
+  targetRosterAfterMerge: MergeRosterEntry[] = [],
   allQuestionnaires: Pick<QuestionnaireData, 'id' | 'reservationId'>[] = [],
 ): { delta: Partial<Customer>; mergedReservationIds: string[] } {
+  const activeRosterEntries = targetRosterAfterMerge.filter((entry) => !entry.visitCancelled)
   const countedUnion = Array.from(
     new Set([
       ...countedReservationIds(target, allQuestionnaires),
       ...countedReservationIds(source, allQuestionnaires),
-      ...targetQuestionnairesAfterMerge.map((q) => q.reservationId).filter(Boolean),
+      ...activeRosterEntries.map((entry) => entry.reservationId).filter(Boolean),
     ]),
   )
 
@@ -80,7 +84,7 @@ export function buildMergedCustomerUpdate(
   const visitDates = [
     normalizeVisitDate(target.lastVisit),
     normalizeVisitDate(source.lastVisit),
-    ...targetQuestionnairesAfterMerge.map((q) => normalizeVisitDate(q.submittedAt)),
+    ...activeRosterEntries.map((entry) => normalizeVisitDate(entry.diveDate)),
   ].filter(Boolean)
   const lastVisit = visitDates.sort().pop() ?? ''
 
