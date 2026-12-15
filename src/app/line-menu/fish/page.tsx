@@ -1,6 +1,6 @@
 'use client'
 
-import { ChangeEvent, MouseEvent, useEffect, useRef, useState } from 'react'
+import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MODEL_SPECIES, SPECIES, cautionFor, type FishFocus, type FishResult } from '@/lib/fish/classify'
 import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
@@ -11,6 +11,7 @@ import FishFocusPreview from './FishFocusPreview'
 import SpriteChooser from './SpriteChooser'
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
+const LEAVE_MESSAGE = 'まだコレクションに保存されていません。このページを離れますか？'
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 const SPECIES_BY_NAME = [...SPECIES].sort((a, b) => a.ja.localeCompare(b.ja, 'ja'))
 
@@ -60,7 +61,9 @@ export default function FishGuidePage() {
   // 確認画面を開いたら、画面の中へスクロールする（スマホでは画面外に出てしまい、保存済みと思って離れてしまうため）
   useEffect(() => {
     if (!choosing) return
-    chooserRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // 「動きを減らす」設定のときは、なめらかなスクロールをしない
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    chooserRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
   }, [choosing])
 
   // 確認画面を開いたまま（まだ保存していない状態で）ページを離れようとしたら、ブラウザの確認を出す
@@ -185,15 +188,16 @@ export default function FishGuidePage() {
     }
   }
 
-  // 画面内のリンク（Next.js のページ移動）では beforeunload が出ないため、保存前なら確かめる
-  function confirmLeave(event: MouseEvent<HTMLAnchorElement>) {
-    if (choosing && !window.confirm('まだコレクションに保存されていません。このページを離れますか？')) event.preventDefault()
+  // 画面内のリンク（Next.js のページ移動）では beforeunload が出ないため、保存前なら確かめる。
+  // onNavigate は、Ctrl／⌘・中クリックで新しいタブに開くときは呼ばれない（そのときは確かめない）
+  function confirmLeave(event: { preventDefault(): void }) {
+    if (choosing && !window.confirm(LEAVE_MESSAGE)) event.preventDefault()
   }
 
   return (
     <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
-        <Link href="/line-menu" onClick={confirmLeave} className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
+        <Link href="/line-menu" onNavigate={confirmLeave} className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-600 text-3xl text-white shadow" aria-hidden="true">🐠</div>
           <h1 className="mt-4 text-2xl font-bold text-slate-900">おさかな図鑑</h1>
@@ -321,7 +325,7 @@ export default function FishGuidePage() {
           )}
         </section>
 
-        <Link href="/line-menu/fish/collection" onClick={confirmLeave} data-testid="collection-link"
+        <Link href="/line-menu/fish/collection" onNavigate={confirmLeave} data-testid="collection-link"
           className="mt-4 flex items-center justify-between rounded-2xl border border-sky-200 bg-white p-4 text-sm font-semibold text-sky-800 shadow-sm transition hover:bg-sky-50">
           <span>📚 コレクションを見る</span>
           <span className="text-xs font-normal text-slate-500">{foundCount === null ? '' : `${foundCount} / ${SPECIES.length}種 見つけた`}</span>
