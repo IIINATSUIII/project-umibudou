@@ -1,6 +1,6 @@
 'use client'
 
-import { ChangeEvent, useEffect, useRef, useState } from 'react'
+import { ChangeEvent, MouseEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MODEL_SPECIES, SPECIES, cautionFor, type FishFocus, type FishResult } from '@/lib/fish/classify'
 import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
@@ -38,6 +38,8 @@ export default function FishGuidePage() {
   const [canCollect, setCanCollect] = useState(false)
   // 水槽で泳ぐ姿を選ぶ確認画面（縮小した写真を入れると開く）
   const [choosing, setChoosing] = useState<Blob | null>(null)
+  // 確認画面の場所（開いたら画面内へスクロールして、保存がまだ終わっていないことに気づけるようにする）
+  const chooserRef = useRef<HTMLDivElement>(null)
 
   function collection(): CollectionStore {
     store.current ??= new CollectionStore()
@@ -54,6 +56,23 @@ export default function FishGuidePage() {
       store.current = null
     }
   }, [])
+
+  // 確認画面を開いたら、画面の中へスクロールする（スマホでは画面外に出てしまい、保存済みと思って離れてしまうため）
+  useEffect(() => {
+    if (!choosing) return
+    chooserRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [choosing])
+
+  // 確認画面を開いたまま（まだ保存していない状態で）ページを離れようとしたら、ブラウザの確認を出す
+  useEffect(() => {
+    if (!choosing) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [choosing])
 
   useEffect(() => {
     if (!image) {
@@ -166,10 +185,15 @@ export default function FishGuidePage() {
     }
   }
 
+  // 画面内のリンク（Next.js のページ移動）では beforeunload が出ないため、保存前なら確かめる
+  function confirmLeave(event: MouseEvent<HTMLAnchorElement>) {
+    if (choosing && !window.confirm('まだコレクションに保存されていません。このページを離れますか？')) event.preventDefault()
+  }
+
   return (
     <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
-        <Link href="/line-menu" className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
+        <Link href="/line-menu" onClick={confirmLeave} className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-600 text-3xl text-white shadow" aria-hidden="true">🐠</div>
           <h1 className="mt-4 text-2xl font-bold text-slate-900">おさかな図鑑</h1>
@@ -266,22 +290,30 @@ export default function FishGuidePage() {
                     </select>
                   </label>
                   {choosing ? (
-                    <SpriteChooser
-                      photo={choosing}
-                      expectedSpeciesId={speciesIdToAdd}
-                      originalProbability={topCandidate?.probability ?? 0}
-                      confirmLabel="コレクションに追加"
-                      onConfirm={addToCollection}
-                      onCancel={() => setChoosing(null)}
-                    />
+                    <div ref={chooserRef} className="space-y-2">
+                      <p role="status" data-testid="chooser-not-saved-yet" className="rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-950">
+                        まだ保存されていません。泳ぐ姿を選んで「コレクションに追加」を押すと保存されます。
+                      </p>
+                      <SpriteChooser
+                        photo={choosing}
+                        expectedSpeciesId={speciesIdToAdd}
+                        originalProbability={topCandidate?.probability ?? 0}
+                        confirmLabel="コレクションに追加"
+                        onConfirm={addToCollection}
+                        onCancel={() => setChoosing(null)}
+                      />
+                    </div>
                   ) : (
                     <button type="button" onClick={() => void startAdding()} disabled={saveState !== 'idle'}
                       className="w-full rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60">
-                      {saveState === 'saving' ? '準備しています…' : saveState === 'saved' ? '✓ 追加しました' : '📚 コレクションに追加'}
+                      {saveState === 'saving' ? '準備しています…' : saveState === 'saved' ? '✓ 追加しました' : '📚 コレクションに追加（次に泳ぐ姿を選びます）'}
                     </button>
                   )}
                   {saveMessage && <p role="status" className={`text-xs ${saveState === 'saved' ? 'text-emerald-700' : 'text-red-700'}`}>{saveMessage}</p>}
-                  <p className="text-xs leading-relaxed text-slate-500">写真は縮小して、<b>この端末の中だけ</b>に保存します（撮影場所の情報は残りません）。</p>
+                  <p className="text-xs leading-relaxed text-slate-500" data-testid="storage-note">
+                    写真は縮小して、<b>この端末・このブラウザの中だけ</b>に保存します（撮影場所の情報は残りません）。
+                    LINEの中で開いた場合とSafari・Chromeで開いた場合は保存先が別のため、いつも同じ開き方で使ってください。
+                  </p>
                 </div>
               ) : (
                 <p className="text-xs text-slate-500">この端末（ブラウザ）では、コレクションに保存できません。</p>
@@ -289,7 +321,7 @@ export default function FishGuidePage() {
           )}
         </section>
 
-        <Link href="/line-menu/fish/collection" data-testid="collection-link"
+        <Link href="/line-menu/fish/collection" onClick={confirmLeave} data-testid="collection-link"
           className="mt-4 flex items-center justify-between rounded-2xl border border-sky-200 bg-white p-4 text-sm font-semibold text-sky-800 shadow-sm transition hover:bg-sky-50">
           <span>📚 コレクションを見る</span>
           <span className="text-xs font-normal text-slate-500">{foundCount === null ? '' : `${foundCount} / ${SPECIES.length}種 見つけた`}</span>
