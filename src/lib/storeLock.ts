@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'async_hooks'
 import { randomUUID } from 'crypto'
 import { promises as fs } from 'fs'
 import path from 'path'
+import { assertLocalJsonStoreAllowed, isSheetsFullyConfigured } from './dataStoreSelection'
 
 const context = new AsyncLocalStorage<boolean>()
 const wait = (ms: number) =>
@@ -17,11 +18,9 @@ export async function withStoreWriteLock<T>(
   // lock is neither shared by every Function instance nor needed for DB writes.
   if (process.env.DATA_STORE === 'postgres') return work()
   const owner = randomUUID()
-  const sheets = !!(
-    process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
-    process.env.GOOGLE_PRIVATE_KEY &&
-    process.env.GOOGLE_SPREADSHEET_ID
-  )
+  const sheets = isSheetsFullyConfigured()
+  // 本番で保存先が決まっていないときは、ローカルロック（data/.write-lock）を作る前に設定エラーにする
+  if (!sheets) assertLocalJsonStoreAllowed()
   let release: () => Promise<void>
   if (sheets) {
     const { google } = await import('googleapis')

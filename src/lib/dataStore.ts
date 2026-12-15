@@ -8,7 +8,7 @@ import type { Customer, QuestionnaireData, QuestionnaireFormData, Reservation, R
 import * as sheets from './sheets'
 import * as local from './localStore'
 import * as postgres from './postgresStore'
-import { misconfiguredStore, selectDataStore, type DataStoreSelection } from './dataStoreSelection'
+import { isSheetsFullyConfigured, misconfiguredStore, selectDataStore, type DataStoreSelection } from './dataStoreSelection'
 import type { CancelRosterVisitResult, CheckinVisitResult } from './visitCount'
 export { DataStoreError } from './dataStoreErrors'
 export { DataStoreConfigurationError } from './dataStoreSelection'
@@ -169,11 +169,7 @@ export interface DataStore {
   }): Promise<QuestionnaireParticipantStatusResult>
 }
 
-export const USE_SHEETS = !!(
-  process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
-  process.env.GOOGLE_PRIVATE_KEY &&
-  process.env.GOOGLE_SPREADSHEET_ID
-)
+export const USE_SHEETS = isSheetsFullyConfigured()
 
 const selection = selectDataStore(process.env)
 if ('warning' in selection && selection.warning) console.warn(`[dataStore] ${selection.warning}`)

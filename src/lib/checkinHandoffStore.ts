@@ -5,12 +5,12 @@ import { google } from 'googleapis'
 import { query, withTransaction } from './db'
 import { withStoreWriteLock } from './storeLock'
 import { cachedRead, invalidateReadCache, reserveSharedSheetsReadSlot } from './readCache'
-import { assertLocalJsonStoreAllowed } from './dataStoreSelection'
+import { assertLocalJsonStoreAllowed, isSheetsFullyConfigured } from './dataStoreSelection'
 
 export type CheckinHandoff = { id: string; questionnaireId: string; createdAt: string; expiresAt: string }
 const sheetName = '受付待ち'
 const headers = ['id', 'questionnaireId', 'createdAt', 'expiresAt']
-export const isSheetsStore = () => process.env.DATA_STORE === 'sheets' || (!process.env.DATA_STORE && Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY && process.env.GOOGLE_SPREADSHEET_ID))
+export const isSheetsStore = () => process.env.DATA_STORE === 'sheets' || (!process.env.DATA_STORE && isSheetsFullyConfigured())
 const file = () => {
   // 本番で保存先が決まっていないときは、黙ってローカルJSONに書かない
   assertLocalJsonStoreAllowed()

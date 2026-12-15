@@ -25,6 +25,11 @@ function isSet(value: string | undefined): boolean {
   return Boolean(value?.trim())
 }
 
+/** Sheets の3つの設定がすべて入っているか（空白だけの値は未設定として扱う）。保存先を選ぶすべての箇所でこれを使う */
+export function isSheetsFullyConfigured(env: Env = process.env): boolean {
+  return missingSheetsKeys(env).length === 0
+}
+
 /** Sheets の設定のうち、未設定のもの */
 export function missingSheetsKeys(env: Env): string[] {
   return SHEETS_ENV_KEYS.filter((key) => !isSet(env[key]))
