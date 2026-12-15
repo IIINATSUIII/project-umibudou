@@ -456,7 +456,7 @@ function ScanContent() {
             error={canReadQuestionnaires ? inbox.error : '受付待ちの閲覧権限がありません。'}
           />
           <MobileCheckinSetup />
-          <Card className="overflow-hidden rounded-xl shadow-none">
+          <Card className="overflow-hidden">
             <CardHeader className="border-b px-4 py-3">
               <CardTitle className="text-base">QR読取・手動照合</CardTitle>
             </CardHeader>
@@ -493,7 +493,7 @@ function ScanContent() {
                   disabled={adding || loadFailed || !canReadQuestionnaires}
                   className="min-w-0 flex-1"
                 />
-                <Button type="submit" variant="outline" disabled={adding || loadFailed || !canReadQuestionnaires}>
+                <Button type="submit" variant="soft" disabled={adding || loadFailed || !canReadQuestionnaires}>
                   <Search className="size-4" aria-hidden="true" />
                   検索
                 </Button>
@@ -593,7 +593,7 @@ function ScanContent() {
 
         <div className="min-w-0 space-y-4">
           {candidates.length > 0 && (
-            <section className="bg-white rounded-xl border divide-y">
+            <section className="bg-card rounded-lg border border-border divide-y divide-border">
               {candidates.map((q) => (
                 <button
                   key={q.id}
@@ -638,12 +638,12 @@ function ScanContent() {
                 )
               })()}
               <QuestionnaireHealthAlerts questionnaire={result} />
-              <Card className="overflow-hidden rounded-xl shadow-none">
-                <div className="border-b bg-ocean-50 px-4 py-3 text-ocean-900">
+              <Card className="overflow-hidden">
+                <div className="border-b border-border bg-background px-4 py-3 text-foreground">
                   <p className="font-bold text-lg">
                     {result.lastName} {result.firstName}
                   </p>
-                  <p className="text-sm opacity-80">
+                  <p className="text-sm text-muted-foreground">
                     {result.lastNameKana} {result.firstNameKana}
                   </p>
                 </div>
@@ -690,7 +690,7 @@ function ScanContent() {
                 <>
                   <Button
                     type="button"
-                    variant="success"
+                    variant="default"
                     disabled={adding || added}
                     onClick={handleAdd}
                     className="w-full"

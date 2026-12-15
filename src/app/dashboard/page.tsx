@@ -374,7 +374,7 @@ export default function DashboardPage() {
                       </div>
                       {canWriteReservations && <Button
                         type="button"
-                        variant="success"
+                        variant="default"
                         size="xs"
                         disabled={confirmingId === r.id}
                         onClick={() => handleConfirm(r.id)}
@@ -442,7 +442,7 @@ export default function DashboardPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                           {canReadQuestionnaires && questionnaireId && (
-                            <Button asChild variant="tealSoft" size="xs">
+                            <Button asChild variant="soft" size="xs">
                               <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}>
                                 <ClipboardCheck className="h-3.5 w-3.5" />
                                 <span>問診確認</span>

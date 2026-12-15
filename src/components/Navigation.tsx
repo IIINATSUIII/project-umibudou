@@ -27,13 +27,13 @@ export default function Navigation() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 text-slate-900 backdrop-blur-md print:hidden">
+      <header className="sticky top-0 z-40 border-b border-border bg-background text-foreground print:hidden">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
           <Link
             href="/dashboard"
             className="flex items-center gap-2 font-bold tracking-tight text-slate-900"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ocean-600 text-white shadow-sm">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ocean-50 text-ocean-600">
               <Waves className="h-4 w-4" />
             </span>
             <span className="text-sm sm:text-base">沖ダイブ・パートナー</span>
@@ -88,7 +88,7 @@ export default function Navigation() {
       {/* モバイル用ボトムナビ */}
       <nav
         aria-label="モバイルナビゲーション"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-background md:hidden print:hidden"
       >
         <div className="flex items-stretch">
           {navItems.map((item) => {

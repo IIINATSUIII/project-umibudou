@@ -756,7 +756,7 @@ function ReservationsContent() {
                       </button>
                       {questionnaireId && canReadQuestionnaires && (
                         <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}
-                          className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-1 rounded text-center hover:bg-teal-100">
+                          className="text-xs bg-ocean-50 text-ocean-700 border border-ocean-200 px-2 py-1 rounded text-center hover:bg-ocean-100">
                           📋 問診確認
                         </Link>
                       )}
@@ -765,7 +765,7 @@ function ReservationsContent() {
                       )}
                       {canWriteReservations && isPendingReservationStatus(r.status) && (
                         <button onClick={() => handleConfirm(r.id)}
-                          className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">
+                          className="text-xs bg-ocean-600 text-white px-2 py-1 rounded hover:bg-ocean-700">
                           ✓ 確定する
                         </button>
                       )}

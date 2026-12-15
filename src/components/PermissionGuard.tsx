@@ -26,7 +26,7 @@ export default function PermissionGuard({
 
   if (user === undefined) {
     return (
-      <div className="min-h-screen bg-slate-50/60">
+      <div className="min-h-screen bg-background">
         <Navigation />
         <div className="flex items-center justify-center py-24 text-sm text-slate-400">
           読み込み中…
@@ -43,7 +43,7 @@ export default function PermissionGuard({
 
   if (!allowed) {
     return (
-      <div className="min-h-screen bg-slate-50/60">
+      <div className="min-h-screen bg-background">
         <Navigation />
         <main className="mx-auto max-w-lg px-4 py-16">
           <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
