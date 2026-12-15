@@ -257,7 +257,7 @@ function NewReservationContent() {
                     </div>
                     <div>
                       <label htmlFor="guestEmail" className="mb-1.5 block text-xs font-medium text-slate-700">
-                        メールアドレス（任意）
+                        メールアドレス <span className="text-red-500">*</span>
                       </label>
                       <Input
                         type="email"
@@ -266,6 +266,7 @@ function NewReservationContent() {
                         onChange={(e) => set('guestEmail', e.target.value)}
                         placeholder="guest@example.com"
                         maxLength={100}
+                        required
                         aria-invalid={Boolean(fieldErrors.guestEmail)}
                       />
                       {fieldErrors.guestEmail && <p className={fieldError}>{fieldErrors.guestEmail}</p>}
