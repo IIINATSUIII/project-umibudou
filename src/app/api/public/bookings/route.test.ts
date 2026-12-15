@@ -54,7 +54,7 @@ describe('POST /api/public/bookings', () => {
     expect(response.status).toBe(200)
     expect(memory.createReservation).toHaveBeenCalledWith(
       expect.objectContaining({ guestEmail: 'guest@example.com', channel: 'hp' }),
-      { sendReceipt: true, requestKey: 'browser-request-1' },
+      { sendReceipt: true, requestKey: 'browser-request-1', holdReceipt: false },
     )
   })
 })
@@ -104,6 +104,31 @@ describe('POST /api/public/bookings の悪用対策', () => {
     })
     for (let i = 0; i < 10; i++) expect((await POST(fromClient(i))).status).toBe(200)
     expect((await POST(fromClient(10))).status).toBe(429)
+  })
+})
+
+describe('全体の上限に達したとき', () => {
+  afterEach(() => {
+    resetPublicRateLimits()
+    vi.unstubAllEnvs()
+    memory.createReservation.mockReset()
+  })
+
+  it('予約は受け付け、受付メールだけを保留する（予約の受付は止めない）', async () => {
+    vi.stubEnv('PUBLIC_RATE_LIMIT_IN_TESTS', 'true')
+    memory.createReservation.mockResolvedValue({ id: 'R-1', questionnaireToken: 't', questionnaireTokenExpiresAt: '2026-10-22T00:00:00.000Z' })
+    for (let i = 0; i < 120; i++) {
+      const response = await POST(request({ ...validBody, guestEmail: `g${i}@example.com` }, `key-${i}`))
+      expect(response.status).toBe(200)
+      expect((await response.json()).receiptHeld).toBeUndefined()
+    }
+    const over = await POST(request({ ...validBody, guestEmail: 'late@example.com' }, 'key-late'))
+    expect(over.status).toBe(200)
+    expect((await over.json()).receiptHeld).toBe(true)
+    expect(memory.createReservation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ guestEmail: 'late@example.com' }),
+      { sendReceipt: true, requestKey: 'key-late', holdReceipt: true },
+    )
   })
 })
 

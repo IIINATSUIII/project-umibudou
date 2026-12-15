@@ -30,8 +30,11 @@ export const RECEIPT_WINDOW_MS = DAY
 export const PUBLIC_RATE_LIMITS = {
   /** 公開予約：同じ送信元から1時間に10件 */
   bookingPerClient: { limit: 10, windowMs: HOUR },
-  /** 公開予約：全体で1時間に120件 */
-  bookingGlobal: { limit: 120, windowMs: HOUR },
+  /**
+   * 受付メール：全体で1時間に120通。超えても予約は受け付け、メールだけを送らずに保留する
+   * （攻撃でこの上限を使い切られても、予約の受付は止めない。スタッフは受付メールの再送で後から送れる）。
+   */
+  receiptGlobal: { limit: 120, windowMs: HOUR },
   /**
    * 問診・下書き・キャンセル申請・受付QR：同じ送信元から1時間に600回。
    * ショップの Wi-Fi から団体のお客様がまとめて問診を入力しても止まらないよう、多めにしている。

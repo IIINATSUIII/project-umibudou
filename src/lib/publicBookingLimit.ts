@@ -46,23 +46,37 @@ async function recentReservationsByEmail(email: string, sinceIso: string): Promi
 const limitedResponse = (message: string) =>
   NextResponse.json({ error: message }, { status: 429, headers: { 'Retry-After': '3600', 'Cache-Control': 'no-store' } })
 
-export async function bookingLimitResponse(
+export type BookingLimitResult =
+  | { response: NextResponse }
+  | { response: null; holdReceipt: boolean }
+
+/**
+ * 公開予約の回数を確かめる。
+ * - 再送：数えない
+ * - 同じメールアドレスで24時間に5件：予約ごと受け付けない（429）
+ * - 同じ送信元から1時間に10件：予約ごと受け付けない（429）
+ * - 全体の受付メールが1時間に120通：予約は受け付け、受付メールだけを保留する（holdReceipt）
+ */
+export async function checkBookingLimits(
   req: NextRequest,
   { guestEmail, requestKey }: { guestEmail: string; requestKey: string },
   now = Date.now(),
-): Promise<NextResponse | null> {
-  if (process.env.NODE_ENV === 'test' && process.env.PUBLIC_RATE_LIMIT_IN_TESTS !== 'true') return null
-  if (await isReplay(requestKey)) return null
+): Promise<BookingLimitResult> {
+  if (process.env.NODE_ENV === 'test' && process.env.PUBLIC_RATE_LIMIT_IN_TESTS !== 'true') return { response: null, holdReceipt: false }
+  if (await isReplay(requestKey)) return { response: null, holdReceipt: false }
   if (guestEmail) {
     const since = new Date(now - RECEIPT_WINDOW_MS).toISOString()
     if (await recentReservationsByEmail(guestEmail, since) >= RECEIPTS_PER_RECIPIENT_PER_DAY) {
-      return limitedResponse(RECIPIENT_LIMITED_MESSAGE)
+      return { response: limitedResponse(RECIPIENT_LIMITED_MESSAGE) }
     }
   }
   const client = registrationClientKey(req)
-  const limited = await consumePublicQuota([
-    ...(client ? [{ key: rateLimitKey('booking-client', client), rule: PUBLIC_RATE_LIMITS.bookingPerClient }] : []),
-    { key: 'booking-global', rule: PUBLIC_RATE_LIMITS.bookingGlobal },
-  ], now)
-  return limited ? limitedResponse(PUBLIC_RATE_LIMITED_MESSAGE) : null
+  if (client && await consumePublicQuota([{ key: rateLimitKey('booking-client', client), rule: PUBLIC_RATE_LIMITS.bookingPerClient }], now)) {
+    return { response: limitedResponse(PUBLIC_RATE_LIMITED_MESSAGE) }
+  }
+  // 受付メールを送る予約だけ、全体の送信数を数える
+  const holdReceipt = Boolean(guestEmail) &&
+    await consumePublicQuota([{ key: 'receipt-global', rule: PUBLIC_RATE_LIMITS.receiptGlobal }], now)
+  if (holdReceipt) console.warn('[publicBookingLimit] 受付メールの全体の上限に達したため、受付メールを保留しました')
+  return { response: null, holdReceipt }
 }

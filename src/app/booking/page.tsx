@@ -69,7 +69,7 @@ function BookingField({ name, label, marker, hint, error, children }: {
 export default function BookingPage() {
   const [form, setForm] = useState(INITIAL_FORM)
   const [sending, setSending] = useState(false)
-  const [receipt, setReceipt] = useState<{ id: string; token: string } | null>(null)
+  const [receipt, setReceipt] = useState<{ id: string; token: string; receiptHeld?: boolean } | null>(null)
   const [fieldErrors, setFieldErrors] = useState<ReservationFieldErrors>({})
   const [error, setError] = useState('')
   const requestKey = useRef('')
@@ -155,7 +155,7 @@ export default function BookingPage() {
       } catch {
         // An unavailable browser store does not affect the booking.
       }
-      setReceipt({ id: data.id, token: data.questionnaireToken })
+      setReceipt({ id: data.id, token: data.questionnaireToken, receiptHeld: data.receiptHeld === true })
     } catch {
       showError(SEND_ERROR)
     } finally {
@@ -185,6 +185,11 @@ export default function BookingPage() {
             <div className="pb-5 pt-6">
               <h1 ref={heading} tabIndex={-1} className="text-[22px] font-bold leading-snug focus:outline-none sm:text-[28px]">仮予約を受け付けました</h1>
               <p className="mt-2 text-sm leading-relaxed text-[#465b74]">スタッフが内容を確認し、お電話で予約確定をご連絡します。</p>
+              {receipt.receiptHeld && (
+                <p role="status" data-testid="receipt-held" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm leading-relaxed text-amber-950">
+                  ただいまお申し込みが集中しているため、受付完了メールが届かないか、遅れて届くことがあります。予約番号はこの画面で控えてください。
+                </p>
+              )}
             </div>
 
             <dl aria-label="申し込み内容" className="mb-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-[#eaf2fc] px-4 py-3 text-sm">
