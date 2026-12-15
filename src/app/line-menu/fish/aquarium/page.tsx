@@ -220,8 +220,16 @@ export default function AquariumPage() {
       window.clearInterval(timer)
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', onHidden)
-      storeRef.current = null
-      void flush().finally(() => store.close().catch(() => undefined))
+      // 以前に保存できなかった分も、最後にもう一度まとめて書く（画面を離れると再試行ボタンが押せないため）
+      for (const [id, amount] of unsavedFeeds.current) {
+        queuedFeeds.current.set(id, (queuedFeeds.current.get(id) ?? 0) + amount)
+      }
+      unsavedFeeds.current = new Map()
+      void flush().finally(() => {
+        // 作り直された（再表示された）後の保存先は消さない
+        if (storeRef.current === store) storeRef.current = null
+        void store.close().catch(() => undefined)
+      })
     }
   }, [flushFeeds])
 
@@ -257,7 +265,6 @@ export default function AquariumPage() {
       cancelled = true
     }
   }, [entries])
-
 
   async function retryFeedSave() {
     const store = storeRef.current
