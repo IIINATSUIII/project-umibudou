@@ -270,3 +270,65 @@ describe('CollectionStore(端末の中への保存)', () => {
     expect(ids.size).toBe(3)
   })
 })
+
+describe('CollectionStore(並行操作と接続の扱い)', () => {
+  const input = () => ({ speciesId: 2, source: 'ai' as const, topProbability: 0.8, photo: photo(10) })
+
+  it('上限の1つ手前で、2つのタブから同時に追加しても、上限を超えない', async () => {
+    const factory = new IDBFactory()
+    const first = new CollectionStore(factory)
+    const second = new CollectionStore(factory)
+    try {
+      for (let i = 0; i < MAX_ENTRIES - 1; i++) await first.add(input())
+      const results = await Promise.allSettled([first.add(input()), second.add(input())])
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+      expect(await first.count()).toBe(MAX_ENTRIES)
+    } finally {
+      await first.close()
+      await second.close()
+    }
+  }, 60000)
+
+  it('別のタブが新しい版で開こうとしたら接続を閉じ、版の更新を止めない', async () => {
+    const factory = new IDBFactory()
+    const store = new CollectionStore(factory)
+    try {
+      await store.add(input())
+      // 将来の版更新を模して、同じデータベースを新しい版で開く。こちらが接続を閉じないと blocked のまま進まない
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = factory.open('okidive-fish-collection', 2)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+        req.onblocked = () => reject(new Error('blocked'))
+      })
+      expect(upgraded.version).toBe(2)
+      upgraded.close()
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('一度開けなかった（ブロックされた）あとも、次の操作で開き直せる', async () => {
+    const factory = new IDBFactory()
+    const realOpen = factory.open.bind(factory)
+    let blockOnce = true
+    factory.open = ((name: string, version?: number) => {
+      const req = realOpen(name, version)
+      if (blockOnce) {
+        blockOnce = false
+        // 最初の1回だけ、ほかのタブにブロックされたことにする
+        queueMicrotask(() => req.onblocked?.(new Event('blocked') as IDBVersionChangeEvent))
+      }
+      return req
+    }) as typeof factory.open
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ほかのタブを閉じてください')
+      await store.add(input())
+      expect(await store.count()).toBe(1)
+    } finally {
+      await store.close()
+    }
+  })
+})
+
