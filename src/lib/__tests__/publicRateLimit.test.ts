@@ -45,3 +45,40 @@ describe('氏名のURL判定', () => {
     expect(containsUrlLikeText(value)).toBe(false)
   })
 })
+
+describe('マイグレーション未適用のとき', () => {
+  it('PostgreSQL にテーブルがなくても受付を止めず、メモリで数える', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/db', () => ({
+      query: vi.fn().mockRejectedValue(Object.assign(new Error('relation "public_rate_limits" does not exist'), { code: '42P01' })),
+    }))
+    vi.stubEnv('DATA_STORE', 'postgres')
+    vi.stubEnv('PUBLIC_RATE_LIMIT_IN_TESTS', 'true')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const fresh = await import('@/lib/publicRateLimit')
+      const rule = { limit: 2, windowMs: HOUR }
+      expect(await fresh.consumePublicQuota([{ key: 'm', rule }], T0)).toBe(false)
+      expect(await fresh.consumePublicQuota([{ key: 'm', rule }], T0)).toBe(false)
+      expect(await fresh.consumePublicQuota([{ key: 'm', rule }], T0)).toBe(true)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0][0])).toContain('db:migrate')
+    } finally {
+      warn.mockRestore()
+      vi.doUnmock('@/lib/db')
+    }
+  })
+
+  it('テーブルがない以外のDBエラーは、そのまま伝える', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/db', () => ({ query: vi.fn().mockRejectedValue(Object.assign(new Error('down'), { code: 'ECONNREFUSED' })) }))
+    vi.stubEnv('DATA_STORE', 'postgres')
+    vi.stubEnv('PUBLIC_RATE_LIMIT_IN_TESTS', 'true')
+    try {
+      const fresh = await import('@/lib/publicRateLimit')
+      await expect(fresh.consumePublicQuota([{ key: 'x', rule: { limit: 1, windowMs: HOUR } }], T0)).rejects.toThrow('down')
+    } finally {
+      vi.doUnmock('@/lib/db')
+    }
+  })
+})

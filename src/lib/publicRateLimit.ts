@@ -80,6 +80,25 @@ async function consumeInDatabase(key: string, rule: PublicRateLimitRule, now: nu
   return (result.rowCount ?? 0) === 0
 }
 
+let warnedMissingTable = false
+
+/**
+ * DBで数える。マイグレーション（022_public_rate_limits.sql）を適用し忘れてテーブルがないときは、
+ * 予約や問診の受付を止めないよう、警告を出してプロセス内メモリで数える。
+ */
+async function consumeInDatabaseOrMemory(key: string, rule: PublicRateLimitRule, now: number): Promise<boolean> {
+  try {
+    return await consumeInDatabase(key, rule, now)
+  } catch (error) {
+    if ((error as { code?: string }).code !== '42P01') throw error // 42P01: テーブルがない
+    if (!warnedMissingTable) {
+      warnedMissingTable = true
+      console.warn('[publicRateLimit] public_rate_limits テーブルがありません。npm run db:migrate を実行してください。適用するまではプロセス内メモリで数えます。')
+    }
+    return consumeInMemory(key, rule, now)
+  }
+}
+
 /**
  * 1回数える。上限に達していれば数えずに true（制限中）を返す。
  * 複数の規則は順に数え、どれかが上限なら true を返す。
@@ -91,7 +110,7 @@ export async function consumePublicQuota(
   if (process.env.NODE_ENV === 'test' && process.env.PUBLIC_RATE_LIMIT_IN_TESTS !== 'true') return false
   for (const { key, rule } of checks) {
     const limited = process.env.DATA_STORE === 'postgres'
-      ? await consumeInDatabase(key, rule, now)
+      ? await consumeInDatabaseOrMemory(key, rule, now)
       : consumeInMemory(key, rule, now)
     if (limited) return true
   }
