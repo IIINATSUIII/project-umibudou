@@ -96,7 +96,10 @@ beforeEach(() => {
   memory.qs = [{ id: 'M-1', reservationId: 'R-1', qrToken: 'independent-reception-token', qrExpiresAt: '2026-10-06T15:00:00.000Z', qrUsed: false, submissionState: 'complete' } as QuestionnaireData]
   memory.getReservations.mockReset().mockResolvedValue(memory.reservations)
   memory.getQuestionnaires.mockReset().mockResolvedValue(memory.qs)
-  memory.submitPublicQuestionnaire.mockReset().mockImplementation(async () => ({ questionnaire: memory.qs[0] }))
+  memory.submitPublicQuestionnaire.mockReset().mockImplementation(async () => ({
+    questionnaire: memory.qs[0],
+    hasNextParticipant: false,
+  }))
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
@@ -106,6 +109,7 @@ it.each([{ reservationId: 'R-1' }, { reservationToken: token }, { token }, { acc
 })
 it('resolves the reservation from accessToken even when a different reservationId is supplied', async () => {
   memory.reservations[0].guestCount = 2
+  memory.submitPublicQuestionnaire.mockResolvedValueOnce({ questionnaire: memory.qs[0], hasNextParticipant: true })
   const response = await POST(request({ accessToken: token, reservationId: 'attacker-selected' }))
   expect(response.status).toBe(200)
   expect(memory.submitPublicQuestionnaire).toHaveBeenCalledWith(expect.objectContaining({
@@ -113,7 +117,11 @@ it('resolves the reservation from accessToken even when a different reservationI
     reservationToken: token,
     submissionId,
   }))
-  expect(await response.json()).toMatchObject({ questionnaireId: 'M-1', qrToken: 'independent-reception-token' })
+  expect(await response.json()).toMatchObject({
+    questionnaireId: 'M-1',
+    qrToken: 'independent-reception-token',
+    hasNextParticipant: true,
+  })
 })
 it('rejects incomplete public submissions before calling the persistence adapter', async () => {
   const response = await POST(request({ accessToken: token, firstName: '' }))
@@ -222,7 +230,11 @@ it('restores completed QR only through input token and own submission ID, and do
   memory.qs[0].submissionId = submissionId
   const response = await read(token, submissionId)
   expect(response.headers.get('cache-control')).toBe('no-store')
-  expect(await response.json()).toMatchObject({ submitted: true, qrToken: 'independent-reception-token' })
+  expect(await response.json()).toMatchObject({
+    submitted: true,
+    qrToken: 'independent-reception-token',
+    hasNextParticipant: false,
+  })
   memory.qs[0].submissionState = 'pending'
   expect(await (await read(token, submissionId)).json()).toEqual({ submitted: false })
 })

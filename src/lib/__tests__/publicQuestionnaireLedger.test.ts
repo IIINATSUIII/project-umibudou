@@ -58,9 +58,22 @@ afterEach(async () => {
 })
 
 describe('JSON保存方式：公開問診から台帳への反映', () => {
+  it('1人予約の問診を提出したときに次の参加者を案内しない', async () => {
+    await seed([], [{ ...reservationFor(), guestCount: 1 }])
+
+    const response = await submission()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      qrToken: expect.any(String),
+      hasNextParticipant: false,
+    })
+  })
+
   it('代表者本人の問診で新規顧客を作り、予約の顧客IDにする。同伴者の問診では上書きしない', async () => {
     await seed([otherCustomer()])
-    expect((await submission()).status).toBe(200)
+    const response = await submission()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ hasNextParticipant: true })
     const representativeId = (await local.getQuestionnaires())[0].customerId
     expect((await local.getReservations())[0].customerId).toBe(representativeId)
 
