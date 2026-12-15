@@ -27,6 +27,7 @@ type VisitHistoryView = VisitHistory | { status: 'forbidden' }
 import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
+import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
 import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
@@ -338,7 +339,7 @@ function ScanContent() {
     }
   }
   async function handleAdd() {
-    if (!result || !canWriteRoster || adding || added) return
+    if (!result || !canWriteRoster || adding || added || reservationUnconfirmed) return
     setAdding(true)
     try {
       const addedResult = (await addRoster({
@@ -402,6 +403,9 @@ function ScanContent() {
 
   const reservation =
     result && reservations.find((r) => r.id === result.reservationId)
+  const reservationUnconfirmed = Boolean(
+    reservation && !isConfirmedReservationStatus(reservation.status)
+  )
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
   const fallbackGuidance = buildScanFallbackGuidance({
     kind: fallbackKind,
@@ -686,12 +690,27 @@ function ScanContent() {
                   </Link>
                 </Button>
               )}
+              {reservationUnconfirmed && (
+                <Alert variant="warning" role="alert">
+                  <AlertDescription className="space-y-1">
+                    <p>予約が確定していないため受付できません。予約管理で確定してください。</p>
+                    {canReadReservations && (
+                      <Link
+                        href="/reservations"
+                        className="inline-block font-medium underline underline-offset-2"
+                      >
+                        予約管理を開く
+                      </Link>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
               {canWriteRoster && (
                 <>
                   <Button
                     type="button"
                     variant="success"
-                    disabled={adding || added}
+                    disabled={adding || added || reservationUnconfirmed}
                     onClick={handleAdd}
                     className="w-full"
                   >
