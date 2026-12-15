@@ -16,6 +16,7 @@ import {
 } from '@/lib/customerCreation'
 import { C_CARD_TYPES, GENDER_OPTIONS } from '@/lib/customerValidation'
 import { usePostalAddress } from '@/lib/usePostalAddress'
+import { usePermission } from '@/lib/authContext'
 
 /** 入力中の値。総本数はいったん文字列で保持する */
 type FormState = Omit<NewCustomerInput, 'totalDives'> & { totalDives: string }
@@ -75,6 +76,8 @@ export default function NewCustomerPage() {
 }
 
 function NewCustomerForm() {
+  // 健康情報（既往歴・アレルギー）は問診・健康情報の閲覧権限がある場合だけ入力できる
+  const canViewHealth = usePermission('questionnaires.read')
   const router = useRouter()
   const [form, setForm] = useState<FormState>(INITIAL_FORM)
   const [fieldErrors, setFieldErrors] = useState<NewCustomerFieldErrors>({})
@@ -292,9 +295,11 @@ function NewCustomerForm() {
           </Section>
 
           <Section title="📝 メモ">
-            <Field id="customer-healthNotes" label="備考・アレルギー" error={fieldErrors.healthNotes}>
-              <textarea {...inputProps('healthNotes')} onChange={(e) => update('healthNotes', e.target.value)} rows={3} placeholder="既往歴・食物アレルギー・特記事項など" className={`${INPUT_CLASS} resize-none`} />
-            </Field>
+            {canViewHealth && (
+              <Field id="customer-healthNotes" label="備考・アレルギー" error={fieldErrors.healthNotes}>
+                <textarea {...inputProps('healthNotes')} onChange={(e) => update('healthNotes', e.target.value)} rows={3} placeholder="既往歴・食物アレルギー・特記事項など" className={`${INPUT_CLASS} resize-none`} />
+              </Field>
+            )}
             <Field id="customer-guideNotes" label="ガイドメモ" error={fieldErrors.guideNotes}>
               <textarea {...inputProps('guideNotes')} onChange={(e) => update('guideNotes', e.target.value)} rows={3} placeholder="次回ガイド向けのメモ" className={`${INPUT_CLASS} resize-none`} />
             </Field>
