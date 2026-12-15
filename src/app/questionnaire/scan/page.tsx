@@ -14,6 +14,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
+import ScanRosterAction from '@/components/ScanRosterAction'
 import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import { calculateAgeAtDive, isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
@@ -690,35 +691,15 @@ function ScanContent() {
                   </Link>
                 </Button>
               )}
-              {reservationUnconfirmed && (
-                <Alert variant="warning" role="alert">
-                  <AlertDescription className="space-y-1">
-                    <p>予約が確定していないため受付できません。予約管理で確定してください。</p>
-                    {canReadReservations && (
-                      <Link
-                        href="/reservations"
-                        className="inline-block font-medium underline underline-offset-2"
-                      >
-                        予約管理を開く
-                      </Link>
-                    )}
-                  </AlertDescription>
-                </Alert>
-              )}
-              {canWriteRoster && (
-                <>
-                  <Button
-                    type="button"
-                    variant="success"
-                    disabled={adding || added || reservationUnconfirmed}
-                    onClick={handleAdd}
-                    className="w-full"
-                  >
-                    {adding ? '追加中…' : added ? '名簿に追加しました' : '名簿へ追加'}
-                  </Button>
-                  <p className="text-xs text-slate-500">{visitCountGuide(result)}</p>
-                </>
-              )}
+              <ScanRosterAction
+                reservation={reservation}
+                canReadReservations={canReadReservations}
+                canWriteRoster={canWriteRoster}
+                adding={adding}
+                added={added}
+                onAdd={handleAdd}
+                visitCountGuideText={visitCountGuide(result)}
+              />
             </section>
           )}
           {!result && candidates.length === 0 && fallbackGuidance && (
