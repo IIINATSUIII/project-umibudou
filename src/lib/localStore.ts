@@ -39,9 +39,13 @@ import {
   createReservationQuestionnaireToken,
   questionnaireTokenExpiryForDiveDate,
 } from './reservationQuestionnaireToken'
+import { assertLocalJsonStoreAllowed } from './dataStoreSelection'
 
-const directory = () =>
-  process.env.LOCAL_DATA_DIR || path.join(process.cwd(), 'data')
+const directory = () => {
+  // 本番で保存先が決まっていないときは、黙ってローカルJSONに書かない（dataStoreSelection）
+  assertLocalJsonStoreAllowed()
+  return process.env.LOCAL_DATA_DIR || path.join(process.cwd(), 'data')
+}
 
 const names: Record<StoreKind, string> = {
   RESERVATIONS: 'reservations',

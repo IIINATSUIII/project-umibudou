@@ -8,8 +8,10 @@ import type { Customer, QuestionnaireData, QuestionnaireFormData, Reservation, R
 import * as sheets from './sheets'
 import * as local from './localStore'
 import * as postgres from './postgresStore'
+import { misconfiguredStore, selectDataStore, type DataStoreSelection } from './dataStoreSelection'
 import type { CancelRosterVisitResult, CheckinVisitResult } from './visitCount'
 export { DataStoreError } from './dataStoreErrors'
+export { DataStoreConfigurationError } from './dataStoreSelection'
 
 export interface PublicQuestionnaireSubmission {
   reservationId: string
@@ -173,23 +175,22 @@ export const USE_SHEETS = !!(
   process.env.GOOGLE_SPREADSHEET_ID
 )
 
-const configuredStore = process.env.DATA_STORE
-if (configuredStore && !['postgres', 'sheets', 'json'].includes(configuredStore)) {
-  throw new Error(`Unsupported DATA_STORE value: ${configuredStore}`)
-}
+const selection = selectDataStore(process.env)
+if ('warning' in selection && selection.warning) console.warn(`[dataStore] ${selection.warning}`)
+if (selection.kind === 'misconfigured') console.error(`[dataStore] ${selection.reason}`)
 
-if (configuredStore === 'postgres' && !process.env.DATABASE_URL) {
-  throw new Error('DATA_STORE=postgres requires DATABASE_URL; refusing to fall back to a different store')
+/** 実際に使う保存先の種類（設定不足の本番では 'misconfigured'） */
+export const DATA_STORE_KIND = selection.kind
+export const USE_POSTGRES = selection.kind === 'postgres'
+function storeFor(selected: DataStoreSelection): DataStore {
+  switch (selected.kind) {
+    case 'postgres': return postgres
+    case 'sheets': return sheets
+    case 'json': return local
+    case 'misconfigured': return misconfiguredStore<DataStore>(selected.reason)
+  }
 }
-
-export const USE_POSTGRES = configuredStore === 'postgres'
-export const store: DataStore = USE_POSTGRES
-  ? postgres
-  : configuredStore === 'json'
-    ? local
-    : configuredStore === 'sheets' || USE_SHEETS
-      ? sheets
-      : local
+export const store: DataStore = storeFor(selection)
 
 /** 共有サービスアカウントの読取枠（既定60回/分）を持つSheetsが主ストアか（Issue #68） */
 export const USES_SHEETS_STORE = store === sheets

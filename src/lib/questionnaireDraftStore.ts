@@ -14,6 +14,7 @@ import path from 'node:path'
 import { query, withTransaction } from './db'
 import { withStoreWriteLock } from './storeLock'
 import { getQuestionnaireExpiry } from './questionnaireToken'
+import { assertLocalJsonStoreAllowed } from './dataStoreSelection'
 
 export const QUESTIONNAIRE_DRAFT_STEPS = [
   'basic',
@@ -140,6 +141,7 @@ export interface RestoredDraftResult {
 }
 
 function draftFilePath(): string {
+  assertLocalJsonStoreAllowed()
   return path.join(
     process.env.LOCAL_DATA_DIR || path.join(process.cwd(), 'data'),
     'questionnaire-drafts.json',

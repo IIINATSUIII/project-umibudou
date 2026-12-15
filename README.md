@@ -127,6 +127,8 @@ POST /api/auth  { email, password }
 
 設定しない場合、API ルートはモックデータを返して動作します（ローカル開発向け）。
 
+> **保存先の決まり方**：`DATA_STORE` を指定しない場合、Sheets の3つの設定（`GOOGLE_SERVICE_ACCOUNT_EMAIL`・`GOOGLE_PRIVATE_KEY`・`GOOGLE_SPREADSHEET_ID`）が**すべて**揃ったときだけ Sheets に保存し、それ以外はローカルJSON（`data/*.json`）に保存します。一部だけ設定していると、起動時に `[dataStore]` の警告で不足している項目を表示します。本番（`NODE_ENV=production`）では、保存先が決まらないと保存・読み取りがすべて設定エラーになります（黙ってJSONに保存しません）。本番でJSONを使う場合だけ `DATA_STORE=json` を明示してください。
+
 1. [Google Cloud Console](https://console.cloud.google.com) でプロジェクトを開く
 2. **API とサービス → Google Sheets API** を有効化
 3. **IAM → サービスアカウント**を作成 → 鍵を JSON でダウンロード
