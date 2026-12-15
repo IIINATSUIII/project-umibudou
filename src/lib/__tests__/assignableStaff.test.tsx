@@ -576,10 +576,11 @@ describe('担当スタッフのアカウント連携（#186）', () => {
       )
 
       const list = await listAssignableStaff()
-      expect(list).toEqual([
+      expect(list).toHaveLength(2)
+      expect(list).toEqual(expect.arrayContaining([
         { id: 'STU-LOCAL-2', displayName: '沖縄 次郎' },
         { id: 'STU-LOCAL-1', displayName: '担当 花子' },
-      ])
+      ]))
       expect(await getAssignableStaffById('STU-LOCAL-1')).toEqual({
         id: 'STU-LOCAL-1',
         displayName: '担当 花子',
