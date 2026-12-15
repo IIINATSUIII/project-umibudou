@@ -41,7 +41,7 @@ const QUESTIONNAIRE_COLUMNS = [
   'doctor_clearance', 'staff_check_status', 'staff_check_note', 'submission_state', 'raw_legacy',
   'participant_status', 'participant_status_updated_at', 'participant_status_note',
   'replacement_token', 'replacement_token_expires_at', 'replacement_used_by_questionnaire_id',
-  'checkin_hold_reason', 'checkin_held_at',
+  'checkin_hold_reason', 'checkin_held_at', 'guardian_consent_status',
 ]
 const CUSTOMER_COLUMNS = [
   'id', 'last_name', 'first_name', 'last_name_kana', 'first_name_kana', 'phone', 'email', 'last_visit',
@@ -382,6 +382,13 @@ export function buildRows(sourceRows, sourceKind, issues) {
           replacement_used_by_questionnaire_id: rawText(source.replacementUsedByQuestionnaireId),
           checkin_hold_reason: rawText(source.checkinHoldReason),
           checkin_held_at: timestamp('checkinHeldAt'),
+          guardian_consent_status: (() => {
+            const val = rawText(source.guardianConsentStatus)
+            if (val && !['未確認', '同伴確認済', '事前同意書受領済'].includes(val)) {
+              issues.push({ entity, id, reason: 'invalid_guardianConsentStatus' })
+            }
+            return val
+          })(),
           raw_legacy: legacy,
         }
         rows.questionnaires.push(row)

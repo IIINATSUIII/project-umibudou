@@ -26,6 +26,7 @@ import {
   hasQuestionnaireGuestSlot,
   isActiveParticipantQuestionnaire,
 } from '@/lib/questionnaireCompletion'
+import { GUARDIAN_CONSENT_STATUSES } from '@/lib/questionnaireValidation'
 
 export const runtime = 'nodejs'
 
@@ -338,6 +339,15 @@ export async function PATCH(req: NextRequest) {
       const trimmed = body.checkinHoldReason.trim()
       delta.checkinHoldReason = trimmed
       delta.checkinHeldAt = trimmed ? new Date().toISOString() : ''
+    }
+    if (body.guardianConsentStatus !== undefined) {
+      if (
+        typeof body.guardianConsentStatus !== 'string' ||
+        !(GUARDIAN_CONSENT_STATUSES as readonly string[]).includes(body.guardianConsentStatus)
+      ) {
+        return staffJson({ error: '保護者同意の確認状態が不正です' }, { status: 400 })
+      }
+      delta.guardianConsentStatus = body.guardianConsentStatus as QuestionnaireData['guardianConsentStatus']
     }
     try {
       if (delta.participantStatus !== undefined) {

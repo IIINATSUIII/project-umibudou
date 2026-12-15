@@ -14,6 +14,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import CheckinInbox from '@/components/CheckinInbox'
 import MobileCheckinSetup from '@/components/MobileCheckinSetup'
 import QuestionnaireHealthAlerts from '@/components/QuestionnaireHealthAlerts'
+import { calculateAgeAtDive, isGuardianConsentConfirmed } from '@/lib/questionnaireValidation'
 import CancellationRequestAlert from '@/components/CancellationRequestAlert'
 import { staffLoginUrl } from '@/lib/staffLoginDestination'
 import { useAuth, usePermission } from '@/lib/authContext'
@@ -611,6 +612,30 @@ function ScanContent() {
           {result && (
             <section className="space-y-4">
               {reservation?.cancellationRequestStatus === 'pending' && <CancellationRequestAlert />}
+              {(() => {
+                const ageAtDive = calculateAgeAtDive(result.birthDate, reservation?.diveDate)
+                if (ageAtDive === null || ageAtDive >= 18) return null
+                const confirmed = isGuardianConsentConfirmed(result.guardianConsentStatus)
+                return (
+                  <div
+                    role="status"
+                    className={
+                      confirmed
+                        ? 'rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900'
+                        : 'rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900'
+                    }
+                  >
+                    <p className="font-semibold">
+                      未成年参加者（{ageAtDive}歳）— 保護者同意：{result.guardianConsentStatus || '未確認'}
+                    </p>
+                    {!confirmed && (
+                      <p className="mt-0.5 text-xs">
+                        保護者同伴または事前の同意書受領を確認してください。
+                      </p>
+                    )}
+                  </div>
+                )
+              })()}
               <QuestionnaireHealthAlerts questionnaire={result} />
               <Card className="overflow-hidden rounded-xl shadow-none">
                 <div className="border-b bg-ocean-50 px-4 py-3 text-ocean-900">

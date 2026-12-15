@@ -85,6 +85,7 @@ export async function saveSubmission(
         'staffCheckStatus',
         'staffCheckNote',
         'submissionState',
+        'guardianConsentStatus',
       ]
       const values = Object.fromEntries(
         HEADERS.QUESTIONNAIRES.filter((h) => !automatic.includes(h)).map(
