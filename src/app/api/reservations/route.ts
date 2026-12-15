@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { getAssignableStaffById, StaffAuthDatabaseError } from '@/lib/staffAccounts'
 import { store } from '@/lib/dataStore'
 import { importGoogleFormBookings } from '@/lib/googleFormImport'
 import { getReservationsForList } from '@/lib/listReads'
@@ -75,7 +76,12 @@ export async function POST(req: NextRequest) {
     const hasExactLegacyTime = typeof values.time === 'string' && values.time.trim() !== ''
     const isNewForm = typeof values.courseId === 'string' && typeof values.guestEmail === 'string' && !hasExactLegacyTime
     if (isNewForm) {
-      const validation = validateNewReservationInput(body, { allowOta: false })
+      const rawStaffId = typeof values.staffId === 'string' ? values.staffId.trim() : ''
+      const assignedStaff = rawStaffId ? await getAssignableStaffById(rawStaffId) : null
+      const validation = validateNewReservationInput(body, {
+        allowOta: false,
+        ...(rawStaffId ? { validStaffIds: assignedStaff ? [assignedStaff.id] : [] } : {}),
+      })
       if (!validation.ok) {
         return staffJson({
           error: 'VALIDATION_ERROR',
@@ -83,10 +89,13 @@ export async function POST(req: NextRequest) {
           fields: validation.fields,
         }, { status: 400 })
       }
-      const reservation = await createReservation({
-        ...validation.data,
-        status: validation.data.status ?? CONFIRMED_STATUS_ID,
-      })
+      const reservation = await createReservation(
+        {
+          ...validation.data,
+          status: validation.data.status ?? CONFIRMED_STATUS_ID,
+        },
+        assignedStaff ? { resolvedStaffName: assignedStaff.displayName } : {},
+      )
       const questionnaireFields = isQuestionnaireUrlValid(reservation)
         ? {
             questionnaireToken: reservation.questionnaireToken,
@@ -162,6 +171,9 @@ export async function POST(req: NextRequest) {
     if (err instanceof ReservationValidationError) {
       return staffJson({ error: 'VALIDATION_ERROR', message: err.message, fields: err.fields }, { status: 400 })
     }
+    if (err instanceof StaffAuthDatabaseError) {
+      return staffJson({ error: 'AUTH_UNAVAILABLE' }, { status: 503 })
+    }
     if (err instanceof RateLimitedError) {
       return staffJson({ error: MSG.RATE_LIMITED }, { status: 503 })
     }
@@ -216,6 +228,18 @@ export async function PATCH(req: NextRequest) {
           return staffJson({ error: err.message }, { status: 409 })
         }
         throw err
+      }
+    }
+    if (delta.staffId !== undefined) {
+      const targetStaffId = delta.staffId.trim()
+      if (!targetStaffId) {
+        delta = { ...delta, staffId: '', staffName: '' }
+      } else {
+        const assignedStaff = await getAssignableStaffById(targetStaffId)
+        if (!assignedStaff) {
+          return staffJson({ error: '担当スタッフが不正です' }, { status: 400 })
+        }
+        delta = { ...delta, staffId: assignedStaff.id, staffName: assignedStaff.displayName }
       }
     }
     if (delta.customerId !== undefined) {
@@ -286,6 +310,9 @@ export async function PATCH(req: NextRequest) {
     console.error('[PATCH /api/reservations]', err)
     if (err instanceof ReservationConflictError) {
       return staffJson({ error: err.message, conflict: true }, { status: 409 })
+    }
+    if (err instanceof StaffAuthDatabaseError) {
+      return staffJson({ error: 'AUTH_UNAVAILABLE' }, { status: 503 })
     }
     if (err instanceof RateLimitedError) {
       return staffJson({ error: MSG.RATE_LIMITED }, { status: 503 })

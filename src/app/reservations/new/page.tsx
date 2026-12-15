@@ -9,8 +9,8 @@ import StaffReservationComplete, {
   type StaffCreatedReservation,
 } from '@/components/StaffReservationComplete'
 import { useAuth } from '@/lib/authContext'
-import { ApiRequestError, createReservation } from '@/lib/api'
-import { COURSES, CONFIRMED_STATUS_ID, STAFF, STATUSES } from '@/lib/masters'
+import { ApiRequestError, createReservation, fetchAssignableStaff, type AssignableStaffOption } from '@/lib/api'
+import { COURSES, CONFIRMED_STATUS_ID, STATUSES } from '@/lib/masters'
 import type { Reservation } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -56,11 +56,32 @@ function NewReservationContent() {
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [created, setCreated] = useState<StaffCreatedReservation | null>(null)
+  const [staffOptions, setStaffOptions] = useState<AssignableStaffOption[]>([])
+  const [staffLoadError, setStaffLoadError] = useState(false)
 
   useEffect(() => {
     if (user === undefined) return
     if (!user) router.push('/login')
   }, [user, router])
+
+  useEffect(() => {
+    if (!user) return
+    let active = true
+    fetchAssignableStaff()
+      .then((list) => {
+        if (!active) return
+        setStaffOptions(list)
+        setStaffLoadError(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setStaffOptions([])
+        setStaffLoadError(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [user])
 
   function set<K extends keyof typeof form>(key: K, value: typeof form[K]) {
     setForm((f) => ({ ...f, [key]: value }))
@@ -330,12 +351,17 @@ function NewReservationContent() {
                         className="w-full"
                       >
                         <option value="">指定なし</option>
-                        {STAFF.map((staff) => (
+                        {staffOptions.map((staff) => (
                           <option key={staff.id} value={staff.id}>
-                            {staff.name}
+                            {staff.displayName}
                           </option>
                         ))}
                       </Select>
+                      {staffLoadError && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          担当スタッフ一覧を取得できませんでした（「指定なし」のまま登録できます）
+                        </p>
+                      )}
                       {fieldErrors.staffId && <p className={fieldError}>{fieldErrors.staffId}</p>}
                     </div>
                   </div>
