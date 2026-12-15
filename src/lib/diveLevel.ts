@@ -9,14 +9,19 @@ export type DiveLevelInfo = {
   lastDiveDate?: string
 }
 
+export function isValidTotalDives(totalDives?: number | null): totalDives is number {
+  return typeof totalDives === 'number' && Number.isFinite(totalDives) && totalDives >= 0
+}
+
 export function formatTotalDives(totalDives?: number | null): string {
-  if (totalDives === null || totalDives === undefined || !Number.isFinite(totalDives)) {
+  if (!isValidTotalDives(totalDives)) {
     return '未回答'
   }
   return `${totalDives}本`
 }
 
 export function formatCCardSummary(info: DiveLevelInfo): string {
+  if (info.hasCCard === undefined) return 'Cカード未回答'
   if (!info.hasCCard) return 'Cカードなし'
   const card = info.cCardType?.trim() || 'Cカードあり'
   const org = info.cCardOrg?.trim()
@@ -44,13 +49,23 @@ export function attachDiveLevelToRoster(
     const c = entry.customerId ? cById.get(entry.customerId) : undefined
     if (!q && !c) return entry
 
+    const hasCCard = q ? q.hasCCard : c?.hasCCard
+    const qNoCard = Boolean(q && q.hasCCard === false)
+    const cCardType = qNoCard ? '' : (q?.cCardType?.trim() || c?.cCardType?.trim() || '')
+    const cCardOrg = qNoCard ? '' : (q?.cCardOrg?.trim() || c?.cCardOrg?.trim() || '')
+
     return {
       ...entry,
-      hasCCard: q ? q.hasCCard : c?.hasCCard,
-      cCardType: q?.cCardType || c?.cCardType || '',
-      cCardOrg: q?.cCardOrg || c?.cCardOrg || '',
+      hasCCard,
+      cCardType,
+      cCardOrg,
       totalDives: q?.totalDives ?? c?.totalDives ?? null,
-      lastDivePeriod: q?.lastDivePeriod || q?.lastDiveDate || c?.lastDivePeriod || c?.lastDiveDate || '',
+      lastDivePeriod:
+        q?.lastDivePeriod?.trim() ||
+        q?.lastDiveDate?.trim() ||
+        c?.lastDivePeriod?.trim() ||
+        c?.lastDiveDate?.trim() ||
+        '',
     }
   })
 }

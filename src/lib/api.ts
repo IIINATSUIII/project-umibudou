@@ -262,6 +262,7 @@ export async function updateQuestionnaireParticipantStatus(
   id: string,
   participantStatus: 'active' | 'cancelled' | 'replaced',
   participantStatusNote?: string,
+  requirePendingSubmission = false,
 ): Promise<QuestionnaireData> {
   const res = await fetch('/api/questionnaires', {
     method: 'PATCH',
@@ -269,6 +270,7 @@ export async function updateQuestionnaireParticipantStatus(
     body: JSON.stringify({
       id,
       participantStatus,
+      ...(requirePendingSubmission && { requirePendingSubmission: true }),
       ...(participantStatusNote !== undefined ? { participantStatusNote } : {}),
     }),
   })
@@ -408,10 +410,25 @@ export async function patchCustomer(
   return { status: 'error', message: body?.message ?? '保存に失敗しました。' }
 }
 
-export async function fetchRoster(): Promise<RosterEntry[]> {
-  const r = await fetch('/api/roster')
+export async function fetchRoster(options?: { includeDiveLevel?: boolean }): Promise<RosterEntry[]> {
+  const url = options?.includeDiveLevel ? '/api/roster?includeDiveLevel=1' : '/api/roster'
+  const r = await fetch(url)
   if (!r.ok) throw new Error('名簿を取得できません')
   return r.json()
+}
+
+export async function cancelRosterVisit(
+  id: string,
+  reason = '',
+): Promise<{ ok: true; status: 'cancelled' | 'already_cancelled'; visitReverted: boolean; entry: RosterEntry }> {
+  const r = await fetch('/api/roster', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, action: 'cancel_visit', reason }),
+  })
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiRequestError(body.error || '来店取り消しに失敗しました', r.status)
+  return body
 }
 /** 受付画面の初回／再来店（Issue #96）。権限がなければ forbidden、取得できないときは null */
 export async function fetchVisitHistory(
@@ -460,6 +477,7 @@ export async function addRoster(data: {
   questionnaireId: string
   qrToken?: string
   method: RosterEntry['checkInMethod']
+  source?: 'handoff'
 }) {
   const r = await fetch('/api/roster', {
     method: 'POST',

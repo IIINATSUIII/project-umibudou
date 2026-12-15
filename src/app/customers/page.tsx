@@ -27,7 +27,7 @@ import AppShell from '@/components/AppShell'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { fetchCustomers } from '@/lib/api'
-import { formatTotalDives } from '@/lib/diveLevel'
+import { formatTotalDives, isValidTotalDives } from '@/lib/diveLevel'
 import { matchesCustomer } from '@/lib/customerSearch'
 import {
   C_CARD_FILTER_ALL,
@@ -209,7 +209,7 @@ function CustomersView() {
 
   function renderSortIcon(target: CustomerSort) {
     if (sort === target) {
-      return target === 'kanaAsc' ? (
+      return target === 'kanaAsc' || target === 'totalDivesAsc' ? (
         <ArrowUp className="h-3.5 w-3.5 text-slate-900" />
       ) : (
         <ArrowDown className="h-3.5 w-3.5 text-slate-900" />
@@ -548,7 +548,7 @@ function CustomersView() {
                       )}
                       {visibleColumns.totalDives && (
                         <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-700">
-                          <span className={c.totalDives == null ? 'text-slate-400' : 'font-semibold'}>
+                          <span className={!isValidTotalDives(c.totalDives) ? 'text-slate-400' : 'font-semibold'}>
                             {formatTotalDives(c.totalDives)}
                           </span>
                         </td>

@@ -3,7 +3,7 @@
  * 合成データのみを用い、保存・復元・他予約隔離・誤コード・期限切れ・破棄・送信後無効化・提出数非影響を確認する。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, promises as fs, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { NextRequest } from 'next/server'
@@ -43,6 +43,7 @@ vi.mock('@/lib/storeLock', () => ({
 }))
 
 import { POST as draftPost } from '@/app/api/public/questionnaires/draft/route'
+import { cleanupExpiredQuestionnaireDrafts } from '@/lib/questionnaireDraftStore'
 import { GET as statusGet, POST as submitPost } from '@/app/api/public/questionnaires/route'
 
 const TOKEN_A = 'reservation-a-input-token-with-128-bits'
@@ -312,6 +313,46 @@ describe('公開問診の一時保存・再開コード復元（Issue #163）', 
         draftResumeCode: toSubmit.resumeCode,
       }),
     )
+  })
+
+  it('定期処理は期限に達した JSON 下書きだけを保存ファイルから消す', async () => {
+    const save = (accessToken: string) => callDraft({
+      action: 'save', accessToken, step: 'basic', form: SYNTHETIC_PARTIAL_FORM,
+    })
+    expect((await save(TOKEN_A)).ok).toBe(true)
+    vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
+    expect((await save(TOKEN_B)).ok).toBe(true)
+
+    expect(await cleanupExpiredQuestionnaireDrafts(Date.parse('2026-10-06T00:00:00.000Z'))).toBe(1)
+    const remaining = JSON.parse(readFileSync(path.join(tempDir, 'questionnaire-drafts.json'), 'utf8'))
+    expect(remaining).toEqual([expect.objectContaining({ reservationId: 'R-B' })])
+  })
+
+  it('期限削除のファイル置換が失敗しても、未完了の一時ファイルを残さない', async () => {
+    const response = await callDraft({
+      action: 'save', accessToken: TOKEN_A, step: 'basic', form: SYNTHETIC_PARTIAL_FORM,
+    })
+    expect(response.ok).toBe(true)
+    const original = readFileSync(path.join(tempDir, 'questionnaire-drafts.json'), 'utf8')
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('fixture rename failure'))
+    try {
+      await expect(cleanupExpiredQuestionnaireDrafts(Date.parse('2026-10-06T00:00:00.000Z')))
+        .rejects.toThrow('fixture rename failure')
+    } finally {
+      rename.mockRestore()
+    }
+    expect(readdirSync(tempDir)).toEqual(['questionnaire-drafts.json'])
+    expect(readFileSync(path.join(tempDir, 'questionnaire-drafts.json'), 'utf8')).toBe(original)
+  })
+
+  it('期限削除は残留した下書き専用の一時ファイルだけを回収する', async () => {
+    const filename = 'questionnaire-drafts.json.00000000-0000-4000-8000-000000000001.tmp'
+    const unrelated = 'questionnaire-drafts.json.manual.tmp'
+    writeFileSync(path.join(tempDir, filename), JSON.stringify([SYNTHETIC_PARTIAL_FORM]))
+    writeFileSync(path.join(tempDir, unrelated), 'fixture')
+
+    expect(await cleanupExpiredQuestionnaireDrafts()).toBe(0)
+    expect(readdirSync(tempDir)).toEqual([unrelated])
   })
 
   it('Google Sheets 構成ではローカルJSONへ暗黙保存せず 503 を返す', async () => {

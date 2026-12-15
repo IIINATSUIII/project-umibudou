@@ -126,6 +126,21 @@ describe('questionnaire list items (Issue #126)', () => {
   it('excludes a submission that is still pending', () => {
     expect(toQuestionnaireListItems([questionnaire({ submissionState: 'pending' })], [reservation])).toEqual([])
   })
+
+  it('includes pending PostgreSQL submissions and highlights only the ones that need a recovery link', () => {
+    const [pending, issued, cancelled] = toQuestionnaireListItems([
+      questionnaire({ submissionState: 'pending', qrUsed: true }),
+      questionnaire({ submissionState: 'pending', participantStatus: 'replaced', replacementToken: 'recovery' }),
+      questionnaire({ submissionState: 'pending', participantStatus: 'cancelled' }),
+    ], [reservation], { includePending: true })
+
+    expect([pending, issued, cancelled].map(({ pendingSubmission }) => pendingSubmission))
+      .toEqual(['needsRecovery', 'recoveryIssued', 'inactive'])
+    expect([pending, issued, cancelled].map(needsAttention)).toEqual([true, false, false])
+    const filter = { ...DEFAULT_QUESTIONNAIRE_LIST_FILTER, period: 'all' } as const
+    expect(filterQuestionnaireList([pending], { ...filter, checkin: 'checkedIn' }, TODAY)).toEqual([])
+    expect(filterQuestionnaireList([pending], { ...filter, checkin: 'notCheckedIn' }, TODAY)).toEqual([pending])
+  })
 })
 
 describe('questionnaire list filters', () => {

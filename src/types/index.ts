@@ -217,6 +217,7 @@ export type QuestionnaireSummary = Pick<
  */
 export type QuestionnaireListItem = QuestionnaireSummary &
   Pick<QuestionnaireData, 'customerId' | 'staffReviewStatus' | 'staffCheckStatus' | 'doctorClearance' | 'qrUsed'> & {
+    pendingSubmission?: 'needsRecovery' | 'recoveryIssued' | 'inactive'
     healthAlertCount: number
     /** 予約が見つからない場合は空文字 */
     diveDate: string
@@ -338,6 +339,12 @@ export interface RosterEntry {
   staffName: string
   checkedInAt: string
   checkInMethod: 'QR読取' | '手動照合' | '手動復旧'
+  /** 受付後に海況等で中止になり来店回数から除外した記録か（Issue #177） */
+  visitCancelled?: boolean
+  /** 海況中止・来店取消を記録した日時（ISO 8601） */
+  visitCancelledAt?: string
+  /** 中止・来店取消の理由メモ */
+  visitCancelReason?: string
   /** GET /api/roster で表示用に結合するダイブレベル情報（永続化列ではない・Issue #176） */
   hasCCard?: boolean
   cCardType?: string

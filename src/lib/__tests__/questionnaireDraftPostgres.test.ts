@@ -16,6 +16,7 @@ vi.mock('@/lib/db', () => ({
 }))
 
 import {
+  cleanupExpiredQuestionnaireDrafts,
   DraftLimitExceededError,
   deleteQuestionnaireDraft,
   hashDraftResumeCode,
@@ -27,7 +28,7 @@ import {
 describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', () => {
   beforeEach(() => {
     vi.stubEnv('DATA_STORE', 'postgres')
-    dbMock.query.mockReset()
+    dbMock.query.mockReset().mockResolvedValue({ rows: [], rowCount: 0 })
     dbMock.clientQuery.mockReset()
   })
 
@@ -35,9 +36,9 @@ describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', (
     vi.unstubAllEnvs()
   })
 
-  it('新規保存で期限切れを削除し、平文コードではなく SHA-256 ハッシュのみを INSERT する', async () => {
+  it('予約単位にロックして件数を確認し、再開コードのハッシュのみを INSERT する', async () => {
     dbMock.clientQuery
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // DELETE expired
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 }) // reservation lock
       .mockResolvedValueOnce({ rows: [{ count: '0' }], rowCount: 1 }) // COUNT active
       .mockResolvedValueOnce({ rows: [], rowCount: 1 }) // INSERT
 
@@ -50,7 +51,15 @@ describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', (
     })
 
     expect(saved.rotated).toBe(false)
+    expect(dbMock.query).toHaveBeenCalledWith(
+      'DELETE FROM questionnaire_drafts WHERE expires_at <= $1', ['2026-10-07T00:00:00.000Z'],
+    )
     expect(dbMock.clientQuery).toHaveBeenCalledTimes(3)
+    expect(dbMock.clientQuery.mock.calls[0]).toEqual([
+      expect.stringContaining('pg_advisory_xact_lock'),
+      ['R-PG-1'],
+    ])
+    expect(dbMock.clientQuery.mock.calls[1][0]).toContain('SELECT COUNT')
     const insertCall = dbMock.clientQuery.mock.calls[2]
     expect(insertCall[0]).toContain('INSERT INTO questionnaire_drafts')
     const insertParams = insertCall[1] as unknown[]
@@ -62,7 +71,7 @@ describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', (
 
   it('予約ごとの有効下書き件数が上限に達している場合は DraftLimitExceededError を投げる', async () => {
     dbMock.clientQuery
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // DELETE expired
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 }) // reservation lock
       .mockResolvedValueOnce({ rows: [{ count: '10' }], rowCount: 1 }) // COUNT active
 
     await expect(
@@ -80,16 +89,14 @@ describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', (
     const code = '0123-4567-89AB-CDEF-GHJK-MNPQ'
     const expectedHash = hashDraftResumeCode(normalizeDraftResumeCode(code)!)
     dbMock.query
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // DELETE expired
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({
-        rows: [
-          {
-            step: 'health',
-            formData: { lastName: '合成', heartDisease: false },
-            updatedAt: new Date('2026-10-07T01:00:00.000Z'),
-            expiresAt: new Date('2026-10-08T01:00:00.000Z'),
-          },
-        ],
+        rows: [{
+          step: 'health',
+          formData: { lastName: '合成', heartDisease: false },
+          updatedAt: new Date('2026-10-07T01:00:00.000Z'),
+          expiresAt: new Date('2026-10-08T01:00:00.000Z'),
+        }],
         rowCount: 1,
       })
 
@@ -107,6 +114,15 @@ describe('PostgreSQL 経路の公開問診下書きストア（Issue #163）', (
       expectedHash,
       expect.any(String),
     ])
+  })
+
+  it('利用者の下書き操作に依存せず指定時刻までに期限切れの行を削除する', async () => {
+    dbMock.query.mockResolvedValueOnce({ rows: [], rowCount: 2 })
+    const now = '2026-10-08T01:00:00.000Z'
+    expect(await cleanupExpiredQuestionnaireDrafts(Date.parse(now))).toBe(2)
+    expect(dbMock.query).toHaveBeenCalledWith(
+      'DELETE FROM questionnaire_drafts WHERE expires_at <= $1', [now],
+    )
   })
 
   it('破棄は予約ID・再開コードハッシュで削除し、対象行が消えたときだけ true を返す', async () => {

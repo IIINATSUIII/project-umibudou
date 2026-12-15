@@ -30,6 +30,7 @@ import {
 } from '@/lib/customerValidation'
 import { formatCCardSummary, formatLastDiveSummary, formatTotalDives } from '@/lib/diveLevel'
 import type { Customer, QuestionnaireReservationLink, Reservation } from '@/types'
+import { usePostalAddress } from '@/lib/usePostalAddress'
 
 /** 編集フォームの入力値（数値もいったん文字列で保持する） */
 interface ProfileForm {
@@ -153,6 +154,9 @@ function CustomerDetailContent() {
   // 編集状態
   const [editingProfile, setEditingProfile] = useState(false)
   const [form, setForm] = useState<ProfileForm | null>(null)
+  const { input: lookupPostalAddress, cancel: cancelPostalLookup, addressLookupFailed } = usePostalAddress((update) =>
+    setForm((f) => (f ? { ...f, address: update(f.address, f.postalCode) } : f)),
+  )
   const [editingNote, setEditingNote] = useState(false)
   const [guideNote, setGuideNote] = useState('')
 
@@ -174,10 +178,11 @@ function CustomerDetailContent() {
   } | null>(null)
 
   const applyCustomer = useCallback((c: Customer) => {
+    cancelPostalLookup()
     setCustomer(c)
     setForm(toForm(c))
     setGuideNote(c.guideNotes)
-  }, [])
+  }, [cancelPostalLookup])
 
   const loadAll = useCallback(() => {
     fetchCustomers({ includeMerged: true }).then((data) => {
@@ -279,6 +284,7 @@ function CustomerDetailContent() {
       toValues(form)
     )
     if (Object.keys(delta).length === 0) {
+      cancelPostalLookup()
       setEditingProfile(false)
       return
     }
@@ -293,6 +299,7 @@ function CustomerDetailContent() {
   }
 
   function cancelProfileEdit() {
+    cancelPostalLookup()
     if (customer) setForm(toForm(customer))
     setEditingProfile(false)
     setFieldErrors({})
@@ -468,6 +475,7 @@ function CustomerDetailContent() {
                 <button
                   disabled={editingNote || saving}
                   onClick={() => {
+                    cancelPostalLookup()
                     setEditingProfile(true)
                     setFormError('')
                     setFieldErrors({})
@@ -589,18 +597,27 @@ function CustomerDetailContent() {
                     <input
                       disabled={saving}
                       value={form.postalCode}
-                      onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
+                      onChange={(e) => {
+                        const postalCode = e.target.value
+                        setForm((current) => current ? { ...current, postalCode } : current)
+                        lookupPostalAddress(postalCode)
+                      }}
                       inputMode="numeric"
                       className={INPUT_CLASS}
                       placeholder="900-0000"
                     />
+                    {addressLookupFailed && <p role="status" className="mt-1 text-xs text-amber-900">住所を自動入力できませんでした。住所を手入力してください。</p>}
                   </Field>
                   <div className="col-span-2">
                     <Field label="住所" error={fieldErrors.address}>
                       <input
                         disabled={saving}
                         value={form.address}
-                        onChange={(e) => setForm({ ...form, address: e.target.value })}
+                        onChange={(e) => {
+                          const address = e.target.value
+                          cancelPostalLookup()
+                          setForm((current) => current ? { ...current, address } : current)
+                        }}
                         className={INPUT_CLASS}
                       />
                     </Field>

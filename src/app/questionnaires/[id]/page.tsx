@@ -47,6 +47,7 @@ function QuestionnaireDetail() {
   const fromScan = searchParams.get('from') === 'scan'
   const [questionnaire, setQuestionnaire] = useState<QuestionnaireData | null>(null)
   const [summary, setSummary] = useState<QuestionnaireListItem | null>(null)
+  const [loadedAt, setLoadedAt] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [participantNote, setParticipantNote] = useState('')
@@ -66,6 +67,7 @@ function QuestionnaireDetail() {
       setParticipantNote(detail.participantStatusNote ?? '')
       setHoldReasonInput(detail.checkinHoldReason ?? '')
       setSummary(items[0] ?? null)
+      setLoadedAt(Date.now())
       setError('')
     } catch {
       setError('問診票が見つからないか、読み込めませんでした。通信状態を確認してください。')
@@ -90,7 +92,14 @@ function QuestionnaireDetail() {
     : { href: '/questionnaires', label: '← 問診票一覧へ' }
   const isToday = summary?.diveDate === todayInTokyo()
   const participantStatus = questionnaire?.participantStatus ?? 'active'
+  const isPending = questionnaire?.submissionState === 'pending'
   const isHeld = Boolean(questionnaire?.checkinHoldReason?.trim())
+  const replacementPath = questionnaire?.replacementToken
+    ? `/questionnaire/${encodeURIComponent(questionnaire.replacementToken)}`
+    : null
+  const pendingLinkExpired = isPending && participantStatus === 'replaced' &&
+    !questionnaire?.replacementUsedByQuestionnaireId &&
+    !(Date.parse(questionnaire?.replacementTokenExpiresAt ?? '') > loadedAt)
 
   async function handleSaveHold(nextReason: string) {
     if (!questionnaire) return
@@ -128,14 +137,18 @@ function QuestionnaireDetail() {
         questionnaire.id,
         nextStatus,
         noteToSend,
+        isPending,
       )
       setQuestionnaire(updated)
+      setLoadedAt(Date.now())
       setParticipantNote(updated.participantStatusNote ?? '')
       setParticipantMessage(
         nextStatus === 'active'
           ? '参加者の状態を有効に戻しました。'
           : nextStatus === 'replaced'
-            ? '旧問診・同意を残したまま交代登録し、交代者専用の1回限り問診URLを発行しました。'
+            ? isPending
+              ? '未完了の記録を残し、再提出用の問診リンクを発行しました。'
+              : '旧問診・同意を残したまま交代登録し、交代者専用の1回限り問診URLを発行しました。'
             : '問診・同意の記録を残したまま提出枠から除外しました。',
       )
     } catch (err) {
@@ -200,10 +213,12 @@ function QuestionnaireDetail() {
                 {summary?.courseName && ` ・ ${summary.courseName}`}
                 {summary?.reservationStatus && ` ・ 予約 ${reservationStatusLabel(summary.reservationStatus)}`}
                 {' ・ '}
-                {questionnaire.qrUsed ? '受付済' : '未受付'}
+                {isPending ? '提出未完了' : questionnaire.qrUsed ? '受付済' : '未受付'}
                 {participantStatus !== 'active' && (
                   <span className="ml-2 inline-block text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-900">
-                    {participantStatus === 'replaced' ? '参加者交代（提出枠外）' : '一部キャンセル（提出枠外）'}
+                    {participantStatus === 'replaced'
+                      ? isPending ? '再提出リンク発行済み' : '参加者交代（提出枠外）'
+                      : '一部キャンセル（提出枠外）'}
                   </span>
                 )}
                 {isHeld && (
@@ -217,22 +232,30 @@ function QuestionnaireDetail() {
             <div className="grid gap-4 md:grid-cols-2 items-start">
               <section className="space-y-4" aria-label="確認と対応">
                 {summary?.cancellationRequestPending && <CancellationRequestAlert />}
-                <QuestionnaireHealthAlerts questionnaire={questionnaire} />
-                <QuestionnaireIdentityReview
-                  key={questionnaire.id}
-                  questionnaire={questionnaire}
-                  onUpdated={setQuestionnaire}
-                />
-                <StaffQuestionnaireCheck
-                  key={`check-${questionnaire.id}`}
-                  questionnaire={questionnaire}
-                  onSaved={setQuestionnaire}
-                />
+                {!isPending && (
+                  <>
+                    <QuestionnaireHealthAlerts questionnaire={questionnaire} />
+                    <QuestionnaireIdentityReview
+                      key={questionnaire.id}
+                      questionnaire={questionnaire}
+                      onUpdated={setQuestionnaire}
+                    />
+                    <StaffQuestionnaireCheck
+                      key={`check-${questionnaire.id}`}
+                      questionnaire={questionnaire}
+                      onSaved={setQuestionnaire}
+                    />
+                  </>
+                )}
                 {canWriteQuestionnaires && (
                   <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-2.5">
-                    <h2 className="text-sm font-semibold text-gray-800">参加者の変更・一部キャンセル（複数人予約）</h2>
+                    <h2 className="text-sm font-semibold text-gray-800">
+                      {isPending ? '未完了の問診を再提出' : '参加者の変更・一部キャンセル（複数人予約）'}
+                    </h2>
                     <p className="text-xs text-gray-500">
-                      提出済みの問診・同意記録を残したまま提出枠から外すと、同じ予約人数のまま交代者が問診を提出できます。
+                      {isPending
+                        ? '未完了の記録を残したまま、1回限りの専用リンクで問診を提出し直せます。発行したリンクを参加者に案内してください。'
+                        : '提出済みの問診・同意記録を残したまま提出枠から外すと、同じ予約人数のまま交代者が問診を提出できます。'}
                     </p>
                     <div className="flex gap-2">
                       <input
@@ -252,11 +275,11 @@ function QuestionnaireDetail() {
                         メモ保存
                       </button>
                     </div>
-                    {questionnaire.qrUsed ? (
+                    {questionnaire.qrUsed && !isPending ? (
                       <p className="text-xs text-gray-500">受付済みの問診票は交代・一部キャンセルに変更できません。</p>
                     ) : (
                       <div className="flex flex-wrap gap-2">
-                        {participantStatus !== 'active' && (
+                        {!isPending && participantStatus !== 'active' && (
                           <button
                             type="button"
                             disabled={participantSaving}
@@ -266,17 +289,21 @@ function QuestionnaireDetail() {
                             有効な参加者に戻す
                           </button>
                         )}
-                        {participantStatus !== 'replaced' && canWriteReservations && (
+                        {canWriteReservations && (isPending
+                          ? (participantStatus === 'active' && summary?.pendingSubmission === 'needsRecovery') || pendingLinkExpired
+                          : participantStatus !== 'replaced') && (
                           <button
                             type="button"
                             disabled={participantSaving}
                             onClick={() => void handleParticipantStatusChange('replaced')}
                             className="text-xs px-2.5 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                           >
-                            参加者交代として専用枠を発行
+                            {isPending
+                              ? pendingLinkExpired ? '再提出用リンクを再発行' : '再提出用リンクを発行'
+                              : '参加者交代として専用枠を発行'}
                           </button>
                         )}
-                        {participantStatus !== 'cancelled' && (
+                        {!isPending && participantStatus !== 'cancelled' && (
                           <button
                             type="button"
                             disabled={participantSaving}
@@ -291,26 +318,31 @@ function QuestionnaireDetail() {
                     {participantMessage && (
                       <p role="status" className="text-xs text-gray-700">{participantMessage}</p>
                     )}
-                    {participantStatus === 'replaced' && questionnaire.replacementToken && (
+                    {participantStatus === 'replaced' && replacementPath && (
                       <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 space-y-1.5 text-xs">
                         <p className="font-medium text-amber-950">
-                          交代者専用の1回限り問診URL（共有URLからはこの枠を消費できません）
+                          {isPending ? '再提出専用の1回限り問診リンク' : '交代者専用の1回限り問診URL（共有URLからはこの枠を消費できません）'}
                         </p>
                         {questionnaire.replacementUsedByQuestionnaireId ? (
                           <p className="text-green-800 font-medium">
-                            使用済み（交代者の問診ID: {questionnaire.replacementUsedByQuestionnaireId}）
+                            使用済み（問診ID {questionnaire.replacementUsedByQuestionnaireId}）
                           </p>
+                        ) : pendingLinkExpired ? (
+                          <p>再提出リンクの有効期限が切れています。</p>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <code className="flex-1 truncate bg-white border border-amber-200 rounded px-2 py-1 text-[11px] text-gray-800">
-                              {`/questionnaire/${encodeURIComponent(questionnaire.replacementToken)}`}
-                            </code>
+                            <a href={replacementPath} className="flex-1 truncate bg-white border border-amber-200 rounded px-2 py-1 font-mono text-[11px] text-gray-800 hover:underline">
+                              {replacementPath}
+                            </a>
                             <button
                               type="button"
-                              onClick={() => {
-                                const url = `${window.location.origin}/questionnaire/${encodeURIComponent(questionnaire.replacementToken!)}`
-                                void navigator.clipboard?.writeText(url)
-                                setParticipantMessage('交代者専用の問診URLをコピーしました。')
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(new URL(replacementPath, window.location.origin).href)
+                                  setParticipantMessage('問診リンクをコピーしました。')
+                                } catch {
+                                  setParticipantMessage('自動でコピーできませんでした。リンクのメニューからリンク先をコピーしてください。')
+                                }
                               }}
                               className="px-2 py-1 rounded border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 shrink-0"
                             >
@@ -322,7 +354,13 @@ function QuestionnaireDetail() {
                     )}
                   </div>
                 )}
-                {canWriteQuestionnaires && (!questionnaire.qrUsed || isHeld) && (
+                {isHeld && !canWriteQuestionnaires && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p className="font-semibold">受付保留の理由</p>
+                    <p className="whitespace-pre-wrap break-words">{questionnaire.checkinHoldReason}</p>
+                  </div>
+                )}
+                {!isPending && canWriteQuestionnaires && (!questionnaire.qrUsed || isHeld) && (
                   <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-2.5">
                     <h2 className="text-sm font-semibold text-gray-800">代替受付・保留管理</h2>
                     <p className="text-xs text-gray-500">
@@ -363,7 +401,7 @@ function QuestionnaireDetail() {
                     )}
                   </div>
                 )}
-                {!questionnaire.qrUsed && isToday && !fromScan && (
+                {!isPending && !questionnaire.qrUsed && isToday && !fromScan && (
                   <Link
                     href={`/questionnaire/scan?id=${encodeURIComponent(questionnaire.id)}`}
                     className="block w-full rounded-lg border border-green-600 bg-white px-3 py-2 text-center text-sm font-medium text-green-700 hover:bg-green-50"

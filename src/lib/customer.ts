@@ -8,6 +8,7 @@
 
 import { normalizeCustomerText } from './customerSearch'
 import type { Customer } from '@/types'
+import { isValidTotalDives } from './diveLevel'
 
 // ─── Cカード種別による絞り込み（DB設計 §3-1 No.17） ─────────────
 
@@ -148,19 +149,23 @@ export function sortCustomers(customers: Customer[], sort: CustomerSort): Custom
     case 'visitCountDesc':
       return sorted.sort((a, b) => b.visitCount - a.visitCount)
     case 'totalDivesDesc':
-      // 未回答（null）は常に末尾へ
+      // 未回答（null・NaN等）は常に末尾へ
       return sorted.sort((a, b) => {
-        if (a.totalDives == null && b.totalDives == null) return 0
-        if (a.totalDives == null) return 1
-        if (b.totalDives == null) return -1
-        return b.totalDives - a.totalDives
+        const aVal = isValidTotalDives(a.totalDives) ? a.totalDives : null
+        const bVal = isValidTotalDives(b.totalDives) ? b.totalDives : null
+        if (aVal === null && bVal === null) return 0
+        if (aVal === null) return 1
+        if (bVal === null) return -1
+        return bVal - aVal
       })
     case 'totalDivesAsc':
       return sorted.sort((a, b) => {
-        if (a.totalDives == null && b.totalDives == null) return 0
-        if (a.totalDives == null) return 1
-        if (b.totalDives == null) return -1
-        return a.totalDives - b.totalDives
+        const aVal = isValidTotalDives(a.totalDives) ? a.totalDives : null
+        const bVal = isValidTotalDives(b.totalDives) ? b.totalDives : null
+        if (aVal === null && bVal === null) return 0
+        if (aVal === null) return 1
+        if (bVal === null) return -1
+        return aVal - bVal
       })
     case 'kanaAsc':
       return sorted.sort((a, b) => customerKanaKey(a).localeCompare(customerKanaKey(b), 'ja'))
