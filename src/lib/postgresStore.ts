@@ -1945,20 +1945,20 @@ export async function mergeCustomers(
       [sourceCustomerId],
     )
 
-    const targetQResult = await client.query(
-      'SELECT id, reservation_id, submitted_at FROM questionnaires WHERE customer_id = $1',
+    const targetRosterResult = await client.query(
+      'SELECT reservation_id, dive_date, visit_cancelled FROM roster_entries WHERE customer_id = $1',
       [targetCustomerId],
     )
-    const targetQuestionnaires = targetQResult.rows.map((row) => ({
-      id: stringValue(row, 'id'),
+    const targetRoster = targetRosterResult.rows.map((row) => ({
       reservationId: stringValue(row, 'reservation_id'),
-      submittedAt: dateTimeString(row, 'submitted_at') ?? '',
+      diveDate: stringValue(row, 'dive_date'),
+      visitCancelled: booleanValue(row, 'visit_cancelled'),
     }))
 
     const { delta: targetDelta, mergedReservationIds } = buildMergedCustomerUpdate(
       target,
       source,
-      targetQuestionnaires,
+      targetRoster,
     )
     const now = new Date().toISOString()
     const updatedTarget: Customer = { ...target, ...targetDelta, updatedAt: now }
