@@ -301,4 +301,32 @@ describe('PostgreSQL: 重複顧客の統合（Issue #106）', () => {
     expect(merged.target.lastVisit).toBe('2026-05-01')
     expect(db.counts.filter((c) => c.customer_id === 'C-9001').map((c) => c.reservation_id)).toEqual(['R-PAST-1'])
   })
+
+  it('海況中止（visit_cancelled = true）の名簿レコードは統合時の来店回数・最終来店日に含めない（#188）', async () => {
+    seedCustomer(
+      taroCustomer({ id: 'C-9011', visitCount: 1, lastVisit: '2026-05-01', guideNotes: '既存' }),
+      ['R-PAST-1'],
+    )
+    seedCustomer(
+      taroCustomer({ id: 'C-9012', visitCount: 0, lastVisit: '', guideNotes: '' }),
+      [],
+    )
+    seedReservation(reservationFor({ id: 'R-CANCELLED-WEATHER', customerId: 'C-9012', diveDate: '2026-08-20' }))
+    db.rosterEntries.push({
+      id: 'RST-WEATHER-CANCEL',
+      customer_id: 'C-9012',
+      reservation_id: 'R-CANCELLED-WEATHER',
+      dive_date: '2026-08-20',
+      visit_cancelled: true,
+      questionnaire_id: 'Q-WEATHER-1',
+    })
+
+    const merged = await mergeCustomers('C-9011', 'C-9012', 'admin@example.com')
+    expect(merged.status).toBe('merged')
+    if (merged.status !== 'merged') return
+
+    expect(merged.target.visitCount).toBe(1)
+    expect(merged.target.lastVisit).toBe('2026-05-01')
+    expect(db.counts.filter((c) => c.customer_id === 'C-9011').map((c) => c.reservation_id)).toEqual(['R-PAST-1'])
+  })
 })
