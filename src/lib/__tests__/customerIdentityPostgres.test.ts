@@ -199,6 +199,24 @@ beforeEach(() => {
 })
 
 describe('PostgreSQL保存方式：公開問診の名寄せ', () => {
+  it.each([1, 2])('予約人数が%d人のとき、空き枠がある間だけ次の参加者を案内する', async (guestCount) => {
+    seed([], { ...reservationFor(), guestCount })
+
+    const first = await submitted()
+    expect(first.hasNextParticipant).toBe(guestCount === 2)
+    if (guestCount === 2) {
+      expect((await submitted()).hasNextParticipant).toBe(false)
+    }
+
+    const replayed = await submitPublicQuestionnaire({
+      reservationId: 'R-1',
+      reservationToken: 'input-token-with-at-least-128-bits',
+      submissionId: first.questionnaire.submissionId!,
+      formData: taroForm as never,
+    })
+    expect(replayed).toMatchObject({ status: 'replayed', hasNextParticipant: false })
+  })
+
   it('未一致：同じトランザクションで新規顧客を作り、代表者として予約に紐付ける', async () => {
     seed([otherCustomer()])
     const { questionnaire, requiresStaffReview } = await submitted()
