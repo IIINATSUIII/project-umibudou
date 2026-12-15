@@ -332,3 +332,70 @@ describe('CollectionStore(並行操作と接続の扱い)', () => {
   })
 })
 
+describe('CollectionStore(接続まわりの後始末と分かりやすいエラー)', () => {
+  const input = () => ({ speciesId: 2, source: 'ai' as const, topProbability: 0.8, photo: photo(10) })
+
+  it('ほかのタブで新しい版に更新された後は、英語ではなく「読み込み直して」の案内にする', async () => {
+    const factory = new IDBFactory()
+    const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = factory.open('okidive-fish-collection', 2)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    upgraded.close()
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ページを読み込み直してください')
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('接続が外から閉じられていても（InvalidStateError）、1回開き直して続ける', async () => {
+    const store = new CollectionStore(new IDBFactory())
+    try {
+      await store.add(input())
+      const opened = await (store as unknown as { db: Promise<IDBDatabase> }).db
+      opened.close()
+      await store.add(input())
+      expect(await store.count()).toBe(2)
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('blocked で諦めた後に開けた接続は、開きっぱなしにせず閉じる', async () => {
+    const factory = new IDBFactory()
+    const realOpen = factory.open.bind(factory)
+    const opened: IDBDatabase[] = []
+    let blockOnce = true
+    factory.open = ((name: string, version?: number) => {
+      const req = realOpen(name, version)
+      const block = blockOnce
+      blockOnce = false
+      const originalSuccess = () => opened.push(req.result)
+      req.addEventListener('success', originalSuccess)
+      if (block) queueMicrotask(() => req.onblocked?.(new Event('blocked') as IDBVersionChangeEvent))
+      return req
+    }) as typeof factory.open
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ほかのタブを閉じてください')
+      await store.add(input())
+      // 最初の（諦めた）接続は閉じられているので、新しい版で開いても blocked にならない
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await store.close()
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = realOpen('okidive-fish-collection', 2)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+        req.onblocked = () => reject(new Error('blocked by a leaked connection'))
+      })
+      upgraded.close()
+      expect(opened.length).toBe(2)
+    } finally {
+      await store.close()
+    }
+  })
+})
+
