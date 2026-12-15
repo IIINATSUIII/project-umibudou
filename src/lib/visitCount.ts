@@ -101,8 +101,8 @@ export async function recordCheckinVisitInLock(
   ])
   const questionnaire = questionnaires.find((item) => item.id === questionnaireId)
   if (!questionnaire || !hasConfirmedCustomer(questionnaire)) return 'unconfirmed'
-  const entry = roster.find((item) => item.questionnaireId === questionnaireId)
-  if (!entry || entry.visitCancelled) return 'not_checked_in'
+  const entry = roster.find((item) => item.questionnaireId === questionnaireId && !item.visitCancelled)
+  if (!entry) return 'not_checked_in'
   const reservation = reservations.find((item) => item.id === questionnaire.reservationId)
   const customer = customers.find((item) => item.id === questionnaire.customerId)
   if (!reservation || !customer) return 'unconfirmed'
@@ -175,37 +175,40 @@ export async function cancelRosterVisitInLock(
   reason = '',
   now: number = Date.now(),
 ): Promise<CancelRosterVisitResult> {
-  const [roster, customers, questionnaires, reservations] = await Promise.all([
-    store.getRoster(),
+  const roster = await store.getRoster()
+  const entry = roster.find((item) => item.id === rosterId)
+  if (!entry) return { status: 'not_found' }
+
+  const alreadyCancelled = Boolean(entry.visitCancelled)
+  let updatedEntry: RosterEntry = entry
+  if (!alreadyCancelled) {
+    const cancelledAt = new Date(now).toISOString()
+    const trimmedReason = reason.trim().slice(0, 200)
+    await store.updateRoster(entry.id, {
+      visitCancelled: true,
+      visitCancelledAt: cancelledAt,
+      visitCancelReason: trimmedReason,
+    })
+    updatedEntry = {
+      ...entry,
+      visitCancelled: true,
+      visitCancelledAt: cancelledAt,
+      visitCancelReason: trimmedReason,
+    }
+  }
+
+  if (!updatedEntry.customerId || !updatedEntry.reservationId) {
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
+  }
+
+  const [customers, questionnaires, reservations] = await Promise.all([
     store.getCustomers(),
     store.getQuestionnaires(),
     store.getReservations(),
   ])
-  const entry = roster.find((item) => item.id === rosterId)
-  if (!entry) return { status: 'not_found' }
-  if (entry.visitCancelled) {
-    return { status: 'already_cancelled', visitReverted: false, entry }
-  }
-
-  const cancelledAt = new Date(now).toISOString()
-  const trimmedReason = reason.trim().slice(0, 200)
-  await store.updateRoster(entry.id, {
-    visitCancelled: true,
-    visitCancelledAt: cancelledAt,
-    visitCancelReason: trimmedReason,
-  })
-  const updatedEntry: RosterEntry = {
-    ...entry,
-    visitCancelled: true,
-    visitCancelledAt: cancelledAt,
-    visitCancelReason: trimmedReason,
-  }
-
-  const customer = entry.customerId
-    ? customers.find((item) => item.id === entry.customerId)
-    : undefined
+  const customer = customers.find((item) => item.id === updatedEntry.customerId)
   if (!customer) {
-    return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
   }
 
   const remainingActiveRoster = roster.filter((item) => item.id !== entry.id && !item.visitCancelled)
@@ -218,7 +221,7 @@ export async function cancelRosterVisitInLock(
     now,
   )
   if (!update) {
-    return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+    return { status: alreadyCancelled ? 'already_cancelled' : 'cancelled', visitReverted: false, entry: updatedEntry }
   }
   await store.updateCustomer(customer.id, update)
   return { status: 'cancelled', visitReverted: true, entry: updatedEntry }

@@ -90,6 +90,8 @@ function toCsv(rows: RosterEntry[]): string {
     '担当スタッフ',
     '受付日時',
     '受付方法',
+    '状態',
+    '中止理由',
   ]
   const lines = rows.map((r) =>
     [
@@ -107,6 +109,8 @@ function toCsv(rows: RosterEntry[]): string {
       r.staffName,
       new Date(r.checkedInAt).toLocaleString('ja-JP'),
       r.checkInMethod,
+      r.visitCancelled ? '中止（来店対象外）' : '有効',
+      r.visitCancelReason ?? '',
     ]
       .map(toSafeCsvCell)
       .join(',')
@@ -182,6 +186,11 @@ function RosterContent() {
   }, [roster, dateFilter, courseFilter, search])
 
   const isFiltered = Boolean(search.trim() || dateFilter || courseFilter)
+  const cancelledFilteredCount = useMemo(
+    () => filtered.filter((r) => r.visitCancelled).length,
+    [filtered]
+  )
+  const activeFilteredCount = filtered.length - cancelledFilteredCount
 
   function clearFilters() {
     setSearch('')
@@ -198,7 +207,9 @@ function RosterContent() {
     setCancelling(true)
     try {
       const result = await cancelRosterVisit(cancelTarget.id, cancelReason)
-      setRoster((prev) => prev.map((item) => (item.id === result.entry.id ? result.entry : item)))
+      setRoster((prev) =>
+        prev.map((item) => (item.id === result.entry.id ? { ...item, ...result.entry } : item))
+      )
       toast.success(
         result.visitReverted
           ? `${cancelTarget.name}様の受付を海況中止とし、来店回数を取り消しました`
@@ -270,7 +281,10 @@ function RosterContent() {
           参加者名簿{dateFilter ? `（${dateFilter}）` : ''}
         </h1>
         <p className="text-xs text-slate-600">
-          沖縄水上安全条例に基づく参加者名簿 ／ {filtered.length}名
+          沖縄水上安全条例に基づく参加者名簿 ／{' '}
+          {cancelledFilteredCount > 0
+            ? `有効${activeFilteredCount}名（中止${cancelledFilteredCount}名）`
+            : `${activeFilteredCount}名`}
         </p>
       </div>
 

@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { store, USE_POSTGRES } from '@/lib/dataStore'
+import { DataStoreConflictError } from '@/lib/dataStoreErrors'
 import type { QuestionnaireData, RosterEntry } from '@/types'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { getRosterForList } from '@/lib/listReads'
@@ -99,6 +100,9 @@ export async function POST(req: NextRequest) {
         return { error: '本日の予約ではないため受付できません。' }
       }
       if (existing) {
+        if (existing.visitCancelled) {
+          return { error: 'この問診票は海況中止（来店対象外）として処理済みのため再受付できません。' }
+        }
         if (!q.qrUsed) await store.updateQuestionnaire(q.id, { qrUsed: true })
         // 前回の加算が途中で失敗していても、再操作で1回だけ加算して収束させる。
         return { ok: true, entry: existing, alreadyExists: true, ...(recovery ? { recovered: true } : {}), visit: await countVisit(q.id, roster) }
@@ -135,7 +139,8 @@ export async function POST(req: NextRequest) {
         errorMessage.includes('復旧受付できる期間') ||
         errorMessage.includes('受付保留中') ||
         errorMessage.includes('必要な問診・同意') ||
-        errorMessage.includes('枠外となっているため受付できません')
+        errorMessage.includes('枠外となっているため受付できません') ||
+        errorMessage.includes('海況中止（来店対象外）として処理済み')
           ? 409
         : errorMessage.includes('問診情報') || errorMessage.includes('予約情報')
           ? 404
@@ -186,6 +191,9 @@ export async function PATCH(req: NextRequest) {
     })
   } catch (err) {
     console.error('[PATCH /api/roster]', err)
+    if (err instanceof DataStoreConflictError) {
+      return staffJson({ error: '他の更新と競合しました。少し待ってから再度お試しください。' }, { status: 409 })
+    }
     if (err instanceof StoreBusyError) {
       return staffJson({ error: '保存処理中です。時間をおいて再度お試しください。' }, { status: 503 })
     }

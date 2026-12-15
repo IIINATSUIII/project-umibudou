@@ -432,7 +432,7 @@ function mapRosterEntry(row: Row): RosterEntry {
     staffName: stringValue(row, 'staff_name'),
     checkedInAt: dateTimeString(row, 'checked_in_at') ?? '',
     checkInMethod: stringValue(row, 'check_in_method') as RosterEntry['checkInMethod'],
-    visitCancelled: booleanValue(row, 'visit_cancelled'),
+    visitCancelled: booleanValue(row, 'visit_cancelled') || undefined,
     visitCancelledAt: dateTimeString(row, 'visit_cancelled_at'),
     visitCancelReason: optionalString(row, 'visit_cancel_reason'),
   }
@@ -652,7 +652,7 @@ async function recordCheckinVisitInTransaction(
   const questionnaire = mapQuestionnaire(questionnaireResult.rows[0])
   if (!hasConfirmedCustomer(questionnaire) || !questionnaire.customerId) return 'unconfirmed'
   const checkedIn = await client.query(
-    'SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 AND NOT visit_cancelled LIMIT 1',
+    'SELECT id, customer_id FROM roster_entries WHERE questionnaire_id = $1 AND NOT visit_cancelled LIMIT 1 FOR UPDATE',
     [questionnaireId],
   )
   const entry = checkedIn.rows[0]
@@ -725,86 +725,94 @@ export async function cancelRosterVisit(
   rosterId: string,
   reason = '',
 ): Promise<CancelRosterVisitResult> {
-  return withTransaction(async (client) => {
-    const entryResult = await client.query(
-      'SELECT * FROM roster_entries WHERE id = $1 FOR UPDATE',
-      [rosterId],
-    )
-    if (!entryResult.rows[0]) return { status: 'not_found' }
-    const entry = mapRosterEntry(entryResult.rows[0])
-    if (entry.visitCancelled) {
-      return { status: 'already_cancelled', visitReverted: false, entry }
-    }
-
-    const cancelledAt = new Date().toISOString()
-    const trimmedReason = reason.trim().slice(0, 200)
-    const updatedRow = await client.query(
-      `UPDATE roster_entries
-       SET visit_cancelled = true, visit_cancelled_at = $2, visit_cancel_reason = $3
-       WHERE id = $1
-       RETURNING *`,
-      [rosterId, cancelledAt, trimmedReason],
-    )
-    await enqueueSheets(client, 'roster', rosterId, 'upsert')
-    const updatedEntry = mapRosterEntry(updatedRow.rows[0])
-
-    if (!updatedEntry.customerId || !updatedEntry.reservationId) {
-      return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
-    }
-
-    const otherActive = await client.query(
-      `SELECT 1 FROM roster_entries
-       WHERE customer_id = $1 AND reservation_id = $2 AND id <> $3 AND NOT visit_cancelled
-       LIMIT 1`,
-      [updatedEntry.customerId, updatedEntry.reservationId, rosterId],
-    )
-    if (otherActive.rows[0]) {
-      return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
-    }
-
-    const customer = await readCustomer(client, updatedEntry.customerId, true)
-    if (!customer) {
-      return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
-    }
-
-    const deletedMarker = await client.query(
-      `DELETE FROM customer_reservation_counts
-       WHERE customer_id = $1 AND reservation_id = $2
-       RETURNING reservation_id`,
-      [customer.id, updatedEntry.reservationId],
-    )
-    if (!deletedMarker.rows[0]) {
-      return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
-    }
-
-    const nextVisitCount = Math.max(0, customer.visitCount - 1)
-    let lastVisit = normalizeVisitDate(customer.lastVisit)
-    const cancelledDate = normalizeVisitDate(updatedEntry.diveDate)
-    if (nextVisitCount === 0) {
-      lastVisit = ''
-    } else if (!lastVisit || cancelledDate >= lastVisit) {
-      const latestResult = await client.query(
-        `SELECT MAX(d) AS latest_date FROM (
-          SELECT dive_date AS d FROM roster_entries
-          WHERE customer_id = $1 AND NOT visit_cancelled AND id <> $2
-          UNION ALL
-          SELECT r.dive_date AS d
-          FROM customer_reservation_counts c
-          JOIN reservations r ON r.id = c.reservation_id
-          WHERE c.customer_id = $1
-        ) dates`,
-        [customer.id, rosterId],
+  try {
+    return await withTransaction(async (client) => {
+      const entryResult = await client.query(
+        'SELECT * FROM roster_entries WHERE id = $1 FOR UPDATE',
+        [rosterId],
       )
-      lastVisit = normalizeVisitDate(optionalString(latestResult.rows[0] ?? {}, 'latest_date'))
+      if (!entryResult.rows[0]) return { status: 'not_found' }
+      const entry = mapRosterEntry(entryResult.rows[0])
+      if (entry.visitCancelled) {
+        return { status: 'already_cancelled', visitReverted: false, entry }
+      }
+
+      const cancelledAt = new Date().toISOString()
+      const trimmedReason = reason.trim().slice(0, 200)
+      const updatedRow = await client.query(
+        `UPDATE roster_entries
+         SET visit_cancelled = true, visit_cancelled_at = $2, visit_cancel_reason = $3
+         WHERE id = $1
+         RETURNING *`,
+        [rosterId, cancelledAt, trimmedReason],
+      )
+      await enqueueSheets(client, 'roster', rosterId, 'upsert')
+      const updatedEntry = mapRosterEntry(updatedRow.rows[0])
+
+      if (!updatedEntry.customerId || !updatedEntry.reservationId) {
+        return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+      }
+
+      const otherActive = await client.query(
+        `SELECT 1 FROM roster_entries
+         WHERE customer_id = $1 AND reservation_id = $2 AND id <> $3 AND NOT visit_cancelled
+         LIMIT 1`,
+        [updatedEntry.customerId, updatedEntry.reservationId, rosterId],
+      )
+      if (otherActive.rows[0]) {
+        return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+      }
+
+      const customer = await readCustomer(client, updatedEntry.customerId, true)
+      if (!customer) {
+        return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+      }
+
+      const deletedMarker = await client.query(
+        `DELETE FROM customer_reservation_counts
+         WHERE customer_id = $1 AND reservation_id = $2
+         RETURNING reservation_id`,
+        [customer.id, updatedEntry.reservationId],
+      )
+      if (!deletedMarker.rows[0]) {
+        return { status: 'cancelled', visitReverted: false, entry: updatedEntry }
+      }
+
+      const nextVisitCount = Math.max(0, customer.visitCount - 1)
+      let lastVisit = normalizeVisitDate(customer.lastVisit)
+      const cancelledDate = normalizeVisitDate(updatedEntry.diveDate)
+      if (nextVisitCount === 0) {
+        lastVisit = ''
+      } else if (!lastVisit || cancelledDate >= lastVisit) {
+        const latestResult = await client.query(
+          `SELECT MAX(d) AS latest_date FROM (
+            SELECT dive_date AS d FROM roster_entries
+            WHERE customer_id = $1 AND NOT visit_cancelled AND id <> $2
+            UNION ALL
+            SELECT r.dive_date AS d
+            FROM customer_reservation_counts c
+            JOIN reservations r ON r.id = c.reservation_id
+            WHERE c.customer_id = $1
+          ) dates`,
+          [customer.id, rosterId],
+        )
+        lastVisit = normalizeVisitDate(optionalString(latestResult.rows[0] ?? {}, 'latest_date'))
+      }
+
+      await updateEntity(client, 'customers', 'customer', customer.id, {
+        visitCount: nextVisitCount,
+        lastVisit,
+      }, CUSTOMER_FIELDS as readonly string[])
+
+      return { status: 'cancelled', visitReverted: true, entry: updatedEntry }
+    })
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error &&
+      (error.code === '55P03' || error.code === '40P01')) {
+      throw new DataStoreConflictError()
     }
-
-    await updateEntity(client, 'customers', 'customer', customer.id, {
-      visitCount: nextVisitCount,
-      lastVisit,
-    }, CUSTOMER_FIELDS as readonly string[])
-
-    return { status: 'cancelled', visitReverted: true, entry: updatedEntry }
-  })
+    throw error
+  }
 }
 
 /** 照合ルールで自動紐付けした既存顧客へ、問診の申告と空欄補完を反映する。来店回数は受付時に加算する（docs/13） */
