@@ -2,16 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { ArrowLeft, Camera, Fish, Sparkles, Waves } from 'lucide-react'
 import { SPECIES } from '@/lib/fish/classify'
 import { sortNewestFirst, type CollectionEntry } from '@/lib/fish/collection'
 import { CollectionStore, isCollectionSupported } from '@/lib/fish/collectionStore'
 import {
+  FULL_GROWN_FED,
   GROWTH_STAGES,
   addPoops,
   createFish,
   dropFood,
   facing,
-  foodUntilNextStage,
   growthStage,
   hitPoop,
   hitTest,
@@ -28,7 +29,79 @@ import {
 
 /** 水槽に入れる魚の数の上限（描画を軽く保つため）。新しいものから入れる */
 const MAX_IN_TANK = 24
-const TANK_ASPECT = 1.25 // 縦 / 横
+
+function drawBackdrop(width: number, height: number, floor: number, ratio: number): HTMLCanvasElement {
+  const backdrop = document.createElement('canvas')
+  backdrop.width = Math.round(width * ratio)
+  backdrop.height = Math.round(height * ratio)
+  const context = backdrop.getContext('2d')
+  if (!context) return backdrop
+  context.scale(ratio, ratio)
+
+  const water = context.createLinearGradient(0, 0, 0, height)
+  water.addColorStop(0, '#197f8b')
+  water.addColorStop(0.42, '#105a73')
+  water.addColorStop(1, '#092e4a')
+  context.fillStyle = water
+  context.fillRect(0, 0, width, height)
+
+  const glow = context.createRadialGradient(width * 0.38, 0, 0, width * 0.38, 0, width * 0.8)
+  glow.addColorStop(0, 'rgba(160, 255, 228, 0.42)')
+  glow.addColorStop(1, 'rgba(160, 255, 228, 0)')
+  context.fillStyle = glow
+  context.fillRect(0, 0, width, height)
+
+  const rays = context.createLinearGradient(0, 0, 0, height * 0.78)
+  rays.addColorStop(0, 'rgba(206, 255, 237, 0.21)')
+  rays.addColorStop(1, 'rgba(206, 255, 237, 0)')
+  context.fillStyle = rays
+  for (const fraction of [0.16, 0.36, 0.57, 0.78]) {
+    const x = width * fraction
+    context.beginPath()
+    context.moveTo(x, 0)
+    context.lineTo(x + width * 0.035, 0)
+    context.lineTo(x + width * 0.29, height * 0.78)
+    context.lineTo(x + width * 0.06, height * 0.78)
+    context.fill()
+  }
+
+  const sandY = height - floor
+  const sand = context.createLinearGradient(0, sandY, 0, height)
+  sand.addColorStop(0, '#c7b892')
+  sand.addColorStop(1, '#7d8174')
+  context.fillStyle = sand
+  context.beginPath()
+  context.moveTo(0, sandY + 3)
+  context.bezierCurveTo(width * 0.26, sandY - 12, width * 0.63, sandY + 15, width, sandY + 4)
+  context.lineTo(width, height)
+  context.lineTo(0, height)
+  context.fill()
+
+  // 描画のたびに変化しない砂目を背景に焼き込む。
+  for (let i = 0; i < width * 0.65; i++) {
+    const x = (i * 101.3) % width
+    const y = sandY + 12 + (i * 37.7) % Math.max(1, floor - 12)
+    context.fillStyle = i % 3 === 0 ? '#ebdcb1' : '#8a866e'
+    context.fillRect(x, y, 1 + (i % 4) * 0.5, 1)
+  }
+
+  // 両端に海草を置き、魚が泳ぐ中央を広く空ける。
+  for (const root of [width * 0.08, width * 0.91]) {
+    for (let i = 0; i < 7; i++) {
+      const x = root + (i - 3) * 3
+      const y = sandY + 6
+      const length = height * (0.08 + (i % 4) * 0.022)
+      const lean = (i - 3) * 6
+      context.fillStyle = i % 2 === 0 ? '#256961' : '#347970'
+      context.beginPath()
+      context.moveTo(x - 2, y)
+      context.quadraticCurveTo(x + lean * 0.2 - 6, y - length * 0.65, x + lean, y - length)
+      context.quadraticCurveTo(x + lean * 0.8 + 9, y - length * 0.55, x + 2, y)
+      context.fill()
+    }
+  }
+  return backdrop
+}
 
 /** 水槽の中の1匹分の見た目（画像）。切り抜きがあれば切り抜き、なければ写真を丸い泡に包む */
 interface Look {
@@ -66,11 +139,16 @@ export default function AquariumPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const [entries, setEntries] = useState<CollectionEntry[] | null>(null)
+  const [swimmers, setSwimmers] = useState<CollectionEntry[] | null>(null)
+  const [selectedFish, setSelectedFish] = useState<{ id: string; fed: number } | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [feedSaveFailed, setFeedSaveFailed] = useState(false)
+  const [retryingFeedSave, setRetryingFeedSave] = useState(false)
   const [poopCount, setPoopCount] = useState(0)
   // 食べたエサの数を保存する先（読み込み時に開いて、ページを閉じるときに閉じる）
   const storeRef = useRef<CollectionStore | null>(null)
+  const unsavedFeeds = useRef(new Map<string, number>())
   const stateRef = useRef({
     fishes: [] as SwimmingFish[],
     foods: [] as Food[],
@@ -83,18 +161,20 @@ export default function AquariumPage() {
     nextFoodId: 1,
     tank: { width: 360, height: 450, floor: 56 } as TankSize,
     size: { cssWidth: 360, cssHeight: 450, ratio: 1 },
+    backdrop: null as HTMLCanvasElement | null,
   })
 
   // ---- コレクションを読み込む（切り抜きを選んでいない・切り抜けなかった魚は、泡に包んで泳がせる） ----
   useEffect(() => {
+    if (!isCollectionSupported()) {
+      setError('このブラウザでは水槽の記録を読み込めません。')
+      setEntries([])
+      return
+    }
     let cancelled = false
     const store = new CollectionStore()
     storeRef.current = store
     ;(async () => {
-      if (!isCollectionSupported()) {
-        setEntries([])
-        return
-      }
       try {
         const list = sortNewestFirst(await store.list()).slice(0, MAX_IN_TANK)
         if (!cancelled) setEntries(list)
@@ -108,7 +188,7 @@ export default function AquariumPage() {
     return () => {
       cancelled = true
       storeRef.current = null
-      void store.close()
+      void store.close().catch(() => undefined)
     }
   }, [])
 
@@ -123,8 +203,8 @@ export default function AquariumPage() {
       const names = new Map<string, string>()
       for (const entry of entries) {
         try {
-          const useSprite = entry.sprite instanceof Blob
-          looks.set(entry.id, { image: await loadImage(useSprite ? (entry.sprite as Blob) : entry.photo), bubble: !useSprite })
+          const sprite = entry.sprite instanceof Blob ? await loadImage(entry.sprite).catch(() => null) : null
+          looks.set(entry.id, sprite ? { image: sprite, bubble: false } : { image: await loadImage(entry.photo), bubble: true })
           names.set(entry.id, nameOf(entry.speciesId))
         } catch {
           // 読み込めない写真は、水槽に入れない
@@ -133,37 +213,66 @@ export default function AquariumPage() {
       if (cancelled) return
       state.looks = looks
       state.names = names
-      state.fishes = entries.filter((e) => looks.has(e.id)).map((e) => createFish(e.id, state.tank, random, e.fed ?? 0))
+      const loaded = entries.filter((entry) => looks.has(entry.id))
+      state.fishes = loaded.map((entry) => createFish(entry.id, state.tank, random, entry.fed ?? 0))
       state.foods = []
       state.poops = []
       setPoopCount(0)
+      setSwimmers(loaded)
     })()
     return () => {
       cancelled = true
     }
   }, [entries])
 
+  const saveFeeds = useCallback(async (store: CollectionStore, id: string, amount = 1) => {
+    try {
+      await store.addFed(id, amount)
+    } catch {
+      if (store !== storeRef.current) return
+      const pending = unsavedFeeds.current
+      pending.set(id, (pending.get(id) ?? 0) + amount)
+      setFeedSaveFailed(true)
+    }
+  }, [])
+
+  async function retryFeedSave() {
+    const store = storeRef.current
+    if (!store || unsavedFeeds.current.size === 0) return
+    const pending = unsavedFeeds.current
+    unsavedFeeds.current = new Map()
+    setRetryingFeedSave(true)
+    await Promise.all(Array.from(pending, ([id, amount]) => saveFeeds(store, id, amount)))
+    if (store !== storeRef.current) return
+    setFeedSaveFailed(unsavedFeeds.current.size > 0)
+    setRetryingFeedSave(false)
+  }
+
   // ---- 大きさを、画面に合わせる ----
   const resize = useCallback(() => {
     const wrap = wrapRef.current
     const canvas = canvasRef.current
     if (!wrap || !canvas) return
-    const cssWidth = Math.max(240, Math.floor(wrap.clientWidth))
-    const cssHeight = Math.round(cssWidth * TANK_ASPECT)
+    const cssWidth = Math.max(1, Math.floor(wrap.clientWidth))
+    const cssHeight = Math.min(500, Math.round(cssWidth * 1.12))
     const ratio = Math.min(2, window.devicePixelRatio || 1)
+    const state = stateRef.current
+    if (state.backdrop && state.size.cssWidth === cssWidth && state.size.ratio === ratio) return
     canvas.width = Math.round(cssWidth * ratio)
     canvas.height = Math.round(cssHeight * ratio)
     canvas.style.height = `${cssHeight}px`
-    const state = stateRef.current
     const before = state.tank
     state.tank = { width: cssWidth, height: cssHeight, floor: Math.round(cssHeight * 0.13) }
     state.size = { cssWidth, cssHeight, ratio }
+    state.backdrop = drawBackdrop(cssWidth, cssHeight, state.tank.floor, ratio)
     // 画面の大きさが変わったら、魚を新しい水槽の中に収める
     state.fishes = state.fishes.map((fish) => ({
       ...fish,
       x: Math.min(Math.max(fish.size / 2, (fish.x / before.width) * cssWidth), cssWidth - fish.size / 2),
       y: Math.min((fish.y / before.height) * cssHeight, cssHeight - state.tank.floor),
     }))
+    state.foods = state.foods.map((food) => ({ ...food, x: food.x * cssWidth / before.width, y: food.y * cssHeight / before.height }))
+    state.poops = state.poops.map((poop) => ({ ...poop, x: poop.x * cssWidth / before.width, y: poop.y * cssHeight / before.height }))
     state.bubbles = Array.from({ length: 14 }, () => ({
       x: Math.random() * cssWidth,
       y: Math.random() * cssHeight,
@@ -179,56 +288,22 @@ export default function AquariumPage() {
     const context = canvas.getContext('2d')
     if (!context) return
     resize()
-    window.addEventListener('resize', resize)
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const observer = new ResizeObserver(resize)
+    if (wrapRef.current) observer.observe(wrapRef.current)
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
     const state = stateRef.current
     let frame = 0
     let last = performance.now()
     let running = true
-    const poopCountRef = { current: 0 }
 
-    const draw = (now: number) => {
+    const draw = (now: number, reduced: boolean) => {
       const { cssWidth, cssHeight, ratio } = state.size
-      const { tank } = state
       context.setTransform(ratio, 0, 0, ratio, 0, 0)
-      // 水
-      const water = context.createLinearGradient(0, 0, 0, cssHeight)
-      water.addColorStop(0, '#7fd3e6')
-      water.addColorStop(0.55, '#2b8fb8')
-      water.addColorStop(1, '#0d4a73')
-      context.fillStyle = water
-      context.fillRect(0, 0, cssWidth, cssHeight)
-      // 水面からの光
-      context.save()
-      context.globalAlpha = 0.1
-      context.fillStyle = '#ffffff'
-      for (let i = 0; i < 4; i++) {
-        const x = ((i + 0.5) / 4) * cssWidth + Math.sin(now / 2600 + i * 1.7) * 26
-        context.beginPath()
-        context.moveTo(x - 14, 0)
-        context.lineTo(x + 14, 0)
-        context.lineTo(x + 70, cssHeight - tank.floor)
-        context.lineTo(x - 30, cssHeight - tank.floor)
-        context.closePath()
-        context.fill()
-      }
-      context.restore()
-      // 底の砂
-      const sand = context.createLinearGradient(0, cssHeight - tank.floor, 0, cssHeight)
-      sand.addColorStop(0, '#e6d3a1')
-      sand.addColorStop(1, '#c9b27a')
-      context.fillStyle = sand
-      context.beginPath()
-      context.moveTo(0, cssHeight - tank.floor + 10)
-      for (let x = 0; x <= cssWidth; x += 20) context.lineTo(x, cssHeight - tank.floor + 6 + Math.sin(x / 38) * 6)
-      context.lineTo(cssWidth, cssHeight)
-      context.lineTo(0, cssHeight)
-      context.closePath()
-      context.fill()
+      if (state.backdrop) context.drawImage(state.backdrop, 0, 0, cssWidth, cssHeight)
       // 泡
       context.save()
-      context.strokeStyle = 'rgba(255,255,255,0.55)'
-      context.lineWidth = 1.2
+      context.strokeStyle = 'rgba(202,248,255,0.4)'
+      context.lineWidth = 1
       for (const bubble of state.bubbles) {
         context.beginPath()
         context.arc(bubble.x, bubble.y, bubble.r, 0, Math.PI * 2)
@@ -256,11 +331,13 @@ export default function AquariumPage() {
         context.restore()
       }
       // エサ
-      context.fillStyle = '#d9a441'
+      context.fillStyle = '#fbd680'
+      context.strokeStyle = '#54391e'
       for (const food of state.foods) {
         context.beginPath()
         context.arc(food.x, food.y, 3.5, 0, Math.PI * 2)
         context.fill()
+        context.stroke()
       }
       // 魚（泳ぐ向きに合わせて、左右を反転）
       for (const fish of state.fishes) {
@@ -272,8 +349,8 @@ export default function AquariumPage() {
         const dw = w * scale
         const dh = h * scale
         context.save()
-        context.translate(fish.x, fish.y + wobbleOffset(fish))
-        context.scale(facing(fish) * spinScale(fish), 1)
+        context.translate(fish.x, fish.y + (reduced ? 0 : wobbleOffset(fish)))
+        context.scale(look.bubble ? 1 : facing(fish) * (reduced ? 1 : spinScale(fish)), 1)
         if (look.bubble) {
           // 切り抜けなかった写真は、丸い泡に包む
           const radius = fish.size / 2
@@ -284,8 +361,11 @@ export default function AquariumPage() {
           const cover = Math.max((radius * 2) / w, (radius * 2) / h)
           context.drawImage(look.image, (-w * cover) / 2, (-h * cover) / 2, w * cover, h * cover)
           context.restore()
-          context.lineWidth = 3
-          context.strokeStyle = 'rgba(255,255,255,0.75)'
+          context.lineWidth = 2
+          const rim = context.createLinearGradient(0, -radius, 0, radius)
+          rim.addColorStop(0, 'rgba(220,255,255,0.95)')
+          rim.addColorStop(1, 'rgba(125,228,244,0.4)')
+          context.strokeStyle = rim
           context.beginPath()
           context.arc(0, 0, radius, 0, Math.PI * 2)
           context.stroke()
@@ -322,14 +402,17 @@ export default function AquariumPage() {
     const loop = (now: number) => {
       if (!running) return
       const dt = (now - last) / 1000
+      const reduced = motionPreference.matches
       last = now
-      const result = step(state.fishes, state.foods, state.tank, dt, Math.random)
+      const result = step(state.fishes, state.foods, state.tank, dt, Math.random, reduced)
       state.fishes = result.fishes
       state.foods = result.foods
       // 食べたエサの数を保存する。段階が上がったら、知らせる
+      const store = storeRef.current
       for (const id of result.eaten) {
-        void storeRef.current?.addFed(id).catch(() => undefined)
+        if (store) void saveFeeds(store, id)
         const fish = state.fishes.find((f) => f.id === id)
+        if (fish) setSelectedFish((selected) => selected?.id === id ? { id, fed: fish.fed } : selected)
         if (fish && growthStage(fish.fed) > growthStage(fish.fed - 1)) {
           setMessage(`${state.names.get(id) ?? '魚'}が「${GROWTH_STAGES[growthStage(fish.fed)].name}」に成長しました！`)
         }
@@ -339,12 +422,9 @@ export default function AquariumPage() {
         state.poops = addPoops(state.poops, result.dropped, state.tank, state.nextPoopId)
         state.nextPoopId += result.dropped.length
       }
-      state.poops = stepPoops(state.poops, state.tank, dt)
-      if (state.poops.length !== poopCountRef.current) {
-        poopCountRef.current = state.poops.length
-        setPoopCount(state.poops.length)
-      }
-      for (const bubble of state.bubbles) {
+      state.poops = stepPoops(state.poops, state.tank, dt, reduced)
+      if (result.dropped.length > 0) setPoopCount(state.poops.length)
+      if (!reduced) for (const bubble of state.bubbles) {
         bubble.y -= bubble.speed * Math.min(dt, 0.1)
         bubble.x += Math.sin(now / 700 + bubble.r) * 0.2
         if (bubble.y < -10) {
@@ -352,92 +432,162 @@ export default function AquariumPage() {
           bubble.x = Math.random() * state.size.cssWidth
         }
       }
-      draw(now)
+      draw(now, reduced)
       frame = requestAnimationFrame(loop)
     }
 
-    if (reduced) {
-      // 「動きを減らす」設定: 動かさず、いまの様子を1回だけ描く（読み込みが終わるまで、少し待って描き直す）
-      const timer = window.setInterval(() => draw(performance.now()), 600)
-      draw(performance.now())
-      return () => {
-        running = false
-        window.clearInterval(timer)
-        window.removeEventListener('resize', resize)
-      }
-    }
     frame = requestAnimationFrame(loop)
     return () => {
       running = false
       cancelAnimationFrame(frame)
-      window.removeEventListener('resize', resize)
+      observer.disconnect()
     }
-  }, [resize])
+  }, [resize, saveFeeds])
 
-  // ---- タップ: 魚なら名前、水ならエサ ----
-  function onPointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
+  function inspectFish(fish: SwimmingFish) {
+    const state = stateRef.current
+    state.label = { id: fish.id, until: performance.now() + 2200 }
+    state.fishes = state.fishes.map((swimmer) => swimmer.id === fish.id ? { ...swimmer, spin: 0.6 } : swimmer)
+    setSelectedFish({ id: fish.id, fed: fish.fed })
+  }
+
+  function feed(x: number, y: number) {
+    const state = stateRef.current
+    if (state.fishes.length === 0) return
+    const before = state.foods.length
+    state.foods = dropFood(state.foods, x, y, state.tank, state.nextFoodId++)
+    setMessage(state.foods.length > before ? 'エサをまきました。' : '魚がエサを食べるまでお待ちください。')
+  }
+
+  function cleanTank() {
+    const state = stateRef.current
+    state.poops = []
+    setPoopCount(0)
+    setMessage('水槽をそうじしました。')
+  }
+
+  function onTankClick(event: React.MouseEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
     const state = stateRef.current
-    // うんちは小さいので、魚より先に調べる（タップしたらそうじする）
+    // そうじ対象は小さいので、魚より先に調べる。
     const poop = hitPoop(state.poops, x, y)
     if (poop) {
       state.poops = removePoop(state.poops, poop.id)
       setPoopCount(state.poops.length)
-      setMessage('うんちをそうじしました ✨')
+      setMessage('うんちをそうじしました。')
       return
     }
     const hit = hitTest(state.fishes, x, y)
-    if (hit) {
-      state.label = { id: hit.id, until: performance.now() + 2200 }
-      state.fishes = state.fishes.map((f) => (f.id === hit.id ? { ...f, spin: 0.6 } : f))
-      const left = foodUntilNextStage(hit.fed)
-      const stage = GROWTH_STAGES[growthStage(hit.fed)].name
-      const next = GROWTH_STAGES[growthStage(hit.fed) + 1]?.name
-      setMessage(`${state.names.get(hit.id) ?? ''} をタップしました（${stage}・エサ ${hit.fed}個${left !== null && next ? `・あと${left}個で「${next}」` : '・いちばん大きく育ちました'}）`)
-      return
-    }
-    const before = state.foods.length
-    state.foods = dropFood(state.foods, x, y, state.tank, state.nextFoodId++)
-    setMessage(state.foods.length > before ? 'エサをまきました。魚が集まってきます。' : 'エサは、食べ終わってからまいてください。')
+    if (hit) inspectFish(hit)
+    else if (y < state.tank.height - state.tank.floor) feed(x, y)
   }
 
-  const fishCount = entries?.length ?? 0
+  const fishCount = swimmers?.length ?? 0
+  const stageIndex = selectedFish ? growthStage(selectedFish.fed) : 0
+  const stage = GROWTH_STAGES[stageIndex]
+  const nextStage = GROWTH_STAGES[stageIndex + 1]
+  const growthGoal = nextStage?.from ?? FULL_GROWN_FED
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
-      <div className="mx-auto max-w-md">
-        <Link href="/line-menu/fish/collection" className="text-sm font-medium text-teal-800 hover:underline">← コレクションへ</Link>
-        <header className="mb-4 mt-5 text-center">
-          <h1 className="text-2xl font-bold text-slate-900">🐠 マイ水槽</h1>
-          <p className="mt-2 text-sm text-slate-600">撮った魚が、水槽を泳ぎます。魚をタップすると名前が、水をタップするとエサがまけます。エサを食べると大きく育ちますが、うんちも出ます。うんちをタップして、そうじしましょう。</p>
+    <main className="min-h-screen bg-background px-4 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-[460px] md:max-w-5xl">
+        <Link href="/line-menu/fish/collection" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-teal-800 hover:underline">
+          <ArrowLeft size={16} aria-hidden="true" /> コレクションへ
+        </Link>
+        <header className="mb-4 mt-1 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
+          <h1 className="text-[28px] font-bold tracking-tight text-slate-900 sm:text-4xl">マイ水槽</h1>
+          <Link href="/line-menu/fish" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 bg-white px-3 text-sm font-semibold text-teal-900 hover:bg-teal-50">
+            <Camera size={17} aria-hidden="true" /> 魚を撮る
+          </Link>
         </header>
 
         {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-
-        <div ref={wrapRef} className="overflow-hidden rounded-2xl border-4 border-white bg-sky-200 shadow-lg">
-          <canvas ref={canvasRef} onPointerDown={onPointerDown} data-testid="tank" aria-label="水槽。魚が泳いでいます" className="block w-full touch-manipulation select-none" />
+        <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_280px] md:gap-6">
+          <div className="relative min-w-0 overflow-hidden rounded-2xl bg-[#105a73] shadow-lg ring-1 ring-teal-950/15">
+            <div ref={wrapRef}>
+              <canvas ref={canvasRef} onClick={onTankClick} data-testid="tank" aria-label="マイ水槽" className="block aspect-[1/1.12] max-h-[500px] w-full touch-manipulation select-none" />
+            </div>
+            {fishCount > 0 && (
+              <p data-testid="tank-count" className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-slate-950/65 px-3 py-1.5 text-xs font-semibold text-white">
+                <Fish size={15} aria-hidden="true" /> {fishCount}匹
+              </p>
+            )}
+            {!error && fishCount === 0 && (
+              <div className="absolute inset-0 grid place-items-center p-5">
+                {swimmers === null ? (
+                  <p role="status" className="rounded-full bg-slate-950/65 px-4 py-2 text-sm text-white">水槽を準備しています…</p>
+                ) : (
+                  <div className="max-w-72 rounded-2xl bg-slate-950/70 px-5 py-5 text-center text-white">
+                    <Fish size={30} className="mx-auto mb-3 text-teal-200" aria-hidden="true" />
+                    <p className="font-semibold">{entries?.length ? '写真を読み込めませんでした' : '水槽にはまだ魚がいません'}</p>
+                    <Link href={entries?.length ? '/line-menu/fish/collection' : '/line-menu/fish'} className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-teal-100 underline underline-offset-4">
+                      {entries?.length ? 'コレクションを確認する' : '最初の魚を撮る'}
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {fishCount > 0 && (
+            <section aria-label="水槽の操作" className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => {
+                  const { width, height } = stateRef.current.tank
+                  feed(width / 2, height * 0.18)
+                }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-teal-800 px-2 text-sm font-semibold text-white hover:bg-teal-900">
+                  <Waves size={17} aria-hidden="true" /> エサをまく
+                </button>
+                <button type="button" onClick={cleanTank} disabled={poopCount === 0} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-teal-200 bg-white px-2 text-sm font-semibold text-teal-950 hover:bg-teal-50 disabled:cursor-default disabled:bg-slate-50 disabled:text-slate-500">
+                  <Sparkles size={17} aria-hidden="true" /> そうじする
+                </button>
+              </div>
+              <div className="space-y-1 text-xs leading-relaxed text-slate-600">
+                <p>水をタップして、好きな場所にエサをまけます。</p>
+                <p data-testid="poop-count">うんち {poopCount}個</p>
+                <p role="status" data-testid="tank-message" className="text-sm text-teal-950">{message}</p>
+              </div>
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+                <label htmlFor="tank-fish" className="block text-sm font-semibold text-slate-900">魚の成長を見る</label>
+                <select id="tank-fish" value={selectedFish?.id ?? ''} onChange={(event) => {
+                  const fish = stateRef.current.fishes.find((swimmer) => swimmer.id === event.target.value)
+                  if (fish) inspectFish(fish)
+                }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900">
+                  <option value="" disabled>魚を選ぶ</option>
+                  {swimmers?.map((entry) => (
+                    <option key={entry.id} value={entry.id}>{nameOf(entry.speciesId)} · {new Date(entry.createdAt).toLocaleDateString('ja-JP')}</option>
+                  ))}
+                </select>
+                {selectedFish && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap justify-between gap-1 text-sm text-slate-700">
+                      <strong className="text-teal-900">{stage.name}</strong>
+                      <span>食べたエサ {selectedFish.fed}個</span>
+                    </div>
+                    <progress aria-label="次の成長までのエサの数" value={Math.min(selectedFish.fed, growthGoal) - stage.from} max={growthGoal - stage.from} className="block h-2 w-full accent-teal-700" />
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      {nextStage ? `あと${growthGoal - selectedFish.fed}個で「${nextStage.name}」` : selectedFish.fed < growthGoal ? `最大の大きさまであと${growthGoal - selectedFish.fed}個` : 'いちばん大きく育ちました'}
+                    </p>
+                  </div>
+                )}
+              </div>
+              {entries && entries.length >= MAX_IN_TANK && <p className="text-xs text-slate-600">新しく追加した{MAX_IN_TANK}匹まで泳ぎます。</p>}
+            </section>
+          )}
         </div>
 
-        <p role="status" data-testid="tank-message" className="mt-3 min-h-5 text-center text-sm text-slate-600">{message}</p>
-
-        {entries !== null && fishCount === 0 && (
-          <div className="mt-3 rounded-xl bg-white p-5 text-center text-sm text-slate-600 shadow-sm">
-            <p>水槽には、まだ魚がいません。</p>
-            <Link href="/line-menu/fish" className="mt-2 inline-block font-semibold text-sky-700 underline">おさかな図鑑で魚を撮って、コレクションに追加しましょう</Link>
+        {feedSaveFailed && (
+          <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+            <p role="alert">魚の成長を保存できませんでした。この画面を閉じる前に、もう一度お試しください。</p>
+            <button type="button" onClick={() => void retryFeedSave()} disabled={retryingFeedSave}
+              className="mt-2 rounded-lg border border-amber-700 px-3 py-2 font-semibold disabled:opacity-60">
+              {retryingFeedSave ? '保存中…' : '成長の保存を再試行'}
+            </button>
           </div>
         )}
-        {fishCount > 0 && (
-          <p className="mt-2 text-center text-xs text-slate-500" data-testid="tank-count">
-            水槽の魚: {fishCount}匹{fishCount >= MAX_IN_TANK ? `（新しい${MAX_IN_TANK}匹まで）` : ''}
-            <span data-testid="poop-count"> ・うんち: {poopCount}個</span>
-          </p>
-        )}
-        <p className="mt-6 text-center text-xs leading-relaxed text-slate-400">
-          魚の切り抜きは、この端末の中だけで行います。うまく切り抜けなかった写真は、泡に包んで泳ぎます。切り抜きには、U²-Net（Apache License 2.0）を使っています。
+        <p className="mt-5 text-xs leading-relaxed text-slate-600">
+          切り抜きは端末内で行います（U²-Net、Apache License 2.0）。切り抜きがない魚は写真の泡で泳ぎます。
         </p>
       </div>
     </main>

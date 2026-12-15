@@ -133,11 +133,11 @@ function CheckinQr() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
+    <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
         <Link href="/line-menu" className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-600 text-3xl text-white shadow">▦</div>
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-lg bg-ocean-50 text-3xl text-ocean-700">▦</div>
           <h1 className="mt-4 text-2xl font-bold text-slate-900">チェックインQR</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
             このスマホで予約された内容を、自動で表示します。問診票の提出とショップの確定のあとに、QRが表示されます。
@@ -151,12 +151,12 @@ function CheckinQr() {
           <section className="space-y-6" aria-live="polite">
             {results.map((result, index) => (
               <div key={`${result.reservation.diveDate}-${index}`} className="space-y-4">
-                <div className="rounded-2xl bg-white p-4 shadow-sm">
+                <div className="rounded-lg bg-muted p-4">
                   <p className="font-semibold text-slate-900">{result.reservation.diveDate}　{result.reservation.time ?? result.reservation.timeSlot}</p>
                   <p className="mt-1 text-sm text-slate-600">{result.reservation.courseName} · {result.reservation.guestCount}名</p>
                 </div>
                 {result.participants.filter((participant) => participant.token && !participant.used).map((participant) => (
-                  <article key={`${participant.name}-${participant.token}`} className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
+                  <article key={`${participant.name}-${participant.token}`} className="rounded-lg border border-border bg-card p-5 text-center">
                     <h2 className="font-bold text-slate-900">{participant.name} 様</h2>
                     <div className="mt-4 flex justify-center rounded-xl bg-white py-2">
                       <QRCodeSVG value={participant.token!} size={220} level="M" includeMargin />
@@ -186,7 +186,7 @@ function CheckinQr() {
           </section>
         )}
 
-        <details className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" open={!loading && results.length === 0}>
+        <details className="mt-6 rounded-lg border border-border bg-card p-4" open={!loading && results.length === 0}>
           <summary className="cursor-pointer text-sm font-semibold text-slate-700">表示されないとき・別の予約を確認する</summary>
           <form onSubmit={findReservation} className="mt-4 space-y-3">
             <label className="block text-sm font-medium text-slate-700">
@@ -195,7 +195,7 @@ function CheckinQr() {
                 autoComplete="off" placeholder="リンクをそのまま貼り付けてください" className={`${inputClass} font-mono text-sm`} />
             </label>
             <button type="submit" disabled={loading || !input.trim()}
-              className="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">
+              className="w-full rounded-lg bg-ocean-600 px-4 py-3 font-semibold text-white transition-colors hover:bg-ocean-700 disabled:cursor-not-allowed disabled:opacity-50">
               {loading ? '予約を確認中…' : '受付QRを表示'}
             </button>
           </form>

@@ -4,6 +4,7 @@
  * 前処理を変えると精度が落ちるので、ここの数値（256 / 293 / 平均 / 標準偏差）は、モデルとセットで扱うこと。
  */
 import speciesData from './speciesData.json'
+import catalogSpeciesData from './catalogSpeciesData.json'
 
 export interface FishSpecies {
   id: number
@@ -13,7 +14,8 @@ export interface FishSpecies {
   observations: number
 }
 
-export const SPECIES: readonly FishSpecies[] = speciesData
+export const MODEL_SPECIES: readonly FishSpecies[] = speciesData
+export const SPECIES: readonly FishSpecies[] = [...MODEL_SPECIES, ...catalogSpeciesData]
 
 /** モデルに渡す画像の一辺（px） */
 export const INPUT_SIZE = 256
@@ -22,8 +24,9 @@ export const RESIZE_SHORT_SIDE = 293
 const MEAN = [0.485, 0.456, 0.406] as const
 const STD = [0.229, 0.224, 0.225] as const
 
-/** 1位の確率がこれ未満なら「自信がありません」と表示する */
+/** 1位のスコアと、2位との差が両方の基準を満たしたときに1位を初期選択する。 */
 export const CONFIDENT_THRESHOLD = 0.5
+export const CONFIDENT_MARGIN = 0.12
 export const MODEL_URL = '/models/fish/fish-s150-v1.onnx'
 
 /** 毒・とげ・かみつきの注意（名前による簡易の判定。正確な安全情報ではない） */
@@ -51,24 +54,42 @@ export interface FishCandidate {
 
 export interface FishResult {
   candidates: FishCandidate[]
-  /** 1位が CONFIDENT_THRESHOLD 以上か */
+  /** 1位のスコアと2位との差が基準を満たすか */
   confident: boolean
 }
 
 /** 確率の配列から、上位 n 件（既定3件）を取り出す。 */
 export function rankCandidates(probabilities: ArrayLike<number>, topN = 3): FishResult {
-  if (probabilities.length !== SPECIES.length) {
-    throw new Error(`出力の数が合いません（${probabilities.length} / ${SPECIES.length}）`)
+  if (probabilities.length !== MODEL_SPECIES.length) {
+    throw new Error(`出力の数が合いません（${probabilities.length} / ${MODEL_SPECIES.length}）`)
   }
   const order = Array.from({ length: probabilities.length }, (_, i) => i)
     .sort((a, b) => probabilities[b] - probabilities[a])
-    .slice(0, topN)
-  const candidates = order.map((i) => ({
-    species: SPECIES[i],
+  const candidates = order.slice(0, topN).map((i) => ({
+    species: MODEL_SPECIES[i],
     probability: probabilities[i],
-    caution: cautionFor(SPECIES[i].ja),
+    caution: cautionFor(MODEL_SPECIES[i].ja),
   }))
-  return { candidates, confident: candidates[0].probability >= CONFIDENT_THRESHOLD }
+  const [first, second] = order
+  const confident = probabilities[first] >= CONFIDENT_THRESHOLD &&
+    probabilities[first] - probabilities[second] >= CONFIDENT_MARGIN
+  return { candidates, confident }
+}
+
+/** 写真内の相対位置（左上が 0,0、右下が 1,1）。 */
+export interface FishFocus {
+  x: number
+  y: number
+}
+
+/** 指定箇所を拡大する正方形。写真の縁を選んだときも範囲を画像内に収める。 */
+export function focusSquare(width: number, height: number, focus: FishFocus) {
+  const side = Math.min(width, height) * 0.65
+  return {
+    x: Math.min(Math.max(focus.x * width - side / 2, 0), width - side),
+    y: Math.min(Math.max(focus.y * height - side / 2, 0), height - side),
+    side,
+  }
 }
 
 /** 写真の大きさから、「短い辺を RESIZE_SHORT_SIDE にそろえたあとの大きさ」を返す。 */

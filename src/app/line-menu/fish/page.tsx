@@ -2,29 +2,32 @@
 
 import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
-import { SPECIES, cautionFor, type FishResult } from '@/lib/fish/classify'
+import { MODEL_SPECIES, SPECIES, cautionFor, type FishFocus, type FishResult } from '@/lib/fish/classify'
 import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
 import { CollectionStore, isCollectionSupported, requestPersistentStorage } from '@/lib/fish/collectionStore'
 import { countFound } from '@/lib/fish/collection'
 import { downscalePhoto } from '@/lib/fish/downscalePhoto'
+import FishFocusPreview from './FishFocusPreview'
 import SpriteChooser from './SpriteChooser'
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+const SPECIES_BY_NAME = [...SPECIES].sort((a, b) => a.ja.localeCompare(b.ja, 'ja'))
 
-type ModelState = 'loading' | 'ready' | 'error'
+type JudgmentState = 'idle' | 'loading' | 'judging' | 'load-error'
 type Result = FishResult & { milliseconds: number }
 
 export default function FishGuidePage() {
   const cameraInput = useRef<HTMLInputElement>(null)
   const libraryInput = useRef<HTMLInputElement>(null)
+  const judgmentRequest = useRef(0)
   const [image, setImage] = useState<File | null>(null)
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
-  const [modelState, setModelState] = useState<ModelState>('loading')
-  const [judging, setJudging] = useState(false)
+  const [judgmentState, setJudgmentState] = useState<JudgmentState>('idle')
   const [result, setResult] = useState<Result | null>(null)
+  const [focus, setFocus] = useState<FishFocus | null>(null)
+  const [lastFocus, setLastFocus] = useState<FishFocus | undefined>()
   // コレクション（その端末のブラウザの中だけに保存）
   const store = useRef<CollectionStore | null>(null)
   const [pickedSpecies, setPickedSpecies] = useState<string>('') // '' = 判定の1位 / 'none' = わからない / 数字 = 選び直した魚
@@ -52,21 +55,6 @@ export default function FishGuidePage() {
     }
   }, [])
 
-  // 画面を開いたら、判定モデルを先に読み込む（初回だけ時間がかかる。次回からは、ブラウザが覚えている）
-  useEffect(() => {
-    let active = true
-    loadModel()
-      .then(() => active && setModelState('ready'))
-      .catch((cause) => {
-        if (!active) return
-        setModelState('error')
-        setError(cause instanceof Error ? cause.message : '判定の準備に失敗しました。')
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
   useEffect(() => {
     if (!image) {
       setPreview('')
@@ -77,28 +65,54 @@ export default function FishGuidePage() {
     return () => URL.revokeObjectURL(objectUrl)
   }, [image])
 
-  async function judge(file: File) {
-    setJudging(true)
+  async function judge(file: File, target?: FishFocus) {
+    const request = ++judgmentRequest.current
+    setFocus(null)
+    setLastFocus(target)
     setResult(null)
+    setPickedSpecies('none')
+    setError('')
+    setJudgmentState('loading')
     try {
-      setResult(await classifyPhoto(file))
+      await loadModel()
+    } catch {
+      if (request !== judgmentRequest.current) return
+      setError('判定の準備に失敗しました。通信状態を確認して、もう一度お試しください。')
+      setJudgmentState('load-error')
+      return
+    }
+    if (request !== judgmentRequest.current) return
+
+    setJudgmentState('judging')
+    try {
+      const nextResult = await classifyPhoto(file, target)
+      if (request === judgmentRequest.current) {
+        setResult(nextResult)
+        setPickedSpecies(nextResult.confident ? '' : 'none')
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '判定できませんでした。別の写真でお試しください。')
+      if (request === judgmentRequest.current) {
+        setError(cause instanceof Error ? cause.message : '判定できませんでした。別の写真でお試しください。')
+      }
     } finally {
-      setJudging(false)
+      if (request === judgmentRequest.current) setJudgmentState('idle')
     }
   }
 
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0] ?? null
     event.target.value = ''
+    if (!selected) return
+    judgmentRequest.current += 1
+    setJudgmentState('idle')
     setError('')
     setResult(null)
-    setPickedSpecies('')
+    setFocus(null)
+    setLastFocus(undefined)
+    setPickedSpecies('none')
     setSaveState('idle')
     setSaveMessage('')
     setChoosing(null)
-    if (!selected) return
     if (!ACCEPTED_TYPES.includes(selected.type)) {
       setImage(null)
       setError('JPG、PNG、WebP、GIF形式の写真を選んでください。')
@@ -107,15 +121,19 @@ export default function FishGuidePage() {
       setError('写真は12MB以下にしてください。')
     } else {
       setImage(selected)
-      if (modelState === 'ready') void judge(selected)
+      void judge(selected)
     }
   }
 
-  const speciesIdToAdd = result ? (pickedSpecies === '' ? result.candidates[0].species.id : pickedSpecies === 'none' ? null : Number(pickedSpecies)) : null
+  const topCandidate = result?.candidates[0]
+  const speciesIdToAdd = pickedSpecies === '' ? topCandidate?.species.id ?? null :
+    pickedSpecies === 'none' ? null : Number(pickedSpecies)
+  const judging = judgmentState === 'loading' || judgmentState === 'judging'
+  const choosingOrSaving = choosing !== null || saveState === 'saving'
 
   // 「コレクションに追加」: 写真を縮小して、水槽で泳ぐ姿を選ぶ確認画面を開く（保存は、選んだあと）
   async function startAdding() {
-    if (!image || !result) return
+    if (!image || choosingOrSaving || judging) return
     setSaveState('saving')
     setSaveMessage('')
     try {
@@ -129,40 +147,34 @@ export default function FishGuidePage() {
 
   // 確認画面で姿を選んだら保存する（sprite が null なら、泡に包んで泳ぐ）
   async function addToCollection(sprite: Blob | null) {
-    if (!choosing || !result) return
+    if (!choosing) return
     try {
       await collection().add({
         speciesId: speciesIdToAdd,
         source: pickedSpecies === '' ? 'ai' : 'manual',
-        topProbability: result.candidates[0].probability,
+        topProbability: topCandidate?.probability ?? 0,
         photo: choosing,
         sprite,
       })
       void requestPersistentStorage()
-      setFoundCount(countFound(await collection().list()))
       setSaveState('saved')
       setSaveMessage(sprite ? 'コレクションに追加しました。水槽で、この姿で泳ぎます。' : 'コレクションに追加しました。水槽では、泡に包まれて泳ぎます。')
       setChoosing(null)
+      void collection().list().then((entries) => setFoundCount(countFound(entries))).catch(() => setFoundCount(null))
     } catch (cause) {
       setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
     }
   }
 
-  // 写真を選んだあとにモデルの準備が終わった場合も、そのまま判定する
-  useEffect(() => {
-    if (modelState === 'ready' && image && !result && !judging) void judge(image)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelState])
-
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
+    <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
         <Link href="/line-menu" className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-600 text-3xl text-white shadow" aria-hidden="true">🐠</div>
           <h1 className="mt-4 text-2xl font-bold text-slate-900">おさかな図鑑</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            魚の写真を撮るか選ぶと、近い魚を3つ表示します。判定はこの端末の中だけで行い、写真は外へ送信しません。
+            沖縄の魚{SPECIES.length}種を記録できます。写真からの候補表示は{MODEL_SPECIES.length}種に対応し、この端末の中だけで行います。
           </p>
         </header>
 
@@ -170,9 +182,7 @@ export default function FishGuidePage() {
           <input ref={cameraInput} type="file" accept={ACCEPTED_TYPES.join(',')} capture="environment" className="hidden" onChange={selectImage} />
           <input ref={libraryInput} type="file" accept={ACCEPTED_TYPES.join(',')} className="hidden" onChange={selectImage} />
           {preview ? (
-            <div className="relative h-80 overflow-hidden rounded-xl bg-slate-100">
-              <Image src={preview} alt="選択した魚の写真" fill unoptimized sizes="(max-width: 448px) 100vw, 448px" className="object-contain" />
-            </div>
+            <FishFocusPreview key={preview} src={preview} focus={focus} onFocusChange={setFocus} />
           ) : (
             <div className="flex min-h-44 flex-col items-center justify-center rounded-xl border-2 border-dashed border-sky-200 bg-sky-50 text-center">
               <span className="text-4xl" aria-hidden="true">🌊</span>
@@ -181,26 +191,41 @@ export default function FishGuidePage() {
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
-            <button type="button" onClick={() => cameraInput.current?.click()}
-              className="rounded-xl bg-teal-700 px-3 py-3 text-sm font-semibold text-white transition hover:bg-teal-800">📷 カメラで撮る</button>
-            <button type="button" onClick={() => libraryInput.current?.click()}
-              className="rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 transition hover:bg-teal-50">🖼 写真を選ぶ</button>
+            <button type="button" onClick={() => cameraInput.current?.click()} disabled={choosingOrSaving}
+              className="rounded-lg bg-ocean-600 px-3 py-3 text-sm font-semibold text-white transition-colors hover:bg-ocean-700 disabled:opacity-50">📷 カメラで撮る</button>
+            <button type="button" onClick={() => libraryInput.current?.click()} disabled={choosingOrSaving}
+              className="rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 transition hover:bg-teal-50 disabled:opacity-50">🖼 写真を選ぶ</button>
           </div>
 
-          {modelState === 'loading' && (
+          {image && !judging && !choosingOrSaving && saveState !== 'saved' && judgmentState !== 'load-error' && (
+            focus ? (
+              <div className="grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => setFocus(null)}
+                  className="rounded-xl border border-slate-300 px-3 py-3 text-sm font-semibold text-slate-700">キャンセル</button>
+                <button type="button" onClick={() => void judge(image, focus)}
+                  className="rounded-xl bg-teal-800 px-3 py-3 text-sm font-semibold text-white">枠の中を再判定</button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setFocus(lastFocus ?? { x: 0.5, y: 0.5 })}
+                className="w-full rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 hover:bg-teal-50">魚の位置を選んで再判定</button>
+            )
+          )}
+
+          {judgmentState === 'loading' && (
             <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">判定の準備をしています…（初回は、少し時間がかかります）</p>
           )}
-          {modelState === 'ready' && !judging && !result && (
-            <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">準備ができました。写真を選ぶと、すぐに判定します。</p>
-          )}
-          {judging && <p role="status" className="text-center text-sm text-slate-600">判定中…</p>}
+          {judgmentState === 'judging' && <p role="status" className="text-center text-sm text-slate-600">判定中…</p>}
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+          {judgmentState === 'load-error' && image && (
+            <button type="button" onClick={() => void judge(image, lastFocus)} disabled={choosingOrSaving || saveState === 'saved'}
+              className="w-full rounded-xl border border-teal-700 px-3 py-3 text-sm font-semibold text-teal-800 transition hover:bg-teal-50 disabled:opacity-50">判定を再試行</button>
+          )}
 
-          {result && (
+          {result && !focus && (
             <div aria-live="polite" data-testid="fish-result" className="space-y-3">
               {!result.confident && (
                 <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                  ⚠ 自信がありません。対応している{SPECIES.length}種ではない魚か、写真が不鮮明かもしれません。以下は参考です。
+                  判定保留。候補の差が小さいか、写真だけでは判定が難しい状態です。魚の位置を指定して再判定できます。
                 </p>
               )}
               {result.candidates.map((candidate, index) => (
@@ -218,21 +243,23 @@ export default function FishGuidePage() {
                   )}
                 </div>
               ))}
-              <p className="text-xs text-slate-500">結果は目安です（判定にかかった時間: {(result.milliseconds / 1000).toFixed(2)}秒）。</p>
-
-              {canCollect ? (
+              <p className="text-xs text-slate-500">{lastFocus ? '指定した範囲' : '写真の中央'}の判定結果です。表示の数値は候補の目安です。</p>
+            </div>
+          )}
+          {image && !judging && !focus && (
+            canCollect ? (
                 <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3" data-testid="collection-add">
                   <label className="block text-sm font-medium text-slate-700">
                     コレクションに追加する魚
-                    <select value={pickedSpecies} onChange={(e) => { setPickedSpecies(e.target.value); setSaveState('idle'); setSaveMessage(''); setChoosing(null) }}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm">
-                      <option value="">{result.candidates[0].species.ja}（判定の1位）</option>
-                      {result.candidates.slice(1).map((candidate) => (
+                    <select value={pickedSpecies} disabled={choosingOrSaving} onChange={(e) => { setPickedSpecies(e.target.value); setSaveState('idle'); setSaveMessage(''); setChoosing(null) }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm disabled:opacity-60">
+                      {topCandidate && <option value="">{topCandidate.species.ja}（判定の1位）</option>}
+                      {result?.candidates.slice(1).map((candidate) => (
                         <option key={candidate.species.id} value={candidate.species.id}>{candidate.species.ja}</option>
                       ))}
                       <option value="none">わからない・この中にいない</option>
                       <optgroup label="ほかの魚から選ぶ">
-                        {SPECIES.filter((species) => !result.candidates.some((c) => c.species.id === species.id)).map((species) => (
+                        {SPECIES_BY_NAME.filter((species) => !result?.candidates.some((c) => c.species.id === species.id)).map((species) => (
                           <option key={species.id} value={species.id}>{species.ja}</option>
                         ))}
                       </optgroup>
@@ -242,7 +269,7 @@ export default function FishGuidePage() {
                     <SpriteChooser
                       photo={choosing}
                       expectedSpeciesId={speciesIdToAdd}
-                      originalProbability={result.candidates[0].probability}
+                      originalProbability={topCandidate?.probability ?? 0}
                       confirmLabel="コレクションに追加"
                       onConfirm={addToCollection}
                       onCancel={() => setChoosing(null)}
@@ -258,8 +285,7 @@ export default function FishGuidePage() {
                 </div>
               ) : (
                 <p className="text-xs text-slate-500">この端末（ブラウザ）では、コレクションに保存できません。</p>
-              )}
-            </div>
+              )
           )}
         </section>
 
@@ -271,9 +297,9 @@ export default function FishGuidePage() {
 
         <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <details>
-            <summary className="cursor-pointer text-sm font-semibold text-slate-700">🐟 対応している魚（{SPECIES.length}種）</summary>
+            <summary className="cursor-pointer text-sm font-semibold text-slate-700">🐟 図鑑に登録できる魚（{SPECIES.length}種）</summary>
             <p className="mt-3 text-xs leading-relaxed text-slate-500">
-              沖縄で記録の多い順です。<b>これ以外の魚は、正しく答えられません</b>（近い別の魚の名前が出ることがあります）。⚠は、毒・とげ・かみつきの注意がある魚です。
+              先頭の{MODEL_SPECIES.length}種は写真判定の対象です。残りの魚は、名前を選んで登録できます。⚠は、毒・とげ・かみつきの注意がある魚です。
             </p>
             <ol className="mt-3 columns-2 gap-4 text-sm">
               {SPECIES.map((species, index) => (

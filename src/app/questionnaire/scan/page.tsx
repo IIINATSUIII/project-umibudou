@@ -513,7 +513,7 @@ function ScanContent() {
             error={canReadQuestionnaires ? inbox.error : '受付待ちの閲覧権限がありません。'}
           />
           <MobileCheckinSetup />
-          <Card className="overflow-hidden rounded-xl shadow-none">
+          <Card className="overflow-hidden">
             <CardHeader className="border-b px-4 py-3">
               <CardTitle className="text-base">QR読取・手動照合</CardTitle>
             </CardHeader>
@@ -550,7 +550,7 @@ function ScanContent() {
                   disabled={adding || loadFailed || !canReadQuestionnaires}
                   className="min-w-0 flex-1"
                 />
-                <Button type="submit" variant="outline" disabled={adding || loadFailed || !canReadQuestionnaires}>
+                <Button type="submit" variant="soft" disabled={adding || loadFailed || !canReadQuestionnaires}>
                   <Search className="size-4" aria-hidden="true" />
                   検索
                 </Button>
@@ -647,7 +647,7 @@ function ScanContent() {
 
         <div className="min-w-0 space-y-4">
           {candidates.length > 0 && (
-            <section className="bg-white rounded-xl border divide-y">
+            <section className="bg-card rounded-lg border border-border divide-y divide-border">
               {candidates.map((q) => (
                 <button
                   key={q.id}
@@ -714,7 +714,7 @@ function ScanContent() {
                 )
               })()}
               <QuestionnaireHealthAlerts questionnaire={result} />
-              <Card className="overflow-hidden rounded-xl shadow-none">
+              <Card className="overflow-hidden">
                 <VisitHistoryLine history={visitHistory} />
                 <div className="p-4 space-y-2 text-sm">
                   <p>予約コース：{reservation?.courseName ?? '-'}</p>

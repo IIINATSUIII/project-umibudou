@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import {
   CONFIDENT_THRESHOLD,
   INPUT_SIZE,
+  MODEL_SPECIES,
   MODEL_URL,
   RESIZE_SHORT_SIDE,
   SPECIES,
   cautionFor,
+  focusSquare,
   rankCandidates,
   resizedSize,
   toModelInput,
@@ -15,9 +17,9 @@ import species75 from '../../../ml/fish/species75.json'
 import species150 from '../../../ml/fish/species150.json'
 
 describe('対応している魚のデータ', () => {
-  it('150種で、番号が 0〜149 の連番、日本語名・学名が全部ある', () => {
-    expect(SPECIES).toHaveLength(150)
-    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 150 }, (_, i) => i))
+  it('図鑑は200種で、連番と日本語名・学名がそろっている', () => {
+    expect(SPECIES).toHaveLength(200)
+    expect(SPECIES.map((s) => s.id)).toEqual(Array.from({ length: 200 }, (_, i) => i))
     for (const s of SPECIES) {
       expect(s.ja.trim()).not.toBe('')
       expect(s.scientific).toMatch(/^[A-Z][a-z]+ [a-z-]+$/)
@@ -30,7 +32,8 @@ describe('対応している魚のデータ', () => {
   })
 
   it('並び（番号）が、モデルの学習に使った species150.json と一致する', () => {
-    expect(SPECIES.map((s) => s.scientific)).toEqual(species150.map((s) => s.scientific_name))
+    expect(MODEL_SPECIES.map((s) => s.scientific)).toEqual(species150.map((s) => s.scientific_name))
+    expect(SPECIES.slice(0, 150)).toEqual(MODEL_SPECIES)
   })
 
   it('同じ魚（学名）が重複していない', () => {
@@ -67,7 +70,7 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
     expect(cautionFor('カワハギ')).toBeUndefined()
   })
 
-  it('対応の150種のうち、注意が付くのは、決めた仲間だけ', () => {
+  it('図鑑のうち、注意が付くのは、決めた仲間だけ', () => {
     const flagged = SPECIES.filter((s) => cautionFor(s.ja)).map((s) => s.ja)
     expect(flagged.length).toBeGreaterThan(0)
     for (const name of flagged) {
@@ -78,7 +81,7 @@ describe('毒・とげの注意（名前による簡易の判定）', () => {
 
 describe('rankCandidates(確率から、上位3つを選ぶ)', () => {
   const probabilities = (top: Record<number, number>) => {
-    const p = new Float32Array(SPECIES.length)
+    const p = new Float32Array(MODEL_SPECIES.length)
     for (const [i, v] of Object.entries(top)) p[Number(i)] = v
     return p
   }
@@ -91,9 +94,10 @@ describe('rankCandidates(確率から、上位3つを選ぶ)', () => {
     expect(result.confident).toBe(true)
   })
 
-  it('1位が閾値未満なら「自信なし」。ちょうど閾値なら「自信あり」', () => {
-    expect(rankCandidates(probabilities({ 1: CONFIDENT_THRESHOLD - 0.01, 2: 0.4 })).confident).toBe(false)
-    expect(rankCandidates(probabilities({ 1: CONFIDENT_THRESHOLD, 2: 0.4 })).confident).toBe(true)
+  it('1位が低いか候補が拮抗していれば保留する', () => {
+    expect(rankCandidates(probabilities({ 1: CONFIDENT_THRESHOLD - 0.01, 2: 0.2 })).confident).toBe(false)
+    expect(rankCandidates(probabilities({ 1: CONFIDENT_THRESHOLD, 2: 0.2 })).confident).toBe(true)
+    expect(rankCandidates(probabilities({ 1: 0.52, 2: 0.48 })).confident).toBe(false)
   })
 
   it('毒のある魚が上位に来たら、注意を付けて返す', () => {
@@ -111,7 +115,7 @@ describe('rankCandidates(確率から、上位3つを選ぶ)', () => {
   })
 
   it('同じ確率でも、並びが崩れず、必ず3件返す', () => {
-    const result = rankCandidates(new Float32Array(SPECIES.length).fill(1 / SPECIES.length))
+    const result = rankCandidates(new Float32Array(MODEL_SPECIES.length).fill(1 / MODEL_SPECIES.length))
 
     expect(result.candidates).toHaveLength(3)
     expect(result.confident).toBe(false)
@@ -119,6 +123,10 @@ describe('rankCandidates(確率から、上位3つを選ぶ)', () => {
 })
 
 describe('写真の前処理(学習のときと同じ手順)', () => {
+  it('横長写真の右端と縦長写真の上端を選んでも、拡大範囲を写真内に収める', () => {
+    expect(focusSquare(1000, 400, { x: 1, y: 1 })).toEqual({ x: 740, y: 140, side: 260 })
+    expect(focusSquare(400, 1000, { x: 0.5, y: 0 })).toEqual({ x: 70, y: 0, side: 260 })
+  })
   it('短い辺を293にそろえる（縦横比は保つ）', () => {
     expect(resizedSize(1000, 500)).toEqual({ width: 586, height: RESIZE_SHORT_SIDE })
     expect(resizedSize(500, 1000)).toEqual({ width: RESIZE_SHORT_SIDE, height: 586 })

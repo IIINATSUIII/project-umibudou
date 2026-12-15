@@ -31,7 +31,7 @@ export interface CollectionEntry {
 }
 
 /** 保存できる写真の上限（端末の容量を使い切らないため） */
-export const MAX_ENTRIES = 150
+export const MAX_ENTRIES = 300
 /** 保存する写真の長い辺の最大（px）。縮小して、容量と個人情報（EXIF）を減らす */
 export const MAX_PHOTO_SIDE = 960
 /** 1枚あたりの目安の上限（バイト）。これを超える写真は保存しない */
