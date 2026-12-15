@@ -53,3 +53,28 @@ describe('主保存先の決定', () => {
     await expect(store.getReservations()).rejects.toBeInstanceOf(DataStoreConfigurationError)
   })
 })
+
+describe('本番のスタッフアカウント', () => {
+  it('本番では、ローカルのファイルのスタッフアカウントを使わない', async () => {
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const { vi } = await import('vitest')
+    const dir = await mkdtemp(path.join(tmpdir(), 'staff-'))
+    try {
+      await writeFile(path.join(dir, 'staff-users.json'), JSON.stringify([{
+        id: 'STU-local', email: 'local@example.com', displayName: 'ローカル', passwordHash: 'x',
+        role: 'staff', status: 'active', sessionVersion: 0, lastLoginAt: null,
+      }]))
+      vi.stubEnv('LOCAL_DATA_DIR', dir)
+      const { getLocalStaffUserByEmail } = await import('@/lib/staffAccounts')
+      vi.stubEnv('NODE_ENV', 'development')
+      expect((await getLocalStaffUserByEmail('local@example.com'))?.user.email).toBe('local@example.com')
+      vi.stubEnv('NODE_ENV', 'production')
+      expect(await getLocalStaffUserByEmail('local@example.com')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

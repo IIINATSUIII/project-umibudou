@@ -11,4 +11,9 @@ export async function register(): Promise<void> {
   if (selection.kind === 'misconfigured') {
     throw new Error(`[dataStore] ${selection.reason}`)
   }
+  // スタッフアカウントは PostgreSQL に保存する。本番で DATABASE_URL がないと、登録・承認・役職の管理ができず、
+  // 環境変数 STAFF_CREDENTIALS のアカウントだけでログインする（ローカルのファイルは使わない）
+  if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL?.trim()) {
+    console.warn('[staffAccounts] DATABASE_URL がないため、スタッフは STAFF_CREDENTIALS のアカウントだけでログインします（登録・承認・役職の管理はできません）。')
+  }
 }
