@@ -11,7 +11,11 @@ import StaffReservationComplete, {
 import { useAuth } from '@/lib/authContext'
 import { ApiRequestError, createReservation, fetchAssignableStaff, type AssignableStaffOption } from '@/lib/api'
 import { COURSES, CONFIRMED_STATUS_ID, STATUSES } from '@/lib/masters'
-import { MANUAL_CHANNEL_LABELS, MANUAL_CHANNEL_VALUES } from '@/lib/reservationValidation'
+import {
+  MANUAL_CHANNEL_LABELS,
+  MANUAL_CHANNEL_VALUES,
+  NEW_RESERVATION_STATUS_IDS,
+} from '@/lib/reservationValidation'
 import type { Reservation } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -331,7 +335,9 @@ function NewReservationContent() {
                         aria-invalid={Boolean(fieldErrors.status)}
                         className="w-full"
                       >
-                        {STATUSES.filter((status) => ['STS-01', 'STS-02', 'STS-03'].includes(status.id)).map(
+                        {STATUSES.filter((status) =>
+                          (NEW_RESERVATION_STATUS_IDS as readonly string[]).includes(status.id)
+                        ).map(
                           (status) => (
                             <option key={status.id} value={status.id}>
                               {status.name}

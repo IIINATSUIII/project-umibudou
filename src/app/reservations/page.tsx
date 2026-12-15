@@ -19,7 +19,7 @@ import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { useReservationLists } from '@/lib/useReservationLists'
 import { fetchCustomers, patchReservation, addReservationShopContactLog, ApiRequestError } from '@/lib/api'
-import { matchesCustomer } from '@/lib/customerSearch'
+import { matchesCustomer, normalizeCustomerText } from '@/lib/customerSearch'
 import { getStatusName } from '@/lib/masters'
 import {
   cancellationPhaseFor,
@@ -138,6 +138,7 @@ function ReservationsContent() {
   const dateInput = useRef<HTMLInputElement>(null)
   // 空文字 = 全件表示。日付を選ぶとその日のみ表示
   const [dateFilter, setDateFilter] = useState('')
+  const [reservationSearch, setReservationSearch] = useState('')
   const [category, setCategory] = useState<ReservationCategory>('all')
   const [customers, setCustomers] = useState<Customer[]>([])
   const [editingRepReservationId, setEditingRepReservationId] = useState<string | null>(null)
@@ -209,8 +210,10 @@ function ReservationsContent() {
   }
 
   const reservationsForDate = dateFilter ? reservations.filter((r) => r.diveDate === dateFilter) : reservations
+  const normalizedSearch = normalizeCustomerText(reservationSearch)
   const filtered = reservationsForDate
     .filter((r) =>
+      (!normalizedSearch || [r.guestName, r.id].some((value) => normalizeCustomerText(value).includes(normalizedSearch))) &&
       reservationMatchesCategory(r, category) &&
       (!onlyDuplicates || duplicateCandidates.has(r.id)) &&
       (!onlyFollowUpContacts || needsShopContactFollowUp(r)) &&
@@ -347,7 +350,23 @@ function ReservationsContent() {
       {loadError && (
         <Alert variant="warning" role="status"><AlertDescription>{loadError}</AlertDescription></Alert>
       )}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="search"
+          aria-label="代表者名・予約IDで検索"
+          placeholder="代表者名・予約IDで検索"
+          value={reservationSearch}
+          onChange={(event) => setReservationSearch(event.target.value)}
+          className="w-full sm:w-64"
+        />
+        <Button
+          type="button"
+          variant={dateFilter === today ? 'soft' : 'outline'}
+          aria-pressed={dateFilter === today}
+          onClick={() => setDateFilter(dateFilter === today ? '' : today)}
+        >
+          今日だけ
+        </Button>
         <Input
           ref={dateInput}
           type="date"
@@ -434,6 +453,7 @@ function ReservationsContent() {
         </div>
       )}
 
+      <p role="status" className="text-sm text-slate-600">表示中の予約 {filtered.length}件</p>
       <Card className="overflow-hidden rounded-xl shadow-none">
         {filtered.length === 0 ? (
           <p className="text-center text-gray-400 py-12 text-sm">
@@ -756,7 +776,7 @@ function ReservationsContent() {
                       </button>
                       {questionnaireId && canReadQuestionnaires && (
                         <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}
-                          className="text-xs bg-teal-50 text-teal-700 border border-teal-200 px-2 py-1 rounded text-center hover:bg-teal-100">
+                          className="text-xs bg-ocean-50 text-ocean-700 border border-ocean-200 px-2 py-1 rounded text-center hover:bg-ocean-100">
                           📋 問診確認
                         </Link>
                       )}
@@ -765,7 +785,7 @@ function ReservationsContent() {
                       )}
                       {canWriteReservations && isPendingReservationStatus(r.status) && (
                         <button onClick={() => handleConfirm(r.id)}
-                          className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">
+                          className="text-xs bg-ocean-600 text-white px-2 py-1 rounded hover:bg-ocean-700">
                           ✓ 確定する
                         </button>
                       )}

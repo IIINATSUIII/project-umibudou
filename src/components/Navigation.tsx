@@ -6,7 +6,7 @@ import { LogOut, Waves } from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
 import CheckinNavCount from '@/components/CheckinNavCount'
-import { visibleNavItems } from '@/lib/navigation'
+import { isNavItemActive, visibleNavItems } from '@/lib/navigation'
 import { useNavigationCheckinCount } from '@/lib/useCheckinInbox'
 import { cn } from '@/lib/utils'
 
@@ -27,13 +27,13 @@ export default function Navigation() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 text-slate-900 backdrop-blur-md print:hidden">
+      <header className="sticky top-0 z-40 border-b border-border bg-background text-foreground print:hidden">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
           <Link
             href="/dashboard"
             className="flex items-center gap-2 font-bold tracking-tight text-slate-900"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ocean-600 text-white shadow-sm">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ocean-50 text-ocean-600">
               <Waves className="h-4 w-4" />
             </span>
             <span className="text-sm sm:text-base">沖ダイブ・パートナー</span>
@@ -42,7 +42,7 @@ export default function Navigation() {
           <nav aria-label="メインナビゲーション" className="hidden md:flex items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon
-              const active = pathname.startsWith(item.href)
+              const active = isNavItemActive(pathname, item.href)
               return (
                 <Link
                   key={item.href}
@@ -88,25 +88,25 @@ export default function Navigation() {
       {/* モバイル用ボトムナビ */}
       <nav
         aria-label="モバイルナビゲーション"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
       >
         <div className="flex items-stretch">
           {navItems.map((item) => {
             const Icon = item.icon
-            const active = pathname.startsWith(item.href)
+            const active = isNavItemActive(pathname, item.href)
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors',
-                  active ? 'text-ocean-700' : 'text-slate-500 hover:text-slate-900'
+                  'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] leading-tight transition-colors',
+                  active ? 'font-semibold text-ocean-700' : 'font-medium text-slate-600 hover:text-slate-900'
                 )}
               >
                 <span
                   className={cn(
-                    'relative flex h-7 w-10 items-center justify-center rounded-full transition-colors',
+                    'relative flex h-7 w-10 max-w-full items-center justify-center rounded-full transition-colors',
                     active && 'bg-ocean-50 text-ocean-700'
                   )}
                 >

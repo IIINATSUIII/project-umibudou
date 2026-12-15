@@ -374,7 +374,7 @@ export default function DashboardPage() {
                       </div>
                       {canWriteReservations && <Button
                         type="button"
-                        variant="success"
+                        variant="default"
                         size="xs"
                         disabled={confirmingId === r.id}
                         onClick={() => handleConfirm(r.id)}
@@ -391,18 +391,23 @@ export default function DashboardPage() {
 
             {/* 今日の予約 */}
             <Card className="overflow-hidden rounded-xl shadow-none">
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-ocean-600" />
                   <h2 className="text-sm font-semibold text-slate-900">今日の予約</h2>
                   <Badge variant="secondary">{todayRes.length}件</Badge>
                 </div>
-                {canWriteReservations && <Button asChild size="xs" variant="outline">
-                  <Link href="/reservations/new">
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>予約追加</span>
-                  </Link>
-                </Button>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button asChild size="xs" variant="outline">
+                    <Link href={`/reservations?date=${today}`}>今日の予約一覧</Link>
+                  </Button>
+                  {canWriteReservations && <Button asChild size="xs" variant="outline">
+                    <Link href="/reservations/new">
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>予約追加</span>
+                    </Link>
+                  </Button>}
+                </div>
               </div>
               {todayRes.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
@@ -442,7 +447,7 @@ export default function DashboardPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                           {canReadQuestionnaires && questionnaireId && (
-                            <Button asChild variant="tealSoft" size="xs">
+                            <Button asChild variant="soft" size="xs">
                               <Link href={`/questionnaires/${encodeURIComponent(questionnaireId)}`}>
                                 <ClipboardCheck className="h-3.5 w-3.5" />
                                 <span>問診確認</span>

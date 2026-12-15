@@ -273,6 +273,36 @@ describe('水槽の動き: エサ', () => {
   })
 })
 
+describe('動きを減らす設定', () => {
+  it('エサがある間だけ魚が泳ぎ、食べた後は止まったまま成長と消化を続ける', () => {
+    const random = seeded(5)
+    const fish = { ...createFish('a', tank, random, 4), x: 80, y: 150, digesting: FOODS_PER_POOP - 1 }
+    const idle = step([fish], [], tank, 0.1, random, true).fishes[0]
+    expect(idle).toMatchObject({ x: fish.x, y: fish.y, wobble: fish.wobble, fed: 4 })
+
+    let fishes = [idle]
+    let foods: Food[] = [{ id: 1, x: 260, y: 200 }]
+    for (let i = 0; i < 100 && foods.length; i++) {
+      const next = step(fishes, foods, tank, 0.1, random, true)
+      fishes = next.fishes
+      foods = next.foods
+    }
+    const fed = fishes[0]
+    expect(foods).toHaveLength(0)
+    expect(fed.fed).toBe(5)
+    expect(fed.x).toBeGreaterThan(idle.x)
+    expect(fed.size).toBe(fed.baseSize * growthScale(5))
+    expect(fed.spin).toBe(0)
+
+    const after = step([{ ...fed, poopIn: 0 }], [], tank, 0.1, random, true)
+    expect(after.fishes[0]).toMatchObject({ x: fed.x, y: fed.y, digesting: 0 })
+    expect(after.dropped).toHaveLength(1)
+    const poops = stepPoops(addPoops([], after.dropped, tank, 1), tank, 0.1, true)
+    expect(poops[0]).toMatchObject({ settled: true })
+    expect(removePoop(poops, 1)).toEqual([])
+  })
+})
+
 describe('タップの当たり判定', () => {
   const fish = (id: string, x: number, y: number): SwimmingFish => ({ ...createFish(id, tank, seeded(1)), id, x, y, size: 80 })
 

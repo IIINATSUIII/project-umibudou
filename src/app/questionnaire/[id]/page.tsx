@@ -784,19 +784,19 @@ export default function QuestionnairePage() {
   )
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-ocean-700 text-white px-4 py-4">
+    <div className="min-h-screen bg-background">
+      <div className="bg-background border-b border-border text-foreground px-4 py-4">
         <div className="max-w-lg mx-auto">
           <h1 className="text-base font-bold">🤿 ダイビング問診票</h1>
           {step !== 'done' && step !== 'intro' && (
             <>
-              <div className="mt-2 bg-white/20 rounded-full h-1.5">
+              <div className="mt-2 bg-ocean-100 rounded-full h-1.5">
                 <div
-                  className="bg-white rounded-full h-1.5 transition-all"
+                  className="bg-ocean-600 rounded-full h-1.5 transition-all"
                   style={{ width: `${progress}%` }}
                 />
               </div>
-              <p className="text-xs mt-1 text-white/70">
+              <p className="text-xs mt-1 text-muted-foreground">
                 {STEP_LABELS[stepIdx]}（{stepIdx} / {STEPS.length - 2}）
               </p>
             </>

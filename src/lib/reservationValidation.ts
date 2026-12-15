@@ -1,4 +1,5 @@
-import { COURSES, STAFF, STATUSES } from './masters'
+import { COURSES, STAFF } from './masters'
+import { todayInJapan } from './questionnaireValidation'
 import type { Reservation } from '@/types'
 
 export type NewReservationInput = {
@@ -57,6 +58,13 @@ export const MANUAL_CHANNEL_LABELS: Record<ManualChannel, string> = {
   phone: '電話',
 }
 const ALL_CHANNEL_VALUES: readonly Reservation['channel'][] = [...MANUAL_CHANNEL_VALUES, 'ota']
+
+export const NEW_RESERVATION_STATUS_IDS = ['STS-01', 'STS-02', 'STS-03'] as const
+export type NewReservationStatusId = (typeof NEW_RESERVATION_STATUS_IDS)[number]
+
+export function isNewReservationStatusId(value: unknown): value is NewReservationStatusId {
+  return typeof value === 'string' && (NEW_RESERVATION_STATUS_IDS as readonly string[]).includes(value)
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -144,7 +152,7 @@ export function validateNewReservationInput(
   const diveDate = input.diveDate
   if (typeof diveDate !== 'string' || !isValidDateOnly(diveDate)) {
     fields.diveDate = 'ダイブ日を正しく入力してください'
-  } else if (options.allowPastDate === false && diveDate < new Date().toISOString().slice(0, 10)) {
+  } else if (options.allowPastDate === false && diveDate < todayInJapan()) {
     fields.diveDate = '過去の日付は指定できません'
   }
 
@@ -175,7 +183,7 @@ export function validateNewReservationInput(
   }
 
   const status = input.status
-  if (status !== undefined && (typeof status !== 'string' || !STATUSES.some((item) => item.id === status))) {
+  if (status !== undefined && !isNewReservationStatusId(status)) {
     fields.status = '予約ステータスが不正です'
   }
 
