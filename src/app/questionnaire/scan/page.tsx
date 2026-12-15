@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Camera, RefreshCw, Search } from 'lucide-react'
+import { Camera, CheckCircle2, ClipboardList, RefreshCw, Search } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -27,6 +28,7 @@ type VisitHistoryView = VisitHistory | { status: 'forbidden' }
 import type { QuestionnaireData, Reservation, RosterEntry } from '@/types'
 import { matchesQuestionnaire } from '@/lib/questionnaireUtils'
 import { getQuestionnaireScanError } from '@/lib/questionnaireToken'
+import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
 import { isAutoLinkedProfileReview } from '@/lib/customerMatching'
 import { hasConfirmedCustomer } from '@/lib/visitCount'
 import { buildScanFallbackGuidance, type ScanFallbackKind } from '@/lib/scanFallbackGuidance'
@@ -49,6 +51,8 @@ function ScanContent() {
   const searchParams = useSearchParams()
   const videoRef = useRef<HTMLVideoElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const resultHeadingRef = useRef<HTMLHeadingElement>(null)
+  const focusedResultId = useRef<string | undefined>(undefined)
   const streamRef = useRef<MediaStream | null>(null)
   const initialLookupRef = useRef('')
   const lookupSequenceRef = useRef(0)
@@ -69,6 +73,7 @@ function ScanContent() {
   const [cameraOn, setCameraOn] = useState(false)
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState('')
   const [inboxRevision, setInboxRevision] = useState(0)
   const inbox = useCheckinInbox(canReadQuestionnaires, { refreshKey: inboxRevision })
   const checkinCount = inbox.error ? null : inbox.items?.length ?? null
@@ -145,6 +150,7 @@ function ScanContent() {
       setResult(null)
       setLegacyHandoffId('')
       setAdded(false)
+      setAddError('')
       setError('')
       setFallbackKind('none')
       if (!q) return
@@ -337,8 +343,47 @@ function ScanContent() {
       setResult(null)
     }
   }
+  const rosterEntry = roster?.find((entry) => entry.questionnaireId === resultId)
+  const checkedIn = added || Boolean(rosterEntry)
+  const holdReason = result?.checkinHoldReason?.trim()
+  const blockedReason = result && !isActiveParticipantQuestionnaire(result)
+    ? 'この問診票は参加者交代または一部キャンセルにより受付対象外です。'
+    : holdReason
+      ? '問診票の詳細で保留理由を確認し、保留を解除してから受付してください。'
+      : result && (result.agreeRisk !== true || result.agreeMedical !== true)
+        ? '必要な同意を問診票の詳細で確認してください。'
+        : ''
+
+  useEffect(() => {
+    if (!resultId) {
+      focusedResultId.current = undefined
+      return
+    }
+    const heading = resultHeadingRef.current
+    if (loading || !heading || focusedResultId.current === resultId) return
+    focusedResultId.current = resultId
+    heading.focus({ preventScroll: true })
+    heading.scrollIntoView({ block: 'nearest' })
+  }, [loading, resultId])
+
+  function startNextCheckin() {
+    lookupSequenceRef.current++
+    stopCamera()
+    setQuery('')
+    setResult(null)
+    setCandidates([])
+    setLegacyHandoffId('')
+    setAdded(false)
+    setError('')
+    setAddError('')
+    setFallbackKind('none')
+    searchInputRef.current?.focus()
+  }
+
   async function handleAdd() {
-    if (!result || !canWriteRoster || adding || added) return
+    if (!result || !canWriteRoster || adding || checkedIn || blockedReason) return
+    const sequence = lookupSequenceRef.current
+    setAddError('')
     setAdding(true)
     try {
       const addedResult = (await addRoster({
@@ -347,8 +392,10 @@ function ScanContent() {
         qrToken: checkInMethod === 'QR読取' ? result.qrToken : undefined,
         source: checkInMethod === '手動照合' && legacyHandoffId === result.id ? 'handoff' : undefined,
       })) as { entry?: RosterEntry } | undefined
-      setAdded(true)
-      setResult({ ...result, qrUsed: true })
+      if (sequence === lookupSequenceRef.current) {
+        setAdded(true)
+        setResult((current) => current?.id === result.id ? { ...current, qrUsed: true } : current)
+      }
       setInboxRevision(value => value + 1)
       setQuestionnaires((current) => current.map((item) =>
         item.id === result.id ? { ...item, qrUsed: true } : item,
@@ -362,7 +409,9 @@ function ScanContent() {
         )
       }
     } catch (error) {
-      setError(error instanceof Error ? error.message : '名簿への追加に失敗しました。時間をおいて再度お試しください。')
+      if (sequence === lookupSequenceRef.current) {
+        setAddError(error instanceof Error ? error.message : '名簿への追加に失敗しました。時間をおいて再度お試しください。')
+      }
     } finally {
       setAdding(false)
     }
@@ -377,8 +426,9 @@ function ScanContent() {
     setLegacyHandoffId('')
     setCandidates([])
     setAdded(false)
+    setAddError('')
     try {
-      // 新しく提出された問診も取得し、mainの既存QR照合で予約状態を再確認する。
+      // 新しく提出された問診も取得し、QR照合で予約状態を再確認する。
       const current = await fetchQuestionnaireById(id)
       if (sequence !== lookupSequenceRef.current) return
       // 旧処理でQRのみ使用済みになった受付待ちは、名簿への手動照合で完了できる。
@@ -498,9 +548,6 @@ function ScanContent() {
                   検索
                 </Button>
               </form>
-              <p className="text-xs text-slate-500">
-                当日分の問診を事前ロード済み。QR読取時は最新の問診・予約状態をサーバーで照合します。
-              </p>
             </CardContent>
           </Card>
           {canReadQuestionnaires && (
@@ -611,7 +658,28 @@ function ScanContent() {
             </section>
           )}
           {result && (
-            <section className="space-y-4">
+            <section className="space-y-4" aria-labelledby="checkin-result-heading">
+              <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-ocean-100 bg-ocean-50 px-4 py-3 text-ocean-900">
+                <div className="min-w-0">
+                  <h2
+                    id="checkin-result-heading"
+                    ref={resultHeadingRef}
+                    tabIndex={-1}
+                    className="scroll-mt-24 text-lg font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-ocean-600"
+                  >
+                    {result.lastName} {result.firstName}
+                  </h2>
+                  <p className="text-sm">{result.lastNameKana} {result.firstNameKana}</p>
+                </div>
+                <div role="status">
+                  {rosterEntry?.visitCancelled ? <Badge variant="warning">海況中止</Badge>
+                    : checkedIn ? <Badge variant="success"><CheckCircle2 className="size-3.5" aria-hidden="true" />受付済み</Badge>
+                    : holdReason ? <Badge variant="warning">受付保留</Badge>
+                    : blockedReason ? <Badge variant="warning">受付前に確認が必要</Badge>
+                    : result.qrUsed ? <Badge variant="warning">QR使用済み</Badge>
+                    : <Badge variant="ocean">名簿追加待ち</Badge>}
+                </div>
+              </div>
               {reservation?.cancellationRequestStatus === 'pending' && <CancellationRequestAlert />}
               {(() => {
                 const ageAtDive = calculateAgeAtDive(result.birthDate, reservation?.diveDate)
@@ -639,14 +707,6 @@ function ScanContent() {
               })()}
               <QuestionnaireHealthAlerts questionnaire={result} />
               <Card className="overflow-hidden rounded-xl shadow-none">
-                <div className="border-b bg-ocean-50 px-4 py-3 text-ocean-900">
-                  <p className="font-bold text-lg">
-                    {result.lastName} {result.firstName}
-                  </p>
-                  <p className="text-sm opacity-80">
-                    {result.lastNameKana} {result.firstNameKana}
-                  </p>
-                </div>
                 <VisitHistoryLine history={visitHistory} />
                 <div className="p-4 space-y-2 text-sm">
                   <p>予約コース：{reservation?.courseName ?? '-'}</p>
@@ -682,20 +742,32 @@ function ScanContent() {
               {canReadQuestionnaires && (
                 <Button asChild variant="outline" className="h-auto min-h-9 w-full whitespace-normal py-2">
                   <Link href={`/questionnaires/${encodeURIComponent(result.id)}?from=scan`}>
-                    問診票の詳細を開く（回答内容・本人確認・スタッフ確認）
+                    {holdReason && !checkedIn ? '問診票の詳細・保留を確認' : '問診票の詳細を確認'}
                   </Link>
                 </Button>
               )}
-              {canWriteRoster && (
+              {addError && (
+                <Alert variant="destructive" role="alert">
+                  <AlertDescription>{addError}</AlertDescription>
+                </Alert>
+              )}
+              {checkedIn ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" onClick={startNextCheckin}>次の受付へ</Button>
+                  {canReadRoster && (
+                    <Button asChild variant="outline">
+                      <Link href="/roster"><ClipboardList className="size-4" aria-hidden="true" />名簿を開く</Link>
+                    </Button>
+                  )}
+                </div>
+              ) : blockedReason ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  {blockedReason}
+                </p>
+              ) : canWriteRoster && (
                 <>
-                  <Button
-                    type="button"
-                    variant="success"
-                    disabled={adding || added}
-                    onClick={handleAdd}
-                    className="w-full"
-                  >
-                    {adding ? '追加中…' : added ? '名簿に追加しました' : '名簿へ追加'}
+                  <Button type="button" variant="success" disabled={adding} onClick={handleAdd} className="min-h-11 w-full">
+                    {adding ? '追加中…' : '名簿に追加して受付を完了'}
                   </Button>
                   <p className="text-xs text-slate-500">{visitCountGuide(result)}</p>
                 </>

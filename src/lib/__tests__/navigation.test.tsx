@@ -118,6 +118,7 @@ describe('メニューの表示（Navigation・AppShell）', () => {
     ['/questionnaires/abc', '/questionnaires'],
     ['/questionnaires', '/questionnaires'],
     ['/questionnaire/scan', '/questionnaire/scan'],
+    ['/reservations/new', '/reservations'],
   ])('今いる画面が %s のとき、%s だけを強調する（問診票とQR受付を取り違えない）', (pathname, expected) => {
     auth.user = userWith([...preset('role_owner').permissions], { role: 'admin' })
     auth.pathname = pathname
@@ -126,6 +127,14 @@ describe('メニューの表示（Navigation・AppShell）', () => {
 
     // 上部メニューと下部メニューの2か所で、同じ項目だけが強調される
     expect(currentHrefs(html)).toEqual([expected, expected])
+  })
+
+  it('別のパスが同じ文字列で始まっても予約管理を強調しない', () => {
+    auth.user = userWith([...preset('role_owner').permissions], { role: 'admin' })
+    auth.pathname = '/reservations-archive'
+
+    expect(currentHrefs(renderToStaticMarkup(<Navigation />))).toEqual([])
+    expect(currentHrefs(renderToStaticMarkup(<AppShell>本文</AppShell>))).toEqual([])
   })
 
   it('AppShell：左メニューは閉じたダイアログとして描画し、開閉ボタンと関連づける', () => {
