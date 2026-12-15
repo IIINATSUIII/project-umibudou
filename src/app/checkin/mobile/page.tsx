@@ -153,7 +153,7 @@ export default function MobileCheckinPage() {
   if (!user) return <main className="p-6 text-center text-gray-500">ログインを確認中…</main>
 
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-6">
+    <main className="min-h-screen bg-background px-4 py-6">
       <div className="mx-auto max-w-md space-y-5">
         <Link href="/questionnaire/scan" className="text-sm text-ocean-700 underline">← PC受付へ</Link>
         <header>

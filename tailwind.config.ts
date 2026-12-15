@@ -7,16 +7,16 @@ const config: Config = {
     extend: {
       colors: {
         ocean: {
-          50: '#f0f9ff',
-          100: '#e0f2fe',
-          200: '#bae6fd',
-          300: '#7dd3fc',
-          400: '#38bdf8',
-          500: '#0ea5e9',
-          600: '#0284c7',
-          700: '#0369a1',
-          800: '#075985',
-          900: '#0c4a6e',
+          50: 'hsl(var(--accent) / <alpha-value>)',
+          100: '#dceafb',
+          200: '#bed7f3',
+          300: '#96bcec',
+          400: '#659cde',
+          500: 'hsl(var(--ring) / <alpha-value>)',
+          600: 'hsl(var(--primary) / <alpha-value>)',
+          700: '#114783',
+          800: '#103967',
+          900: '#102e51',
         },
         teal: {
           50: '#f0fdfa',

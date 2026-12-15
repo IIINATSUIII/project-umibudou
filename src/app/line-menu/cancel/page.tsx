@@ -113,9 +113,9 @@ function CancelRequest() {
   const approvedCancellation = view?.request?.status === 'approved' && view.reservation.state === 'cancelled'
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-100 via-cyan-50 to-white px-4 py-7">
+    <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
-        <Link href="/line-menu" className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
+        <Link href="/line-menu" className="text-sm font-medium text-ocean-700 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5">
           <h1 className="text-2xl font-bold text-slate-900">予約のキャンセル申請</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
@@ -196,7 +196,7 @@ function CancelRequest() {
                 required maxLength={128} autoComplete="off" className={`${inputClass} font-mono`} />
             </label>
             <button type="submit" disabled={!form.reservationId.trim() || !form.reservationToken.trim()}
-              className="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">
+              className="w-full rounded-lg bg-ocean-600 px-4 py-3 font-semibold text-white transition-colors hover:bg-ocean-700 disabled:cursor-not-allowed disabled:opacity-50">
               予約を確認する
             </button>
             <p className="text-xs leading-relaxed text-slate-500">予約番号や確認コードがわからない場合は、ショップへお電話ください。</p>

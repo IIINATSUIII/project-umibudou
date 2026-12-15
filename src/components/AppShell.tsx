@@ -68,9 +68,9 @@ export default function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50/70 text-slate-900">
+    <div className="min-h-screen bg-background text-foreground">
       {/* 上部バー（左上の「沖ダイブ・パートナー」を押すと左メニューを表示） */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md print:hidden">
+      <header className="sticky top-0 z-30 border-b border-border bg-background print:hidden">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 md:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -86,7 +86,7 @@ export default function AppShell({
                 menuOpen ? 'bg-ocean-50 text-ocean-800' : 'hover:bg-slate-100'
               )}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ocean-600 text-white shadow-sm transition-transform group-hover:scale-105">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ocean-50 text-ocean-600">
                 <Waves className="h-4 w-4" />
               </span>
               <div className="hidden sm:block min-w-0">
@@ -140,7 +140,7 @@ export default function AppShell({
             onClick={closeMenu}
             className="flex items-center gap-2.5 min-w-0"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ocean-600 text-white shadow-sm">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ocean-50 text-ocean-600">
               <Waves className="h-4 w-4" />
             </span>
             <div className="min-w-0">
@@ -257,7 +257,7 @@ export default function AppShell({
       {/* モバイルボトムナビ */}
       <nav
         aria-label="モバイルナビゲーション"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden print:hidden"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-background md:hidden print:hidden"
       >
         <div className="flex items-stretch">
           {navItems.map((item) => {

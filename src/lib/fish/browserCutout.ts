@@ -4,6 +4,7 @@
  * 写真は外部へ送らない。
  */
 import { classifyPhoto, loadOrt, type OrtSession } from './browserClassifier'
+import { MODEL_SPECIES } from './classify'
 import {
   CUTOUT_INPUT_SIZE,
   CUTOUT_MODEL_URL,
@@ -153,7 +154,7 @@ export async function checkCutout(
   expectedId: number | null,
   originalProbability: number
 ): Promise<CutoutVerdict> {
-  if (expectedId === null) return 'unknown'
+  if (expectedId === null || !MODEL_SPECIES[expectedId]) return 'unknown'
   try {
     const result = await classifyPhoto(await onWaterColor(sprite))
     const top = result.candidates[0]

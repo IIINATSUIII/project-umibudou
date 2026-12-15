@@ -37,7 +37,7 @@ export default function CheckinInbox({
   }
 
   return (
-    <Card className="rounded-xl shadow-none" aria-label="スマホからの受付待ち">
+    <Card aria-label="スマホからの受付待ち">
       <CardHeader className="flex-row items-center justify-between gap-2 space-y-0 border-b border-slate-100 px-4 py-3">
         <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <Inbox className="h-4 w-4 text-ocean-600" />
