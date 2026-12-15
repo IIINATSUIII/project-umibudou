@@ -34,7 +34,28 @@ function pruneExpired(now: number): void {
  */
 export function registrationClientKey(req: NextRequest): string | null {
   if (!process.env.VERCEL) return null
-  return ipAddress(req)?.trim() || null
+  return normalizeClientAddress(ipAddress(req)?.trim() || '')
+}
+
+/**
+ * 送信元IPを、回数を数える単位にそろえる。IPv6 は利用者ごとに /64（先頭4区切り）がまとめて割り当てられ、
+ * その中でアドレスを自由に変えられるため、/64 単位で数える（変えないと制限を簡単にすり抜けられる）。
+ * IPv4 と、IPv4 を IPv6 の形で書いたもの（::ffff:1.2.3.4）はそのまま使う。
+ */
+export function normalizeClientAddress(address: string): string | null {
+  const value = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '')
+  if (!value) return null
+  if (!value.includes(':')) return value
+  const mapped = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+  if (mapped) return mapped[1]
+  const [head, tail = ''] = value.split('::')
+  const left = head ? head.split(':') : []
+  const right = value.includes('::') ? (tail ? tail.split(':') : []) : []
+  const groups = value.includes('::')
+    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    : left
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return value
+  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':')}::/64`
 }
 
 /** 試行を1回数える。全体または送信元ごとの上限に達していれば数えずに true を返す。 */

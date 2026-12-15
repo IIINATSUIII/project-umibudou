@@ -44,3 +44,25 @@ describe('ログイン失敗の回数制限', () => {
     expect(isLoginRateLimited('user-1@example.com', null, T0 + 100)).toBe(false)
   })
 })
+
+describe('記録が満杯のときのブロックの扱い', () => {
+  it('別のメールアドレスで大量に失敗させても、ブロック中のアドレスの制限は外れない', () => {
+    for (let i = 0; i < 5; i++) recordLoginFailure('victim@example.com', null, T0 + i)
+    expect(isLoginRateLimited('victim@example.com', null, T0 + 10)).toBe(true)
+    for (let i = 0; i < 10_050; i++) recordLoginFailure(`filler-${i}@example.com`, null, T0 + 20)
+    expect(isLoginRateLimited('victim@example.com', null, T0 + 30)).toBe(true)
+  })
+})
+
+describe('送信元IPのまとめ方', () => {
+  it('IPv6 は /64 単位にまとめ、IPv4 はそのまま使う', async () => {
+    const { normalizeClientAddress } = await import('@/lib/registerRateLimit')
+    expect(normalizeClientAddress('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64')
+    expect(normalizeClientAddress('2001:0db8:0001:0002::1')).toBe('2001:db8:1:2::/64')
+    expect(normalizeClientAddress('[2001:db8:1:2::ffff]')).toBe('2001:db8:1:2::/64')
+    expect(normalizeClientAddress('2001:db8::1')).toBe('2001:db8:0:0::/64')
+    expect(normalizeClientAddress('203.0.113.5')).toBe('203.0.113.5')
+    expect(normalizeClientAddress('::ffff:203.0.113.5')).toBe('203.0.113.5')
+    expect(normalizeClientAddress('')).toBeNull()
+  })
+})
