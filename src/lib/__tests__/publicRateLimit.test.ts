@@ -38,10 +38,10 @@ describe('公開APIの回数制限（メモリ）', () => {
 })
 
 describe('氏名のURL判定', () => {
-  it.each(['https://evil.example', 'www.example.com', '当選しました example.com へ', 'ｈｔｔｐｓ：／／ｅｖｉｌ'])('%s はURLとみなす', (value) => {
+  it.each(['https://evil.example', 'www.example.com', '当選しました example.com へ', 'ｈｔｔｐｓ：／／ｅｖｉｌ', 'bit.ly/abc', 'sale.shop', 'mail@evil'])('%s はURLとみなす', (value) => {
     expect(containsUrlLikeText(value)).toBe(true)
   })
-  it.each(['山田 太郎', 'Taro Yamada', 'ヤマダ タロウ', "O'Brien"])('%s は通す', (value) => {
+  it.each(['山田 太郎', 'Taro Yamada', 'ヤマダ タロウ', "O'Brien", 'S. Tanaka', 'Taro Yamada Jr.'])('%s は通す', (value) => {
     expect(containsUrlLikeText(value)).toBe(false)
   })
 })

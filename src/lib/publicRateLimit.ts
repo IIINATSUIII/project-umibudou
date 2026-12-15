@@ -20,15 +20,23 @@ export type PublicRateLimitRule = { limit: number; windowMs: number }
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
+/**
+ * 同じメールアドレスで受け付ける公開予約（＝受付メール）の、24時間あたりの上限。
+ * 数は「実際にできた予約」で数える（入力ミスや、同じ Idempotency-Key での再送は数えない）。
+ */
+export const RECEIPTS_PER_RECIPIENT_PER_DAY = 5
+export const RECEIPT_WINDOW_MS = DAY
+
 export const PUBLIC_RATE_LIMITS = {
   /** 公開予約：同じ送信元から1時間に10件 */
   bookingPerClient: { limit: 10, windowMs: HOUR },
   /** 公開予約：全体で1時間に120件 */
   bookingGlobal: { limit: 120, windowMs: HOUR },
-  /** 受付メール：同じ宛先へ24時間に5通 */
-  receiptPerRecipient: { limit: 5, windowMs: DAY },
-  /** 問診・キャンセル申請・受付QR：同じ送信元から1時間に120回 */
-  guestPerClient: { limit: 120, windowMs: HOUR },
+  /**
+   * 問診・下書き・キャンセル申請・受付QR：同じ送信元から1時間に600回。
+   * ショップの Wi-Fi から団体のお客様がまとめて問診を入力しても止まらないよう、多めにしている。
+   */
+  guestPerClient: { limit: 600, windowMs: HOUR },
 } as const satisfies Record<string, PublicRateLimitRule>
 
 type Window = { count: number; startedAt: number }
@@ -122,10 +130,14 @@ export function resetPublicRateLimits(): void {
   memory.clear()
 }
 
-/** 氏名にURLのような文字列が含まれるか（受付メールの本文に載るため、リンクとして悪用されないようにする） */
+/**
+ * 氏名にURLやメールアドレスのような文字列が含まれるか（受付メールの本文に載るため、リンクとして悪用されないようにする）。
+ * 「/」「:」「@」と、「英数字.英字2文字以上」（ドメイン名の形。bit.ly・example.shop など）を受け付けない。
+ * 「Jr.」「S. Tanaka」のような、点の後に空白が来る書き方は通す。
+ */
 export function containsUrlLikeText(value: string): boolean {
   const normalized = value.normalize('NFKC')
-  return /(?:https?:|ftp:|\/\/|www\.|[a-z0-9-]+\.(?:com|net|org|jp|io|co|me|ru|cn|xyz|info|biz|link|top)\b)/i.test(normalized)
+  return /[/:@\\]/.test(normalized) || /[a-z0-9-]\.[a-z]{2,}/i.test(normalized)
 }
 
 export const PUBLIC_RATE_LIMITED_MESSAGE = '短時間に多くのお申し込みがありました。時間をおいてお試しいただくか、ショップへお電話ください。'
@@ -137,9 +149,15 @@ export const PUBLIC_RATE_LIMITED_MESSAGE = '短時間に多くのお申し込み
 export async function guestRateLimitResponse(req: NextRequest): Promise<NextResponse | null> {
   const client = registrationClientKey(req)
   if (!client) return null
-  const limited = await consumePublicQuota([
-    { key: rateLimitKey('guest-client', client), rule: PUBLIC_RATE_LIMITS.guestPerClient },
-  ])
+  let limited = false
+  try {
+    limited = await consumePublicQuota([
+      { key: rateLimitKey('guest-client', client), rule: PUBLIC_RATE_LIMITS.guestPerClient },
+    ])
+  } catch (error) {
+    // 回数を数えられない（DB障害など）ときは、お客様の受付を止めない
+    console.error('[publicRateLimit] 回数を数えられませんでした', error instanceof Error ? error.name : 'unknown')
+  }
   return limited
     ? NextResponse.json({ error: PUBLIC_RATE_LIMITED_MESSAGE }, { status: 429, headers: { 'Retry-After': '3600', 'Cache-Control': 'no-store' } })
     : null

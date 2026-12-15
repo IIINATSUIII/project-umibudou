@@ -9,8 +9,8 @@ import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
-import { containsUrlLikeText, consumePublicQuota, PUBLIC_RATE_LIMITED_MESSAGE, PUBLIC_RATE_LIMITS, rateLimitKey } from '@/lib/publicRateLimit'
-import { registrationClientKey } from '@/lib/registerRateLimit'
+import { containsUrlLikeText } from '@/lib/publicRateLimit'
+import { bookingLimitResponse } from '@/lib/publicBookingLimit'
 
 export const runtime = 'nodejs'
 
@@ -59,17 +59,6 @@ export async function POST(req: NextRequest) {
       }, { status: 400 })
     }
 
-    // 回数制限（送信元ごと・全体・受付メールの宛先ごと）。上限を超えたら保存もメール送信もしない
-    const client = registrationClientKey(req)
-    const limited = await consumePublicQuota([
-      ...(client ? [{ key: rateLimitKey('booking-client', client), rule: PUBLIC_RATE_LIMITS.bookingPerClient }] : []),
-      { key: 'booking-global', rule: PUBLIC_RATE_LIMITS.bookingGlobal },
-      ...(guestEmail ? [{ key: rateLimitKey('receipt-recipient', guestEmail), rule: PUBLIC_RATE_LIMITS.receiptPerRecipient }] : []),
-    ])
-    if (limited) {
-      return NextResponse.json({ error: PUBLIC_RATE_LIMITED_MESSAGE }, { status: 429, headers: { 'Retry-After': '3600' } })
-    }
-
     const isNewForm = Boolean(courseId && guestEmail)
     const validated = isNewForm
       ? validateNewReservationInput({
@@ -92,6 +81,9 @@ export async function POST(req: NextRequest) {
       const requestKey = req.headers.get('idempotency-key')?.trim() ?? ''
       if (!requestKey || !/^[A-Za-z0-9._:-]{1,128}$/.test(requestKey))
         return NextResponse.json({ error: 'Idempotency-Key が不正です' }, { status: 400 })
+      // 回数制限は、入力チェックを通った後・保存の直前に確かめる（再送は数えない）
+      const limited = await bookingLimitResponse(req, { guestEmail, requestKey })
+      if (limited) return limited
       const saved = await createReservation({
         ...validated.data,
         channel: 'hp',
@@ -129,6 +121,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '入力内容を確認してください' }, { status: 400 })
     if (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20)
       return NextResponse.json({ error: '人数は1〜20名で指定してください' }, { status: 400 })
+
+    const limited = await bookingLimitResponse(req, { guestEmail, requestKey: '' })
+    if (limited) return limited
 
     const now = new Date().toISOString()
     const input: ReservationInput = {

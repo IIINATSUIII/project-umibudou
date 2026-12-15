@@ -4,9 +4,14 @@ import { NextRequest } from 'next/server'
 const memory = vi.hoisted(() => ({
   createReservation: vi.fn(),
   ReservationIdempotencyConflictError: class extends Error {},
+  reservations: [] as Record<string, unknown>[],
 }))
 
-vi.mock('@/lib/reservations', () => memory)
+vi.mock('@/lib/reservations', () => ({
+  createReservation: memory.createReservation,
+  ReservationIdempotencyConflictError: memory.ReservationIdempotencyConflictError,
+}))
+vi.mock('@/lib/dataStore', () => ({ store: { getReservations: async () => memory.reservations } }))
 
 import { POST } from './route'
 import { resetPublicRateLimits } from '@/lib/publicRateLimit'
@@ -59,6 +64,7 @@ describe('POST /api/public/bookings の悪用対策', () => {
     resetPublicRateLimits()
     vi.unstubAllEnvs()
     memory.createReservation.mockReset()
+    memory.reservations.splice(0)
   })
 
   it('氏名にURLを含む申し込みは、保存もメール送信もせず400にする', async () => {
@@ -68,16 +74,23 @@ describe('POST /api/public/bookings の悪用対策', () => {
     expect(memory.createReservation).not.toHaveBeenCalled()
   })
 
-  it('同じ宛先への受付メールが上限（24時間に5通）を超えたら、保存せず429にする', async () => {
+  it('同じメールアドレスで24時間にできた予約が5件あれば、保存せず429にする（入力ミスや再送は数えない）', async () => {
     vi.stubEnv('PUBLIC_RATE_LIMIT_IN_TESTS', 'true')
-    memory.createReservation.mockResolvedValue({ id: 'R-1', questionnaireToken: 't', questionnaireTokenExpiresAt: '2026-10-22T00:00:00.000Z' })
-    for (let i = 0; i < 5; i++) {
-      expect((await POST(request(validBody, `key-${i}`))).status).toBe(200)
-    }
-    const limited = await POST(request({ ...validBody, guestEmail: 'GUEST@example.com' }, 'key-5'))
+    const recent = new Date().toISOString()
+    memory.reservations.splice(0, memory.reservations.length,
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `R-${i}`, channel: 'hp', guestEmail: 'guest@example.com', createdAt: recent, publicRequestKey: `old-${i}` })))
+    memory.createReservation.mockResolvedValue({ id: 'R-new', questionnaireToken: 't', questionnaireTokenExpiresAt: '2026-10-22T00:00:00.000Z' })
+    const limited = await POST(request({ ...validBody, guestEmail: 'GUEST@example.com' }, 'key-new'))
     expect(limited.status).toBe(429)
-    expect(memory.createReservation).toHaveBeenCalledTimes(5)
-    expect((await POST(request({ ...validBody, guestEmail: 'other@example.com' }, 'key-6'))).status).toBe(200)
+    expect((await limited.json()).error).toContain('お電話')
+    expect(memory.createReservation).not.toHaveBeenCalled()
+    // 同じ Idempotency-Key の再送は、すでにできた予約を返すだけなので止めない
+    expect((await POST(request(validBody, 'old-4'))).status).toBe(200)
+    // 別のアドレスは受け付ける
+    expect((await POST(request({ ...validBody, guestEmail: 'other@example.com' }, 'key-other'))).status).toBe(200)
+    // 入力ミス（400）は回数を使わない
+    memory.reservations.splice(0)
+    for (let i = 0; i < 12; i++) expect((await POST(request({ ...validBody, guestCount: 0 }, `bad-${i}`))).status).toBe(400)
   })
 
   it('Vercel 上では同じ送信元から1時間に10件を超える申し込みを429にする', async () => {

@@ -137,7 +137,8 @@ export default function BookingPage() {
         } else if (res.status === 409) {
           showError('申し込みの受付状況を確認できません。ショップへお問い合わせください。')
         } else {
-          showError(res.status === 503 && typeof data.error === 'string' ? data.error : SEND_ERROR)
+          // 429（申し込みが多すぎる）は、お電話の案内を含むサーバーの文言をそのまま出す
+          showError((res.status === 503 || res.status === 429) && typeof data.error === 'string' ? data.error : SEND_ERROR)
         }
         return
       }

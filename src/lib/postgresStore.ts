@@ -889,6 +889,19 @@ export async function getReservations(): Promise<Reservation[]> {
   return result.rows.map(mapReservation)
 }
 
+export async function findReservationByPublicRequestKey(requestKey: string): Promise<Reservation | undefined> {
+  const result = await query('SELECT * FROM reservations WHERE public_request_key = $1', [requestKey])
+  return result.rows[0] ? mapReservation(result.rows[0]) : undefined
+}
+
+export async function countRecentPublicReservationsByEmail(normalizedEmail: string, sinceIso: string): Promise<number> {
+  const result = await query<{ count: string }>(
+    "SELECT count(*) AS count FROM reservations WHERE channel = 'hp' AND lower(btrim(guest_email)) = $1 AND created_at >= $2",
+    [normalizedEmail, sinceIso],
+  )
+  return Number(result.rows[0]?.count ?? 0)
+}
+
 export async function addReservation(input: ReservationInput): Promise<Reservation> {
   const normalized = normalizeReservationInput(input)
   const reservation: Reservation = {
