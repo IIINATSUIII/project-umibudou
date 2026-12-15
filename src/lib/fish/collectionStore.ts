@@ -108,6 +108,8 @@ export class CollectionStore {
   /**
    * 魚の種類を直す（誤った判定や「わからない」で保存した記録を、あとから正しい魚にする）。
    * 自分で選び直した記録になる（source: 'manual'）。写真・切り抜き・育てた成長（fed）はそのまま残す。
+   * 元の判定の確率（topProbability）は別の魚のものなので 0 にする（水槽での姿を選び直すとき、
+   * 切り抜きが「疑わしい」と出やすくならないように）。
    * 記録がなければ何もしない。
    */
   async setSpecies(id: string, speciesId: number | null): Promise<void> {
@@ -118,7 +120,7 @@ export class CollectionStore {
     const tx = db.transaction(STORE, 'readwrite')
     const store = tx.objectStore(STORE)
     const current = await request<CollectionEntry | undefined>(store.get(id))
-    if (current) store.put({ ...current, speciesId, source: 'manual' })
+    if (current) store.put({ ...current, speciesId, source: 'manual', topProbability: 0 })
     await done(tx)
   }
 

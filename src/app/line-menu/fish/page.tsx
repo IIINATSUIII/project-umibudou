@@ -117,6 +117,7 @@ export default function FishGuidePage() {
     setSaveState('idle')
     setSaveMessage('')
     setChoosing(null)
+    setSpeciesQuery('')
     if (!ACCEPTED_TYPES.includes(selected.type)) {
       setImage(null)
       setError('JPG、PNG、WebP、GIF形式の写真を選んでください。')

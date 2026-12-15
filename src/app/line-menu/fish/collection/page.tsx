@@ -38,6 +38,7 @@ export default function FishCollectionPage() {
   // 魚の種類を直している最中か（'' = わからない、数字 = 選んだ魚）
   const [editingSpecies, setEditingSpecies] = useState<string | null>(null)
   const [speciesQuery, setSpeciesQuery] = useState('')
+  const [savingSpecies, setSavingSpecies] = useState(false)
   const [notice, setNotice] = useState('')
   // IndexedDB が使えるかは、ブラウザで表示したあとに調べる（サーバーが作る最初の画面と食い違わないように）
   const [supported, setSupported] = useState<boolean | null>(null)
@@ -98,7 +99,9 @@ export default function FishCollectionPage() {
 
   // 魚の種類を直す。写真・水槽での姿・育てた成長はそのまま残る
   async function changeSpecies(entry: CollectionEntry, value: string) {
+    if (savingSpecies) return
     const speciesId = value === '' ? null : Number(value)
+    setSavingSpecies(true)
     try {
       await store.current?.setSpecies(entry.id, speciesId)
       setEditingSpecies(null)
@@ -108,6 +111,8 @@ export default function FishCollectionPage() {
       await reload()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '変更できませんでした。')
+    } finally {
+      setSavingSpecies(false)
     }
   }
 
@@ -247,6 +252,7 @@ export default function FishCollectionPage() {
                 </p>
                 {editingSpecies !== null ? (
                   <div className="mt-3 space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3" data-testid="species-editor">
+                    <SpeciesFilterInput value={speciesQuery} onChange={setSpeciesQuery} matchCount={filterSpecies(SPECIES_BY_NAME, speciesQuery).length} />
                     <label className="block text-sm font-medium text-slate-700">
                       正しい魚
                       <select value={editingSpecies} onChange={(event) => setEditingSpecies(event.target.value)} data-testid="species-select"
@@ -260,13 +266,12 @@ export default function FishCollectionPage() {
                         )}
                       </select>
                     </label>
-                    <SpeciesFilterInput value={speciesQuery} onChange={setSpeciesQuery} matchCount={filterSpecies(SPECIES_BY_NAME, speciesQuery).length} />
                     <p className="text-xs text-slate-500">写真・水槽での姿・育てた成長は、そのまま残ります。</p>
                     <div className="grid grid-cols-2 gap-2">
                       <button type="button" onClick={() => { setEditingSpecies(null); setSpeciesQuery('') }}
                         className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">やめる</button>
                       <button type="button" onClick={() => void changeSpecies(selected, editingSpecies)} data-testid="species-save"
-                        disabled={editingSpecies === (selected.speciesId === null ? '' : String(selected.speciesId))}
+                        disabled={savingSpecies || editingSpecies === (selected.speciesId === null ? '' : String(selected.speciesId))}
                         className="rounded-xl bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60">この魚にする</button>
                     </div>
                   </div>

@@ -8,7 +8,7 @@ import { SPECIES } from '../fish/classify'
 const photo = (bytes = 100) => new Blob([new Uint8Array(bytes).fill(1)], { type: 'image/jpeg' })
 
 describe('魚の種類の修正と名前での絞り込み', () => {
-  it('種類を直しても、写真・切り抜き・育てた成長は残り、自分で選んだ記録になる', async () => {
+  it('種類を直しても、写真・切り抜き・育てた成長は残り、自分で選んだ記録になる（元の判定の確率は 0）', async () => {
     const store = new CollectionStore(new IDBFactory())
     try {
       const sprite = new Blob([new Uint8Array([9, 9])], { type: 'image/png' })
@@ -16,7 +16,7 @@ describe('魚の種類の修正と名前での絞り込み', () => {
       await store.addFed(added.id, 7)
       await store.setSpecies(added.id, 3)
       const [entry] = await store.list()
-      expect(entry).toMatchObject({ id: added.id, speciesId: 3, source: 'manual', fed: 7, topProbability: 0.4 })
+      expect(entry).toMatchObject({ id: added.id, speciesId: 3, source: 'manual', fed: 7, topProbability: 0 })
       expect(entry.photo.size).toBe(30)
       expect(entry.sprite?.size).toBe(2)
       await store.setSpecies(added.id, null)
