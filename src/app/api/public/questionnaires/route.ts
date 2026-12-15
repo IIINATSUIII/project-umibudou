@@ -1,3 +1,4 @@
+import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
@@ -42,7 +43,6 @@ import {
   SUBMISSION_IDS_HEADER,
 } from '@/lib/questionnaireCompletedSubmission'
 import { deleteQuestionnaireDraft, isSheetsDraftStore } from '@/lib/questionnaireDraftStore'
-import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 
 export const runtime = 'nodejs'
 

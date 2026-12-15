@@ -1,3 +1,4 @@
+import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 /**
  * 公開問診票のサーバー側一時保存・復元・破棄API（Issue #163）。
  *
@@ -26,7 +27,6 @@ import {
 import { StoreBusyError } from '@/lib/storeLock'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
-import { loadQuestionnaireAccessScope } from '@/lib/publicAccessScope'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

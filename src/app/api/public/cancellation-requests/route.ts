@@ -1,3 +1,4 @@
+import { loadReservationById } from '@/lib/publicAccessScope'
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
@@ -12,7 +13,6 @@ import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError } from '@/lib/storeLock'
 import type { Reservation } from '@/types'
-import { loadReservationById } from '@/lib/publicAccessScope'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

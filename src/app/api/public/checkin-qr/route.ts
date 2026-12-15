@@ -1,9 +1,9 @@
+import { loadQuestionnaireAccessScope, loadQuestionnairesForReservation, loadReservationById } from '@/lib/publicAccessScope'
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { isConfirmedReservationStatus } from '@/lib/reservationStatus'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
-import { loadQuestionnaireAccessScope, loadQuestionnairesForReservation, loadReservationById } from '@/lib/publicAccessScope'
 
 function matchesToken(provided: string, expected: string): boolean {
   const providedBytes = Buffer.from(provided)
