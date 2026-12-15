@@ -3,7 +3,7 @@
  * うまく切り抜けなかった写真は null を返す（その場合、水槽では、写真を泡に包んで泳がせる）。
  * 写真は外部へ送らない。
  */
-import { classifyPhoto, loadOrt, type OrtSession } from './browserClassifier'
+import { classifyPhoto, loadOrt, MODEL_LOAD_TIMEOUT_MS, withTimeout, type OrtSession } from './browserClassifier'
 import { MODEL_SPECIES } from './classify'
 import {
   CUTOUT_INPUT_SIZE,
@@ -19,6 +19,7 @@ import {
   type Box,
   type CutoutVerdict,
 } from './cutout'
+import { decodePhoto } from './decodePhoto'
 
 /** U²-Netp（u2netp-v1.onnx）の入力名と、いちばん仕上がった出力の名前。モデルを差し替えるときは、確かめ直すこと */
 const INPUT_NAME = 'input.1'
@@ -29,10 +30,11 @@ const STD = [0.229, 0.224, 0.225] as const
 let sessionLoading: Promise<OrtSession> | null = null
 
 function loadCutoutModel(): Promise<OrtSession> {
-  sessionLoading ??= (async () => {
+  // 通信が止まっても「魚を切り抜いています…」のまま戻らないよう、時間切れにする（切り抜けなかった扱いで泡になる）
+  sessionLoading ??= withTimeout((async () => {
     const ort = await loadOrt()
     return ort.InferenceSession.create(CUTOUT_MODEL_URL, { executionProviders: ['wasm'] })
-  })().catch((error) => {
+  })(), MODEL_LOAD_TIMEOUT_MS).catch((error) => {
     sessionLoading = null
     throw error
   })
@@ -71,7 +73,7 @@ async function saliencyMap(bitmap: ImageBitmap, region: Box): Promise<Float32Arr
 export async function cutOutFish(photo: Blob): Promise<Blob | null> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(photo, { imageOrientation: 'from-image' })
+    bitmap = await decodePhoto(photo)
   } catch {
     return null
   }

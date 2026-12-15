@@ -16,6 +16,7 @@ import {
   type FishFocus,
   type FishResult,
 } from './classify'
+import { decodePhoto } from './decodePhoto'
 
 const ORT_SCRIPT = '/ort/ort.wasm.min.js'
 const ORT_BASE = '/ort/'
@@ -58,16 +59,38 @@ export function loadOrt(): Promise<OrtGlobal> {
   return ortLoading
 }
 
+/**
+ * モデルの読み込みを待つ上限。電波の弱い海辺などで通信が止まると、以前は「判定の準備をしています」のまま
+ * 戻らず、再試行ボタンも出なかった。時間切れにすると、画面は「判定の準備に失敗しました」と再試行ボタンを出す。
+ */
+export const MODEL_LOAD_TIMEOUT_MS = 90_000
+
+export class ModelLoadTimeoutError extends Error {
+  constructor() {
+    super('判定の準備に時間がかかりすぎました。通信状態を確認して、もう一度お試しください。')
+    this.name = 'ModelLoadTimeoutError'
+  }
+}
+
+/** work が timeoutMs までに終わらなければ ModelLoadTimeoutError にする（work 自体は止めない） */
+export function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ModelLoadTimeoutError()), timeoutMs)
+  })
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
+}
+
 /** モデルを読み込む（初回だけ時間がかかる。2回目以降は、同じものを使い回す）。 */
-export function loadModel(): Promise<OrtSession> {
-  sessionLoading ??= (async () => {
+export function loadModel(timeoutMs = MODEL_LOAD_TIMEOUT_MS): Promise<OrtSession> {
+  sessionLoading ??= withTimeout((async () => {
     const ort = await loadOrt()
     // 絶対パスで指定する（相対パスだとモジュールとして読み込めない）
     ort.env.wasm.wasmPaths = new URL(ORT_BASE, window.location.href).href
     // 特別な設定（クロスオリジン分離）なしで動くよう、1スレッドにする
     ort.env.wasm.numThreads = 1
     return ort.InferenceSession.create(MODEL_URL, { executionProviders: ['wasm'] })
-  })().catch((error) => {
+  })(), timeoutMs).catch((error) => {
     sessionLoading = null
     throw error
   })
@@ -78,7 +101,7 @@ export function loadModel(): Promise<OrtSession> {
 async function photoToInput(file: Blob, focus?: FishFocus): Promise<Float32Array> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    bitmap = await decodePhoto(file)
   } catch {
     // ブラウザの英語のエラー文をそのまま見せない
     throw new Error('この写真は読み取れませんでした。別の写真でお試しください。')
