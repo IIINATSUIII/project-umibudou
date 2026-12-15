@@ -16,7 +16,10 @@ const source = () => ({
     cancellationRequestStatus: 'approved', cancellationRequestedAt: '2026-10-27T10:00:00.000Z',
     cancellationRequestNote: '体調不良', cancellationRequestResolvedAt: '2026-10-28T10:00:00.000Z',
   }],
-  questionnaires: [{ id: 'Q-1', reservationId: 'R-1', submittedAt: '2026-10-28T09:00:00.000Z' }],
+  questionnaires: [{
+    id: 'Q-1', reservationId: 'R-1', submittedAt: '2026-10-28T09:00:00.000Z',
+    guardianConsentStatus: '事前同意書受領済',
+  }],
   roster: [{
     id: 'N-1', diveDate: '2026-10-28', reservationId: 'R-1', questionnaireId: 'Q-1',
     customerId: 'C-1', age: 30, checkedInAt: '2026-10-28T09:30:00.000Z', checkInMethod: 'QR読取',
@@ -56,6 +59,9 @@ describe('legacy PostgreSQL import', () => {
       cancelled_at: '2026-10-28T10:00:00.000Z', cancellation_reason: '悪天候',
       cancellation_request_status: 'approved', cancellation_requested_at: '2026-10-27T10:00:00.000Z',
       cancellation_request_note: '体調不良', cancellation_request_resolved_at: '2026-10-28T10:00:00.000Z',
+    })
+    expect(rows.questionnaires[0]).toMatchObject({
+      guardian_consent_status: '事前同意書受領済',
     })
     expect(rows.roster[0]).toMatchObject({
       reservation_id: 'R-1', questionnaire_id: 'Q-1', checked_in_at: '2026-10-28T09:30:00.000Z',

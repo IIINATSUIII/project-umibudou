@@ -123,6 +123,7 @@ export const HEADERS = {
     'replacementUsedByQuestionnaireId',
     'checkinHoldReason',
     'checkinHeldAt',
+    'guardianConsentStatus',
   ],
   CUSTOMERS: [
     'id',

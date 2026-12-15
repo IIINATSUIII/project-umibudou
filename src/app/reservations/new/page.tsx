@@ -11,6 +11,7 @@ import StaffReservationComplete, {
 import { useAuth } from '@/lib/authContext'
 import { ApiRequestError, createReservation } from '@/lib/api'
 import { COURSES, CONFIRMED_STATUS_ID, STAFF, STATUSES } from '@/lib/masters'
+import { MANUAL_CHANNEL_LABELS, MANUAL_CHANNEL_VALUES } from '@/lib/reservationValidation'
 import type { Reservation } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -257,7 +258,7 @@ function NewReservationContent() {
                     </div>
                     <div>
                       <label htmlFor="guestEmail" className="mb-1.5 block text-xs font-medium text-slate-700">
-                        メールアドレス（任意）
+                        メールアドレス <span className="text-red-500">*</span>
                       </label>
                       <Input
                         type="email"
@@ -266,6 +267,7 @@ function NewReservationContent() {
                         onChange={(e) => set('guestEmail', e.target.value)}
                         placeholder="guest@example.com"
                         maxLength={100}
+                        required
                         aria-invalid={Boolean(fieldErrors.guestEmail)}
                       />
                       {fieldErrors.guestEmail && <p className={fieldError}>{fieldErrors.guestEmail}</p>}
@@ -288,11 +290,11 @@ function NewReservationContent() {
                         onChange={(e) => set('channel', e.target.value as Reservation['channel'])}
                         className="w-full"
                       >
-                        <option value="hp">HP手動入力</option>
-                        <option value="email">メール</option>
-                        <option value="phone">電話</option>
-                        <option value="ota">OTA</option>
-                        <option value="sns">SNS</option>
+                        {MANUAL_CHANNEL_VALUES.map((value) => (
+                          <option key={value} value={value}>
+                            {MANUAL_CHANNEL_LABELS[value]}
+                          </option>
+                        ))}
                       </Select>
                       {fieldErrors.channel && <p className={fieldError}>{fieldErrors.channel}</p>}
                     </div>

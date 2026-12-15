@@ -49,6 +49,7 @@ const ADDITIVE_HEADERS: Partial<Record<StoreKind, readonly string[]>> = {
   QUESTIONNAIRES: [
     'participantStatus', 'participantStatusUpdatedAt', 'participantStatusNote',
     ...REPLACEMENT_HEADERS, 'checkinHoldReason', 'checkinHeldAt',
+    'guardianConsentStatus',
   ],
   CUSTOMERS: ['privacyRequestLogs'],
 }
