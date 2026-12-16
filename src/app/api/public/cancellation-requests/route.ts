@@ -1,3 +1,4 @@
+import { loadReservationById } from '@/lib/publicAccessScope'
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
@@ -32,7 +33,8 @@ function matchesToken(provided: string, expected: string): boolean {
 
 /** 予約番号と確認コードが両方一致し、確認コードが有効な予約だけを返す。 */
 async function findVerifiedReservation(reservationId: string, reservationToken: string): Promise<Reservation | undefined> {
-  const reservation = (await store.getReservations()).find((item) => item.id === reservationId)
+  // 予約番号の1件だけを読む（全予約を読まない）
+  const reservation = await loadReservationById(reservationId)
   const expected = reservation?.questionnaireToken
   if (!reservation || !expected || !matchesToken(reservationToken, expected)) return undefined
   const expiry = reservation.questionnaireTokenExpiresAt ? Date.parse(reservation.questionnaireTokenExpiresAt) : Number.NaN

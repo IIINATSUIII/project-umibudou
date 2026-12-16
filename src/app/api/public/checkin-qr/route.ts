@@ -1,3 +1,4 @@
+import { loadQuestionnaireAccessScope, loadQuestionnairesForReservation, loadReservationById } from '@/lib/publicAccessScope'
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
@@ -32,7 +33,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '予約情報をご確認ください。' }, { status: 400 })
     }
 
-    const reservations = await store.getReservations()
+    // 予約番号があればその1件、なければ確認コードに対応する予約だけを読む（全予約を読まない）
+    const reservations = reservationId
+      ? [await loadReservationById(reservationId)].filter((item): item is NonNullable<typeof item> => Boolean(item))
+      : (await loadQuestionnaireAccessScope(reservationToken)).reservations
     const reservation = reservations.find((item) =>
       isConfirmedReservationStatus(item.status) &&
       (reservationId
@@ -50,7 +54,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '予約確認コードの有効期限が切れています。ショップへお問い合わせください。' }, { status: 410 })
     }
 
-    const questionnaires = (await store.getQuestionnaires())
+    const questionnaires = (await loadQuestionnairesForReservation(reservation.id))
       .filter((item) => item.reservationId === reservation.id &&
         item.submissionState !== 'pending' && isActiveParticipantQuestionnaire(item))
     const participants = questionnaires.map((item) => {

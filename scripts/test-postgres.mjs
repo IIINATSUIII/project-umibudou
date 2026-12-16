@@ -47,7 +47,8 @@ try {
   assertDisposableDatabase(url)
   const env = { ...process.env, TEST_DATABASE_URL: url, DATABASE_URL: url }
   process.exitCode = run(['scripts/db-migrate.mjs'], env)
-    || run(['node_modules/vitest/vitest.mjs', 'run', '.integration.test'], env)
+    // 統合テストは同じDBを空にしてから使うため、ファイルを並べて実行しない
+    || run(['node_modules/vitest/vitest.mjs', 'run', '.integration.test', '--no-file-parallelism'], env)
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exitCode = 1

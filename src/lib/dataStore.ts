@@ -108,6 +108,14 @@ export interface DataStore {
   updateReservation(id: string, data: ReservationInput): Promise<void>
   updateReservation(id: string, data: ReservationInput, expectedUpdatedAt?: string): Promise<void>
   getQuestionnaires(): Promise<QuestionnaireData[]>
+  /** 予約1件を読む（PostgreSQL。未実装のストアは getReservations から探す） */
+  getReservationById?(id: string): Promise<Reservation | undefined>
+  /** 問診URLのトークン（共有・交代用）に対応する予約と、その予約の問診だけを読む（PostgreSQL） */
+  getQuestionnaireAccessScope?(token: string): Promise<{ reservations: Reservation[]; questionnaires: QuestionnaireData[] }>
+  /** 予約の問診だけを読む（PostgreSQL） */
+  getQuestionnairesByReservationId?(reservationId: string): Promise<QuestionnaireData[]>
+  /** 送信IDの問診を読む（PostgreSQL） */
+  getQuestionnaireBySubmissionId?(submissionId: string): Promise<QuestionnaireData | undefined>
   addQuestionnaire(data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData>
   /** Sheets・JSON の交代票と元の交代枠を同じ書き込みで保存する。 */
   addReplacementQuestionnaire?(sourceId: string, data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData>

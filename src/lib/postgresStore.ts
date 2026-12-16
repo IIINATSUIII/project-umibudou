@@ -1114,6 +1114,40 @@ export async function getQuestionnaires(): Promise<QuestionnaireData[]> {
   return result.rows.map(mapQuestionnaire)
 }
 
+export async function getReservationById(id: string): Promise<Reservation | undefined> {
+  const result = await query('SELECT * FROM reservations WHERE id = $1', [id])
+  return result.rows[0] ? mapReservation(result.rows[0]) : undefined
+}
+
+export async function getQuestionnairesByReservationId(reservationId: string): Promise<QuestionnaireData[]> {
+  const result = await query('SELECT * FROM questionnaires WHERE reservation_id = $1 ORDER BY submitted_at, id', [reservationId])
+  return result.rows.map(mapQuestionnaire)
+}
+
+export async function getQuestionnaireBySubmissionId(submissionId: string): Promise<QuestionnaireData | undefined> {
+  const result = await query('SELECT * FROM questionnaires WHERE submission_id = $1', [submissionId])
+  return result.rows[0] ? mapQuestionnaire(result.rows[0]) : undefined
+}
+
+/** 公開API用：トークンに対応する予約1件と、その予約の問診だけを読む（全件を読まない） */
+export async function getQuestionnaireAccessScope(token: string): Promise<{ reservations: Reservation[]; questionnaires: QuestionnaireData[] }> {
+  const shared = await query('SELECT * FROM reservations WHERE questionnaire_token = $1', [token])
+  let reservationId: string | undefined = shared.rows[0]?.id as string | undefined
+  if (!reservationId) {
+    const replacement = await query(
+      "SELECT reservation_id FROM questionnaires WHERE replacement_token = $1 AND replacement_token <> '' AND participant_status = 'replaced' LIMIT 1",
+      [token],
+    )
+    reservationId = replacement.rows[0]?.reservation_id as string | undefined
+  }
+  if (!reservationId) return { reservations: [], questionnaires: [] }
+  const reservation = shared.rows[0] ? mapReservation(shared.rows[0]) : await getReservationById(reservationId)
+  return {
+    reservations: reservation ? [reservation] : [],
+    questionnaires: await getQuestionnairesByReservationId(reservationId),
+  }
+}
+
 export async function addQuestionnaire(data: Omit<QuestionnaireData, 'id'>): Promise<QuestionnaireData> {
   return withTransaction(async (client) => {
     await client.query('SELECT id FROM reservations WHERE id = $1 FOR UPDATE', [data.reservationId])
