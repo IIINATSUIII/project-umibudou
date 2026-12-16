@@ -270,3 +270,163 @@ describe('CollectionStore(端末の中への保存)', () => {
     expect(ids.size).toBe(3)
   })
 })
+
+describe('CollectionStore(並行操作と接続の扱い)', () => {
+  const input = () => ({ speciesId: 2, source: 'ai' as const, topProbability: 0.8, photo: photo(10) })
+
+  it('上限の1つ手前で、2つのタブから同時に追加しても、上限を超えない', async () => {
+    const factory = new IDBFactory()
+    const first = new CollectionStore(factory)
+    const second = new CollectionStore(factory)
+    try {
+      for (let i = 0; i < MAX_ENTRIES - 1; i++) await first.add(input())
+      const results = await Promise.allSettled([first.add(input()), second.add(input())])
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+      expect(await first.count()).toBe(MAX_ENTRIES)
+    } finally {
+      await first.close()
+      await second.close()
+    }
+  }, 60000)
+
+  it('別のタブが新しい版で開こうとしたら接続を閉じ、版の更新を止めない', async () => {
+    const factory = new IDBFactory()
+    const store = new CollectionStore(factory)
+    try {
+      await store.add(input())
+      // 将来の版更新を模して、同じデータベースを新しい版で開く。こちらが接続を閉じないと blocked のまま進まない
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = factory.open('okidive-fish-collection', 2)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+        req.onblocked = () => reject(new Error('blocked'))
+      })
+      expect(upgraded.version).toBe(2)
+      upgraded.close()
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('一度開けなかった（ブロックされた）あとも、次の操作で開き直せる', async () => {
+    const factory = new IDBFactory()
+    const realOpen = factory.open.bind(factory)
+    let blockOnce = true
+    factory.open = ((name: string, version?: number) => {
+      const req = realOpen(name, version)
+      if (blockOnce) {
+        blockOnce = false
+        // 最初の1回だけ、ほかのタブにブロックされたことにする
+        queueMicrotask(() => req.onblocked?.(new Event('blocked') as IDBVersionChangeEvent))
+      }
+      return req
+    }) as typeof factory.open
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ほかのタブを閉じてください')
+      await store.add(input())
+      expect(await store.count()).toBe(1)
+    } finally {
+      await store.close()
+    }
+  })
+})
+
+describe('CollectionStore(接続まわりの後始末と分かりやすいエラー)', () => {
+  const input = () => ({ speciesId: 2, source: 'ai' as const, topProbability: 0.8, photo: photo(10) })
+
+  it('ほかのタブで新しい版に更新された後は、英語ではなく「読み込み直して」の案内にする', async () => {
+    const factory = new IDBFactory()
+    const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = factory.open('okidive-fish-collection', 2)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    upgraded.close()
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ページを読み込み直してください')
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('保存先を開くときに同期エラーが出ても、次の操作で開き直せる', async () => {
+    const factory = new IDBFactory()
+    vi.spyOn(factory, 'open').mockImplementationOnce(() => {
+      throw new DOMException('Storage temporarily unavailable', 'SecurityError')
+    })
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toMatchObject({ name: 'SecurityError' })
+      const saved = await store.add(input())
+      expect(await store.list()).toMatchObject([{ id: saved.id }])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('開いている途中に閉じても読み込みと終了が決着し、次の保存ができる', async () => {
+    const store = new CollectionStore(new IDBFactory())
+    const reading = store.list()
+    const closing = store.close()
+    try {
+      await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(closing).resolves.toBeUndefined()
+      const saved = await store.add(input())
+      expect(await store.list()).toMatchObject([{ id: saved.id }])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('接続が外から閉じられた後の並行操作が、一つの再接続で完了する', async () => {
+    const factory = new IDBFactory()
+    const open = vi.spyOn(factory, 'open')
+    const store = new CollectionStore(factory)
+    try {
+      await store.add(input())
+      const opened = await (store as unknown as { db: Promise<IDBDatabase> }).db
+      opened.close()
+      await Promise.all([store.add(input()), store.add(input())])
+      expect(await store.count()).toBe(3)
+      expect(open).toHaveBeenCalledTimes(2)
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('blocked で諦めた後に開けた接続は、開きっぱなしにせず閉じる', async () => {
+    const factory = new IDBFactory()
+    const realOpen = factory.open.bind(factory)
+    const opened: IDBDatabase[] = []
+    let blockOnce = true
+    factory.open = ((name: string, version?: number) => {
+      const req = realOpen(name, version)
+      const block = blockOnce
+      blockOnce = false
+      const originalSuccess = () => opened.push(req.result)
+      req.addEventListener('success', originalSuccess)
+      if (block) queueMicrotask(() => req.onblocked?.(new Event('blocked') as IDBVersionChangeEvent))
+      return req
+    }) as typeof factory.open
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toThrow('ほかのタブを閉じてください')
+      await store.add(input())
+      // 最初の（諦めた）接続は閉じられているので、新しい版で開いても blocked にならない
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await store.close()
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = realOpen('okidive-fish-collection', 2)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+        req.onblocked = () => reject(new Error('blocked by a leaked connection'))
+      })
+      upgraded.close()
+      expect(opened.length).toBe(2)
+    } finally {
+      await store.close()
+    }
+  })
+})

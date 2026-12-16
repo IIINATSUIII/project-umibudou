@@ -31,6 +31,7 @@ export default function FishGuidePage() {
   const [lastFocus, setLastFocus] = useState<FishFocus | undefined>()
   // コレクション（その端末のブラウザの中だけに保存）
   const store = useRef<CollectionStore | null>(null)
+  const savingCollection = useRef(false)
   const [pickedSpecies, setPickedSpecies] = useState<string>('') // '' = 判定の1位 / 'none' = わからない / 数字 = 選び直した魚
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [saveMessage, setSaveMessage] = useState('')
@@ -51,10 +52,15 @@ export default function FishGuidePage() {
   useEffect(() => {
     if (!isCollectionSupported()) return
     setCanCollect(true)
-    collection().list().then((entries) => setFoundCount(countFound(entries))).catch(() => setFoundCount(null))
+    const database = collection()
+    database.list().then((entries) => {
+      if (store.current === database) setFoundCount(countFound(entries))
+    }).catch(() => {
+      if (store.current === database) setFoundCount(null)
+    })
     return () => {
-      void store.current?.close()
       store.current = null
+      void database.close()
     }
   }, [])
 
@@ -156,35 +162,51 @@ export default function FishGuidePage() {
   // 「コレクションに追加」: 写真を縮小して、水槽で泳ぐ姿を選ぶ確認画面を開く（保存は、選んだあと）
   async function startAdding() {
     if (!image || choosingOrSaving || judging) return
+    const request = judgmentRequest.current
     setSaveState('saving')
     setSaveMessage('')
     try {
-      setChoosing(await downscalePhoto(image))
+      const photo = await downscalePhoto(image)
+      if (request === judgmentRequest.current) setChoosing(photo)
     } catch (cause) {
-      setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      if (request === judgmentRequest.current) {
+        setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      }
     } finally {
-      setSaveState('idle')
+      if (request === judgmentRequest.current) setSaveState('idle')
     }
   }
 
   // 確認画面で姿を選んだら保存する（sprite が null なら、泡に包んで泳ぐ）
   async function addToCollection(sprite: Blob | null) {
-    if (!choosing) return
+    if (!choosing || savingCollection.current) return
+    const database = collection()
+    savingCollection.current = true
+    setSaveMessage('')
     try {
-      await collection().add({
+      await database.add({
         speciesId: speciesIdToAdd,
         source: pickedSpecies === '' ? 'ai' : 'manual',
         topProbability: topCandidate?.probability ?? 0,
         photo: choosing,
         sprite,
       })
+      if (store.current !== database) return
       void requestPersistentStorage()
       setSaveState('saved')
       setSaveMessage(sprite ? 'コレクションに追加しました。水槽で、この姿で泳ぎます。' : 'コレクションに追加しました。水槽では、泡に包まれて泳ぎます。')
       setChoosing(null)
-      void collection().list().then((entries) => setFoundCount(countFound(entries))).catch(() => setFoundCount(null))
+      void database.list().then((entries) => {
+        if (store.current === database) setFoundCount(countFound(entries))
+      }).catch(() => {
+        if (store.current === database) setFoundCount(null)
+      })
     } catch (cause) {
-      setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      if (store.current === database) {
+        setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      }
+    } finally {
+      savingCollection.current = false
     }
   }
 
