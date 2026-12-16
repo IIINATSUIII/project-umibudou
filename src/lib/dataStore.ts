@@ -85,6 +85,7 @@ export type CheckinQrDecision = (
 ) => CheckinQrResult
 
 export type RosterWriteOptions = { requireConfirmedReservation?: boolean }
+export type DeleteReservationResult = 'deleted' | 'not_found' | 'has_related_records'
 
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
@@ -107,6 +108,7 @@ export interface DataStore {
   addReservations?(data: ReservationInput[]): Promise<Reservation[]>
   updateReservation(id: string, data: ReservationInput): Promise<void>
   updateReservation(id: string, data: ReservationInput, expectedUpdatedAt?: string): Promise<void>
+  deleteReservation(id: string): Promise<DeleteReservationResult>
   getQuestionnaires(): Promise<QuestionnaireData[]>
   /** 予約1件を読む（PostgreSQL。未実装のストアは getReservations から探す） */
   getReservationById?(id: string): Promise<Reservation | undefined>

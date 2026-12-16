@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { hasPermission } from '@/lib/permissions'
 import { getAssignableStaffById, StaffAuthDatabaseError } from '@/lib/staffAccounts'
 import { store } from '@/lib/dataStore'
 import { importGoogleFormBookings } from '@/lib/googleFormImport'
@@ -385,5 +386,48 @@ export async function PATCH(req: NextRequest) {
       return staffJson({ error: '保存処理中です。時間をおいて再度お試しください。' }, { status: 503 })
     }
     return staffJson({ error: 'Failed to update reservation' }, { status: 500 })
+  }
+}
+
+/**
+ * DELETE /api/reservations — オーナー・店長のみ、問診票・名簿が未紐付けの予約を完全削除する。
+ */
+export async function DELETE(req: NextRequest) {
+  const auth = await requirePermission(req, 'staff.manage')
+  if (!auth.ok) return auth.response
+  if (!hasPermission(auth.session, 'reservations.write')) {
+    return staffJson({ error: '予約を削除する権限がありません' }, { status: 403 })
+  }
+
+  const body: unknown = await req.json().catch(() => null)
+  const id =
+    body && typeof body === 'object' && !Array.isArray(body) && typeof (body as { id?: unknown }).id === 'string'
+      ? (body as { id: string }).id.trim()
+      : ''
+  if (!id) {
+    return staffJson({ error: '予約IDが必要です' }, { status: 400 })
+  }
+
+  try {
+    const result = await store.deleteReservation(id)
+    if (result === 'not_found') {
+      return staffJson({ error: '予約が見つかりません' }, { status: 404 })
+    }
+    if (result === 'has_related_records') {
+      return staffJson(
+        { error: '問診票または名簿が紐付いているため削除できません。キャンセル処理を行ってください。' },
+        { status: 409 },
+      )
+    }
+    return staffJson({ ok: true })
+  } catch (err) {
+    console.error('[DELETE /api/reservations]', err instanceof Error ? err.message : 'unknown error')
+    if (err instanceof RateLimitedError) {
+      return staffJson({ error: MSG.RATE_LIMITED }, { status: 503 })
+    }
+    if (err instanceof StoreBusyError) {
+      return staffJson({ error: '保存処理中です。時間をおいて再度お試しください。' }, { status: 503 })
+    }
+    return staffJson({ error: '予約を削除できませんでした' }, { status: 500 })
   }
 }

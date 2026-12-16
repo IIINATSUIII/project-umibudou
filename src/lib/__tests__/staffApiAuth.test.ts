@@ -9,7 +9,7 @@ import { createSessionToken, SESSION_COOKIE } from '../session'
 const dependencies = vi.hoisted(() => ({
   store: {
     getCustomers: vi.fn(), searchCustomers: vi.fn(), addCustomer: vi.fn(), updateCustomer: vi.fn(),
-    getReservations: vi.fn(), updateReservation: vi.fn(), addReservation: vi.fn(),
+    getReservations: vi.fn(), updateReservation: vi.fn(), addReservation: vi.fn(), deleteReservation: vi.fn(),
     getQuestionnaires: vi.fn(), searchQuestionnaires: vi.fn(), getQuestionnaireById: vi.fn(),
     addQuestionnaire: vi.fn(), updateQuestionnaire: vi.fn(), getRoster: vi.fn(), addRoster: vi.fn(), updateRoster: vi.fn(),
   },
@@ -86,6 +86,7 @@ const actions = [
   { path: '/api/reservations', method: 'GET', handler: reservations.GET, status: 200 },
   { path: '/api/reservations', method: 'POST', handler: reservations.POST, body: {}, status: 400 },
   { path: '/api/reservations', method: 'PATCH', handler: reservations.PATCH, body: {}, status: 400 },
+  { path: '/api/reservations', method: 'DELETE', handler: reservations.DELETE, body: { id: 'R-test' }, status: 403 },
   { path: '/api/questionnaires', method: 'GET', handler: questionnaires.GET, status: 200 },
   { path: '/api/questionnaires', method: 'POST', handler: questionnaires.POST, body: null, status: 400 },
   { path: '/api/questionnaires', method: 'PATCH', handler: questionnaires.PATCH, body: {}, status: 400 },
@@ -131,6 +132,7 @@ beforeEach(() => {
     questionnaireToken: 'test-reservation-token-with-at-least-128-bits',
     questionnaireTokenExpiresAt: '2099-01-02T15:00:00.000Z', updatedAt: '2026-10-06T00:00:00.000Z',
   }])
+  dependencies.store.deleteReservation.mockResolvedValue('deleted')
   dependencies.lock.mockImplementation(async (work: () => Promise<unknown>) => work())
   dependencies.initializeSheets.mockResolvedValue({ migrated: true })
   dependencies.importBookings.mockResolvedValue({ errors: [] })

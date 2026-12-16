@@ -1109,6 +1109,37 @@ export async function updateReservation(
   })
 }
 
+/**
+ * 問診票・名簿が紐付いていない予約のみを物理削除する。
+ * 予約行を FOR UPDATE でロックした同一トランザクション内で関連レコードを確認する。
+ */
+export async function deleteReservation(
+  id: string,
+): Promise<'deleted' | 'not_found' | 'has_related_records'> {
+  return withTransaction(async (client) => {
+    const locked = await client.query<{ id: string }>(
+      'SELECT id FROM reservations WHERE id = $1 FOR UPDATE',
+      [id],
+    )
+    if (!locked.rows[0]) return 'not_found'
+
+    const [linkedQuestionnaire, linkedRoster] = await Promise.all([
+      client.query('SELECT 1 FROM questionnaires WHERE reservation_id = $1 LIMIT 1', [id]),
+      client.query('SELECT 1 FROM roster_entries WHERE reservation_id = $1 LIMIT 1', [id]),
+    ])
+    if (linkedQuestionnaire.rows.length > 0 || linkedRoster.rows.length > 0) {
+      return 'has_related_records'
+    }
+
+    await client.query('DELETE FROM customer_reservation_counts WHERE reservation_id = $1', [id])
+    await client.query('DELETE FROM reservation_emails WHERE reservation_id = $1', [id])
+    await client.query('DELETE FROM legacy_questionnaire_exclusions WHERE reservation_id = $1', [id])
+    await client.query('DELETE FROM questionnaire_drafts WHERE reservation_id = $1', [id])
+    await client.query('DELETE FROM reservations WHERE id = $1', [id])
+    return 'deleted'
+  })
+}
+
 export async function getQuestionnaires(): Promise<QuestionnaireData[]> {
   const result = await query('SELECT * FROM questionnaires ORDER BY submitted_at, id')
   return result.rows.map(mapQuestionnaire)

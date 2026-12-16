@@ -435,6 +435,93 @@ export async function updateReservation(id: string, data: ReservationInput): Pro
   })
 }
 
+export async function deleteReservation(
+  id: string,
+): Promise<'deleted' | 'not_found' | 'has_related_records'> {
+  return withStoreWriteLock(() => invalidatingReads(async () => {
+    const all = await getReservations()
+    if (!all.some((reservation) => reservation.id === id)) return 'not_found'
+
+    const [questionnaires, roster] = await Promise.all([getQuestionnaires(), getRoster()])
+    if (
+      questionnaires.some((item) => item.reservationId === id) ||
+      roster.some((item) => item.reservationId === id)
+    ) {
+      return 'has_related_records'
+    }
+
+    const sheets = getSheetsClient()
+    const meta = await withRetry(() =>
+      sheets.spreadsheets.get({
+        spreadsheetId: spreadsheetId(),
+        fields: 'sheets(properties(sheetId,title))',
+      }),
+    )
+    const sheetMap = new Map<string, number>()
+    for (const s of meta.data.sheets ?? []) {
+      const title = s.properties?.title
+      const sheetId = s.properties?.sheetId
+      if (typeof title === 'string' && typeof sheetId === 'number') {
+        sheetMap.set(title, sheetId)
+      }
+    }
+
+    const requests: { deleteDimension: { range: { sheetId: number; dimension: 'ROWS'; startIndex: number; endIndex: number } } }[] = []
+    const reservationSheetId = sheetMap.get(SHEET.RESERVATIONS)
+    if (reservationSheetId !== undefined) {
+      const table = await getSheetTable(SHEET.RESERVATIONS)
+      const idCol = table.headers.indexOf('id')
+      const rowIndex = idCol >= 0 ? table.rows.findIndex((row) => row[idCol] === id) : -1
+      if (rowIndex >= 0) {
+        requests.push({
+          deleteDimension: {
+            range: {
+              sheetId: reservationSheetId,
+              dimension: 'ROWS',
+              startIndex: rowIndex + 1,
+              endIndex: rowIndex + 2,
+            },
+          },
+        })
+      }
+    }
+
+    const emailSheetId = sheetMap.get(SHEET.RESERVATION_EMAILS)
+    if (emailSheetId !== undefined) {
+      const table = await getSheetTable(SHEET.RESERVATION_EMAILS)
+      const resCol = table.headers.indexOf('reservationId')
+      if (resCol >= 0) {
+        const matchingIndices: number[] = []
+        table.rows.forEach((row, idx) => {
+          if (row[resCol] === id) matchingIndices.push(idx)
+        })
+        for (const rowIndex of matchingIndices.reverse()) {
+          requests.push({
+            deleteDimension: {
+              range: {
+                sheetId: emailSheetId,
+                dimension: 'ROWS',
+                startIndex: rowIndex + 1,
+                endIndex: rowIndex + 2,
+              },
+            },
+          })
+        }
+      }
+    }
+
+    if (requests.length > 0) {
+      await withRetry(() =>
+        sheets.spreadsheets.batchUpdate({
+          spreadsheetId: spreadsheetId(),
+          requestBody: { requests },
+        }),
+      )
+    }
+    return 'deleted'
+  }))
+}
+
 // ─── 問診票 ───────────────────────────────────────────────────
 
 export async function getQuestionnaires(): Promise<QuestionnaireData[]> {
