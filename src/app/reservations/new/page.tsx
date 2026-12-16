@@ -120,8 +120,10 @@ function NewReservationContent() {
         courseName,
         guestName: form.guestName.trim(),
         guestCount: form.guestCount,
+        guestEmail: form.guestEmail.trim() || undefined,
         questionnaireToken: result.questionnaireToken,
         questionnaireTokenExpiresAt: result.questionnaireTokenExpiresAt,
+        questionnaireEmail: result.questionnaireEmail,
       })
       window.scrollTo(0, 0)
     } catch (err) {

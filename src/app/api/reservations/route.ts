@@ -32,9 +32,11 @@ import {
   getQuestionnaireExpiry,
   isQuestionnaireUrlValid,
 } from '@/lib/questionnaireToken'
+import { resolveEmailBaseUrl, sendQuestionnaireUrlEmail } from '@/lib/questionnaireEmail'
+import { timeSlotLabel } from '@/lib/reservationEmail'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
-import type { ReservationInput, ReservationTimeSlot } from '@/types'
+import type { Reservation, ReservationInput, ReservationTimeSlot } from '@/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,6 +66,35 @@ export async function GET(req: NextRequest) {
 }
 
 /** POST /api/reservations — staff reservation creation */
+async function maybeSendQuestionnaireUrlEmail(
+  reservation: Reservation,
+  requestOrigin: string,
+): Promise<{ questionnaireEmail?: { sent: boolean; reason?: 'not_configured' | 'send_failed' } }> {
+  const recipientEmail = reservation.guestEmail?.trim() ?? ''
+  if (!recipientEmail || !isQuestionnaireUrlValid(reservation) || !reservation.questionnaireToken) {
+    return {}
+  }
+  const baseUrl = resolveEmailBaseUrl(requestOrigin)
+  if (!baseUrl) {
+    return { questionnaireEmail: { sent: false, reason: 'send_failed' } }
+  }
+  const questionnaireUrl = `${baseUrl}/questionnaire/${encodeURIComponent(reservation.questionnaireToken)}`
+  const result = await sendQuestionnaireUrlEmail({
+    to: recipientEmail,
+    guestName: reservation.guestName,
+    reservationId: reservation.id,
+    diveDate: reservation.diveDate,
+    timeSlotLabel: timeSlotLabel(reservation.timeSlot ?? 'unspecified'),
+    courseName: reservation.courseName,
+    questionnaireUrl,
+  })
+  return {
+    questionnaireEmail: result.sent
+      ? { sent: true }
+      : { sent: false, reason: result.reason },
+  }
+}
+
 export async function POST(req: NextRequest) {
   const auth = await requirePermission(req, 'reservations.write')
   if (!auth.ok) return auth.response
@@ -104,10 +135,12 @@ export async function POST(req: NextRequest) {
             questionnaireTokenExpiresAt: reservation.questionnaireTokenExpiresAt,
           }
         : {}
+      const emailFields = await maybeSendQuestionnaireUrlEmail(reservation, req.nextUrl.origin)
       return staffJson({
         ok: true,
         id: reservation.id,
         ...questionnaireFields,
+        ...emailFields,
       })
     }
 
@@ -189,10 +222,12 @@ export async function POST(req: NextRequest) {
           questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
         }
       : {}
+    const emailFields = await maybeSendQuestionnaireUrlEmail(saved, req.nextUrl.origin)
     return staffJson({
       ok: true,
       id: saved.id,
       ...questionnaireFields,
+      ...emailFields,
     })
   } catch (err) {
     if (err instanceof ReservationValidationError) {

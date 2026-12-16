@@ -53,6 +53,7 @@ import * as visitReview from '@/app/api/customers/visit-review/route'
 import * as roster from '@/app/api/roster/route'
 import * as setup from '@/app/api/setup/route'
 import * as urls from '@/app/api/reservations/questionnaire-url/route'
+import * as reservationQuestionnaireEmail from '@/app/api/reservations/questionnaire-email/route'
 import * as reservations from '@/app/api/reservations/route'
 import * as reservationImport from '@/app/api/reservations/import/route'
 import * as reservationEmailRetry from '@/app/api/reservations/email-retry/route'
@@ -78,6 +79,7 @@ const actions = [
   { path: '/api/setup', method: 'POST', handler: setup.POST, body: {}, status: 200 },
   { path: '/api/reservations/questionnaire-url', method: 'POST', handler: urls.POST, body: { id: 'R-test' }, status: 200 },
   { path: '/api/reservations/questionnaire-url', method: 'DELETE', handler: urls.DELETE, body: { id: 'R-test' }, status: 200 },
+  { path: '/api/reservations/questionnaire-email', method: 'POST', handler: reservationQuestionnaireEmail.POST, body: { id: 'R-test' }, status: 400 },
   { path: '/api/reservations/import', method: 'POST', handler: reservationImport.POST, body: {}, status: 400 },
   { path: '/api/reservations/email-retry', method: 'POST', handler: reservationEmailRetry.POST, body: {}, status: 400 },
   { path: '/api/reservations/staff', method: 'GET', handler: reservationStaff.GET, status: 200 },
@@ -240,6 +242,8 @@ it('classifies every exported API operation so a newly added route cannot silent
     'POST /api/public/bookings', 'GET /api/public/questionnaires', 'POST /api/public/questionnaires',
     // 公開問診の一時保存・復元・破棄（Issue #163）。予約の問診トークンと本人保持の再開コードの両方を照合する。
     'POST /api/public/questionnaires/draft',
+    // 公開問診の完了控えメール送信。予約トークン（または交代トークン）と受付QRトークンの両方を照合し、保存済みメールのみへ送信する。
+    'POST /api/public/questionnaires/receipt-email',
     'POST /api/public/checkin-qr',
     // お客様のキャンセル申請。予約番号と推測困難な確認コードの両方で本人確認し、申請だけではキャンセルを成立させない。
     'POST /api/public/cancellation-requests',
