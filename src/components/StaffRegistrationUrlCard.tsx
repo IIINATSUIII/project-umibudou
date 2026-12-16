@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { staffRegistrationUrl } from '@/lib/staffLoginDestination'
 
 type Props = {
@@ -12,6 +12,15 @@ export default function StaffRegistrationUrlCard({ origin }: Props) {
   const [resolvedOrigin, setResolvedOrigin] = useState(origin ?? '')
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (origin !== undefined) {
@@ -34,7 +43,13 @@ export default function StaffRegistrationUrlCard({ origin }: Props) {
         throw new Error('clipboard unavailable')
       }
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 2500)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        copyTimerRef.current = null
+      }, 2500)
     } catch {
       setCopied(false)
       setCopyError('自動コピーできませんでした。URL欄を選択してコピーしてください。')
