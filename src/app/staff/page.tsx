@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import Navigation from '@/components/Navigation'
+import AppShell from '@/components/AppShell'
 import RoleManager from '@/components/RoleManager'
 import StaffRegistrationUrlCard from '@/components/StaffRegistrationUrlCard'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
@@ -163,9 +163,11 @@ export default function StaffPage() {
 
   if (user === undefined || !user || !canAccessPage) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-gray-400">
-        読み込み中…
-      </div>
+      <AppShell title="スタッフ・役職管理">
+        <div className="flex min-h-[40vh] items-center justify-center text-sm text-muted-foreground">
+          読み込み中…
+        </div>
+      </AppShell>
     )
   }
 
@@ -173,55 +175,50 @@ export default function StaffPage() {
   const registered = staff.filter((member) => !isPendingApproval(member))
 
   return (
-    <div className="min-h-screen bg-background">
-      <Navigation />
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 pb-24">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">スタッフ・役職管理</h1>
-            <p className="mt-0.5 text-xs text-slate-500">
-              アカウント承認、役職の割り当て、カスタム役職と権限の設定を行えます。
-            </p>
-          </div>
-
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-            {canManageStaff && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('staff')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                  activeTab === 'staff'
-                    ? 'bg-ocean-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <span>👤 スタッフ管理</span>
-                {pending.length > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
-                      activeTab === 'staff'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {pending.length}
-                  </span>
-                )}
-              </button>
-            )}
+    <AppShell
+      title="スタッフ・役職管理"
+      subtitle="アカウント承認、役職の割り当て、カスタム役職と権限の設定を行えます。"
+      actions={
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+          {canManageStaff && (
             <button
               type="button"
-              onClick={() => setActiveTab('roles')}
+              onClick={() => setActiveTab('staff')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                activeTab === 'roles'
+                activeTab === 'staff'
                   ? 'bg-ocean-600 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <span>🛡 役職・権限設定</span>
+              <span>👤 スタッフ管理</span>
+              {pending.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+                    activeTab === 'staff'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {pending.length}
+                </span>
+              )}
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('roles')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              activeTab === 'roles'
+                ? 'bg-ocean-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <span>🛡 役職・権限設定</span>
+          </button>
         </div>
+      }
+    >
+      <div className="space-y-6">
 
         {activeTab === 'staff' && canManageStaff && (
           <div className="space-y-6">
@@ -390,7 +387,7 @@ export default function StaffPage() {
             }}
           />
         )}
-      </main>
-    </div>
+      </div>
+    </AppShell>
   )
 }
