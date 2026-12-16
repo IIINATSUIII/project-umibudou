@@ -15,6 +15,7 @@
 
 import { RateLimitedError } from './withRetry'
 import { withStoreWriteLock } from './storeLock'
+import { isSheetsFullyConfigured } from './dataStoreSelection'
 
 /** 一覧の鮮度：この時間内の再読取はキャッシュを返す */
 export const READ_CACHE_TTL_MS = 5_000
@@ -27,11 +28,7 @@ const SHARED_READ_WINDOW_MS = 60_000
 
 export async function reserveSharedSheetsReadSlot(now: () => number = Date.now): Promise<void> {
   const configuredStore = process.env.DATA_STORE
-  const sheetsConfigured = configuredStore === 'sheets' || (!configuredStore && Boolean(
-    process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
-    process.env.GOOGLE_PRIVATE_KEY &&
-    process.env.GOOGLE_SPREADSHEET_ID,
-  ))
+  const sheetsConfigured = configuredStore === 'sheets' || (!configuredStore && isSheetsFullyConfigured())
   if (!sheetsConfigured) return
 
   const project = process.env.GOOGLE_DATASTORE_LOCK_PROJECT_ID

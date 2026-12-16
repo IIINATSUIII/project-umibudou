@@ -14,6 +14,7 @@ import path from 'node:path'
 import { query, withTransaction } from './db'
 import { withStoreWriteLock } from './storeLock'
 import { getQuestionnaireExpiry } from './questionnaireToken'
+import { assertLocalJsonStoreAllowed, isSheetsFullyConfigured } from './dataStoreSelection'
 
 export const QUESTIONNAIRE_DRAFT_STEPS = [
   'basic',
@@ -140,6 +141,7 @@ export interface RestoredDraftResult {
 }
 
 function draftFilePath(): string {
+  assertLocalJsonStoreAllowed()
   return path.join(
     process.env.LOCAL_DATA_DIR || path.join(process.cwd(), 'data'),
     'questionnaire-drafts.json',
@@ -158,12 +160,7 @@ function isPostgresDraftStore(): boolean {
 export function isSheetsDraftStore(): boolean {
   return (
     process.env.DATA_STORE === 'sheets' ||
-    (!process.env.DATA_STORE &&
-      Boolean(
-        process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
-          process.env.GOOGLE_PRIVATE_KEY &&
-          process.env.GOOGLE_SPREADSHEET_ID,
-      ))
+    (!process.env.DATA_STORE && isSheetsFullyConfigured())
   )
 }
 

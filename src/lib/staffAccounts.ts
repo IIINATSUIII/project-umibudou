@@ -233,6 +233,9 @@ function mapLocalStaffUser(row: LocalStaffUser): StaffUser {
 }
 
 export async function getLocalStaffUserByEmail(email: string): Promise<{ user: StaffUser; passwordHash: string } | null> {
+  // 本番では、ローカルのファイル（data/staff-users.json）のアカウントを使わない。
+  // サーバーレス環境ではインスタンスごとに別のファイルになり、登録・承認の結果が黙って失われるため（Issue #209）
+  if (!canUseLocalStaffAuth()) return null
   const row = (await readLocalStaffUsers()).find((item) => item.email.trim().toLowerCase() === normalizeStaffEmail(email))
   return row ? { user: mapLocalStaffUser(row), passwordHash: row.passwordHash } : null
 }

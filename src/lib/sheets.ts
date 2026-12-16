@@ -26,6 +26,7 @@ import {
   createReservationQuestionnaireToken,
   questionnaireTokenExpiryForDiveDate,
 } from './reservationQuestionnaireToken'
+import { isSheetsFullyConfigured } from './dataStoreSelection'
 export const HEADERS = {
   ...STORE_HEADERS,
   RESERVATIONS: [...STORE_HEADERS.RESERVATIONS, 'questionnaireIds'],
@@ -288,11 +289,7 @@ async function updateRowById(
 export type SheetsProjectionEntity = 'customer' | 'reservation' | 'questionnaire' | 'roster'
 
 export function isSheetsConfigured(): boolean {
-  return Boolean(
-    process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
-    process.env.GOOGLE_PRIVATE_KEY &&
-    process.env.GOOGLE_SPREADSHEET_ID,
-  )
+  return isSheetsFullyConfigured()
 }
 
 /**
