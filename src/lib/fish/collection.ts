@@ -19,6 +19,11 @@ export interface CollectionEntry {
   source: 'ai' | 'manual'
   /** 判定の1位の確率（目安の表示用） */
   topProbability: number
+  /**
+   * 判定に使ったモデルの版（classify.ts の MODEL_VERSION）。
+   * 無い = 判定の結果が無かった記録か、版を残す前の古い記録
+   */
+  modelVersion?: string
   /** 縮小した写真 */
   photo: Blob
   /**

@@ -14,7 +14,7 @@ const DB_NAME = 'okidive-fish-collection'
 const DB_VERSION = 1
 const STORE = 'entries'
 
-export type NewEntryInput = Pick<CollectionEntry, 'speciesId' | 'source' | 'topProbability' | 'photo'> & { sprite?: Blob | null }
+export type NewEntryInput = Pick<CollectionEntry, 'speciesId' | 'source' | 'topProbability' | 'photo' | 'modelVersion'> & { sprite?: Blob | null }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -124,6 +124,7 @@ export class CollectionStore {
       topProbability: input.topProbability,
       photo: input.photo,
       ...(input.sprite !== undefined ? { sprite: input.sprite } : {}),
+      ...(input.modelVersion ? { modelVersion: input.modelVersion } : {}),
     }
     const tx = await this.transaction('readwrite')
     const completion = done(tx)
