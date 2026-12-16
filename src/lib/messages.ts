@@ -12,4 +12,6 @@ export const MSG = {
   CSV_FORMAT: 'CSVファイルの形式が正しくありません。',
   /** MSG-17 エラー：Google Sheets API の呼び出し制限（共通） */
   RATE_LIMITED: '通信が集中しています。しばらく経ってから再度お試しください。',
+  /** MSG-18 エラー：ページが見つかりません（SC-E1） */
+  NOT_FOUND: 'ページが見つかりません。URLをご確認ください。（404）',
 } as const

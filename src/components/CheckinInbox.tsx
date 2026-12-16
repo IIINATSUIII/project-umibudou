@@ -25,24 +25,24 @@ export default function CheckinInbox({
   onSelect: (id: string) => Promise<void>
   disabled: boolean
 } & ReturnType<typeof useCheckinInbox>) {
-  const [busy, setBusy] = useState(false)
+  const [busyId, setBusyId] = useState('')
 
   async function select(id: string) {
-    setBusy(true)
+    setBusyId(id)
     try {
       await onSelect(id)
     } finally {
-      setBusy(false)
+      setBusyId('')
     }
   }
 
   return (
-    <Card className="rounded-xl shadow-none" aria-label="スマホからの受付待ち">
+    <Card aria-label="スマホからの受付待ち">
       <CardHeader className="flex-row items-center justify-between gap-2 space-y-0 border-b border-slate-100 px-4 py-3">
         <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <Inbox className="h-4 w-4 text-ocean-600" />
           <span>スマホからの受付待ち</span>
-          {items && <Badge variant={items.length > 0 ? 'ocean' : 'secondary'}>{items.length}件</Badge>}
+          {!error && items && <Badge variant={items.length > 0 ? 'ocean' : 'secondary'}>{items.length}件</Badge>}
         </CardTitle>
         <Badge variant="outline" className="text-[10px] font-normal text-slate-500">
           {intervalSeconds}秒更新
@@ -51,7 +51,7 @@ export default function CheckinInbox({
 
       <CardContent className="p-4 space-y-3">
         <p className="text-xs text-slate-500">
-          店舗内で共有されます。対象者を選び、問診確認後に名簿へ追加してください。
+          対象者を選んで問診を確認し、名簿へ追加すると受付が完了します。
         </p>
 
         {error && (
@@ -76,10 +76,13 @@ export default function CheckinInbox({
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-900 group-hover:text-ocean-700">
                       {item.name} 様
-                      {item.held && <Badge variant="outline" className="ml-2 border-amber-200 text-amber-900">受付保留中</Badge>}
-                      {!item.held && item.manual && <Badge variant="outline" className="ml-2 border-amber-200 text-amber-900">QR使用済み・名簿未登録</Badge>}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {item.held ? <Badge variant="warning">受付保留</Badge>
+                        : item.manual ? <Badge variant="warning">QR使用済み・名簿未登録</Badge>
+                        : <Badge variant="ocean">受付待ち</Badge>}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 text-xs text-slate-500">
                       <Clock className="h-3 w-3" />
                       <span>
                         {new Date(item.createdAt).toLocaleTimeString('ja-JP', {
@@ -91,18 +94,18 @@ export default function CheckinInbox({
                     </div>
                   </div>
                   <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-ocean-700">
-                    <span>{item.held ? '保留の詳細' : item.manual ? '手動で照合' : '問診を確認'}</span>
+                    <span>{busyId === item.questionnaireId ? '照合中…' : item.held ? '保留の詳細' : item.manual ? '手動で照合' : '問診を確認'}</span>
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </span>
               </>
               return (
                 <li key={item.id}>
-                  {item.held && !disabled && !busy ? (
+                  {item.held && !disabled && !busyId ? (
                     <Link href={`/questionnaires/${encodeURIComponent(item.questionnaireId)}?from=scan`} className={rowClass}>
                       {content}
                     </Link>
                   ) : (
-                    <button type="button" disabled={disabled || busy} onClick={() => void select(item.questionnaireId)} className={rowClass}>
+                    <button type="button" disabled={disabled || Boolean(busyId)} onClick={() => void select(item.questionnaireId)} className={rowClass}>
                       {content}
                     </button>
                   )}

@@ -7,11 +7,13 @@
  */
 import {
   INPUT_SIZE,
+  MODEL_SPECIES,
   MODEL_URL,
-  SPECIES,
+  focusSquare,
   rankCandidates,
   resizedSize,
   toModelInput,
+  type FishFocus,
   type FishResult,
 } from './classify'
 
@@ -46,10 +48,12 @@ export function loadOrt(): Promise<OrtGlobal> {
       else reject(new Error('判定の部品を読み込めませんでした'))
     }
     script.onerror = () => {
-      ortLoading = null
       reject(new Error('判定の部品を読み込めませんでした。通信状態を確認してください。'))
     }
     document.head.appendChild(script)
+  }).catch((error) => {
+    ortLoading = null
+    throw error
   })
   return ortLoading
 }
@@ -71,7 +75,7 @@ export function loadModel(): Promise<OrtSession> {
 }
 
 /** 写真を、モデルの入力（短い辺をそろえて、中央を切り出した画像）に変える。向き（EXIF）は自動で直す。 */
-async function photoToInput(file: Blob): Promise<Float32Array> {
+async function photoToInput(file: Blob, focus?: FishFocus): Promise<Float32Array> {
   let bitmap: ImageBitmap
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
@@ -80,14 +84,19 @@ async function photoToInput(file: Blob): Promise<Float32Array> {
     throw new Error('この写真は読み取れませんでした。別の写真でお試しください。')
   }
   try {
-    const { width, height } = resizedSize(bitmap.width, bitmap.height)
     const canvas = document.createElement('canvas')
     canvas.width = INPUT_SIZE
     canvas.height = INPUT_SIZE
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('この端末では画像を処理できません')
     context.imageSmoothingQuality = 'high'
-    context.drawImage(bitmap, (INPUT_SIZE - width) / 2, (INPUT_SIZE - height) / 2, width, height)
+    if (focus) {
+      const { x, y, side } = focusSquare(bitmap.width, bitmap.height, focus)
+      context.drawImage(bitmap, x, y, side, side, 0, 0, INPUT_SIZE, INPUT_SIZE)
+    } else {
+      const { width, height } = resizedSize(bitmap.width, bitmap.height)
+      context.drawImage(bitmap, (INPUT_SIZE - width) / 2, (INPUT_SIZE - height) / 2, width, height)
+    }
     return toModelInput(context.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data)
   } finally {
     bitmap.close()
@@ -95,13 +104,13 @@ async function photoToInput(file: Blob): Promise<Float32Array> {
 }
 
 /** 写真から、近い魚を3つ判定する。 */
-export async function classifyPhoto(file: Blob): Promise<FishResult & { milliseconds: number }> {
+export async function classifyPhoto(file: Blob, focus?: FishFocus): Promise<FishResult & { milliseconds: number }> {
   const [session, ort] = await Promise.all([loadModel(), loadOrt()])
-  const input = await photoToInput(file)
+  const input = await photoToInput(file, focus)
   const started = performance.now()
   const output = await session.run({ input: new ort.Tensor('float32', input, [1, 3, INPUT_SIZE, INPUT_SIZE]) })
   const probabilities = output.probs?.data
-  if (!probabilities || probabilities.length !== SPECIES.length) {
+  if (!probabilities || probabilities.length !== MODEL_SPECIES.length) {
     throw new Error('判定の結果を読み取れませんでした')
   }
   return { ...rankCandidates(probabilities), milliseconds: performance.now() - started }

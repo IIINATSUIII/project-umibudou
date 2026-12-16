@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { login } from '@/lib/auth'
 import { DEFAULT_STAFF_ROLE_ID, type PublicRoleOption } from '@/lib/permissions'
-import { staffLoginDestination } from '@/lib/staffLoginDestination'
+import { resolveLoginMode, staffLoginDestination } from '@/lib/staffLoginDestination'
 
 export default function LoginPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -22,6 +22,9 @@ export default function LoginPage() {
 
   // 登録画面で選択できる希望役職一覧と、最初のオーナー用の初期設定コード欄を出すかを取得する。
   useEffect(() => {
+    if (resolveLoginMode(window.location.search) === 'register') {
+      setMode('register')
+    }
     fetch('/api/auth/register', { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : null)
       .then((data) => {
@@ -95,8 +98,8 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-ocean-700 to-ocean-500 flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-8">
+    <div className="min-h-screen bg-background flex items-center justify-center p-4">
+      <div className="w-full max-w-sm bg-card rounded-lg border border-border p-8">
         <div className="text-center mb-6">
           <div className="text-5xl mb-3">🤿</div>
           <h1 className="text-xl font-bold text-gray-800">沖ダイブ・パートナー</h1>
@@ -104,10 +107,10 @@ export default function LoginPage() {
         </div>
 
         <div className="grid grid-cols-2 gap-1 bg-gray-100 rounded-lg p-1 mb-5">
-          <button type="button" onClick={() => { setMode('login'); setError(''); setNotice('') }} className={`rounded-md py-2 text-sm ${mode === 'login' ? 'bg-white shadow font-semibold text-ocean-700' : 'text-gray-500'}`}>
+          <button type="button" onClick={() => { setMode('login'); setError(''); setNotice('') }} className={`rounded-md py-2 text-sm ${mode === 'login' ? 'bg-ocean-50 font-semibold text-ocean-700' : 'text-gray-500'}`}>
             ログイン
           </button>
-          <button type="button" onClick={() => { setMode('register'); setError(''); setNotice('') }} className={`rounded-md py-2 text-sm ${mode === 'register' ? 'bg-white shadow font-semibold text-ocean-700' : 'text-gray-500'}`}>
+          <button type="button" onClick={() => { setMode('register'); setError(''); setNotice('') }} className={`rounded-md py-2 text-sm ${mode === 'register' ? 'bg-ocean-50 font-semibold text-ocean-700' : 'text-gray-500'}`}>
             アカウント作成
           </button>
         </div>

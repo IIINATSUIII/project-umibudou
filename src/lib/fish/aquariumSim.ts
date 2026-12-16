@@ -185,22 +185,29 @@ export function step(
   foods: readonly Food[],
   tank: TankSize,
   dt: number,
-  random: Random
+  random: Random,
+  reducedMotion = false,
 ): { fishes: SwimmingFish[]; foods: Food[]; eaten: string[]; dropped: { x: number; y: number }[] } {
   const eatenFoodIds = new Set<number>()
   const eatenBy: string[] = []
   const dropped: { x: number; y: number }[] = []
   const stepDt = clamp(dt, 0, 0.1) // 長い間の停止（タブが裏に回ったときなど）で、魚が飛ばないように
 
+  const movementDt = reducedMotion ? stepDt * 0.5 : stepDt
   const next = fishes.map((fish) => {
     const target = nearestFood(fish, foods.filter((f) => !eatenFoodIds.has(f.id)))
     let { x, y, vx, vy, wobble, spin, retargetIn, targetY, size, fed, digesting, poopIn } = fish
-    wobble += stepDt * 2.4
-    // 成長した分だけ、少しずつ大きくなる
-    const targetSize = fish.baseSize * growthScale(fed)
-    size += (targetSize - size) * Math.min(1, GROW_RATE * stepDt)
-    if (Math.abs(targetSize - size) < 0.05) size = targetSize
-    spin = Math.max(0, spin - stepDt)
+    if (!reducedMotion) {
+      wobble += stepDt * 2.4
+      // 成長した分だけ、少しずつ大きくなる
+      const targetSize = fish.baseSize * growthScale(fed)
+      size += (targetSize - size) * Math.min(1, GROW_RATE * stepDt)
+      if (Math.abs(targetSize - size) < 0.05) size = targetSize
+      spin = Math.max(0, spin - stepDt)
+    } else {
+      size = fish.baseSize * growthScale(fed)
+      spin = 0
+    }
 
     if (target) {
       // エサに向かう
@@ -212,12 +219,13 @@ export function step(
       if (distance < EAT_DISTANCE) {
         eatenFoodIds.add(target.id)
         eatenBy.push(fish.id)
-        spin = 0.6
         fed += 1
+        if (reducedMotion) size = fish.baseSize * growthScale(fed)
+        else spin = 0.6
         digesting += 1
         if (digesting === FOODS_PER_POOP) poopIn = DIGEST_MIN + random() * (DIGEST_MAX - DIGEST_MIN)
       }
-    } else {
+    } else if (!reducedMotion) {
       // ふだんの泳ぎ: 横にまっすぐ、高さはときどき選びなおして、ゆるやかに近づく
       retargetIn -= stepDt
       if (retargetIn <= 0) {
@@ -231,19 +239,22 @@ export function step(
       vy = clamp((targetY - y) * 0.6, -26, 26)
     }
 
-    x += vx * stepDt
-    y += vy * stepDt
+    // 動きを減らす設定では、エサを追う魚だけが移動する。
+    if (target || !reducedMotion) {
+      x += vx * movementDt
+      y += vy * movementDt
 
-    // 壁で、向きを変える（食べに行くときは、壁にめり込まないよう、位置だけ収める）
-    const half = size / 2
-    if (x < half) {
-      x = half
-      if (!target) vx = Math.abs(vx)
-    } else if (x > tank.width - half) {
-      x = tank.width - half
-      if (!target) vx = -Math.abs(vx)
+      // 壁で、向きを変える（食べに行くときは、壁にめり込まないよう、位置だけ収める）
+      const half = size / 2
+      if (x < half) {
+        x = half
+        if (!target) vx = Math.abs(vx)
+      } else if (x > tank.width - half) {
+        x = tank.width - half
+        if (!target) vx = -Math.abs(vx)
+      }
+      y = clamp(y, half * 0.6 + 4, tank.height - tank.floor - half * 0.6)
     }
-    y = clamp(y, half * 0.6 + 4, tank.height - tank.floor - half * 0.6)
 
     // 食べたものは、しばらくしてから、うんちとして出る（しっぽのほうから）
     if (digesting >= FOODS_PER_POOP) {
@@ -261,7 +272,7 @@ export function step(
   // エサは、ゆっくり沈む。食べられたものと、底に着いたものは、なくなる
   const remaining = foods
     .filter((f) => !eatenFoodIds.has(f.id))
-    .map((f) => ({ ...f, y: f.y + SINK_SPEED * stepDt }))
+    .map((f) => ({ ...f, y: f.y + SINK_SPEED * movementDt }))
     .filter((f) => f.y < tank.height - tank.floor + 4)
 
   return { fishes: next, foods: remaining, eaten: eatenBy, dropped }
@@ -282,12 +293,12 @@ export function addPoops(poops: readonly Poop[], dropped: readonly { x: number; 
  * dt 秒だけ、うんちを沈める。底に着いたら止まる（砂の上で、着く高さが少しずつ違うように、id から決める）。
  * 元の配列・オブジェクトは変えない。
  */
-export function stepPoops(poops: readonly Poop[], tank: TankSize, dt: number): Poop[] {
+export function stepPoops(poops: readonly Poop[], tank: TankSize, dt: number, reducedMotion = false): Poop[] {
   const stepDt = clamp(dt, 0, 0.1)
   return poops.map((poop) => {
     if (poop.settled) return poop
     const restY = tank.height - tank.floor + 6 + ((poop.id * 7) % 5) * 4
-    const y = poop.y + POOP_SINK_SPEED * stepDt
+    const y = reducedMotion ? restY : poop.y + POOP_SINK_SPEED * stepDt
     return y >= restY ? { ...poop, y: restY, settled: true } : { ...poop, y }
   })
 }

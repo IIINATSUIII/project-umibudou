@@ -7,6 +7,7 @@ import { Input, Select, Textarea } from '@/components/ui/input'
 import { buildCheckinPath, saveCheckin } from '@/lib/checkinLink'
 import { buildCancellationRequestPath, CANCELLATION_REQUEST_CUTOFF_HOUR_JST } from '@/lib/cancellationRequest'
 import { COURSES, getCourseName } from '@/lib/masters'
+import { todayInJapan } from '@/lib/questionnaireValidation'
 import { validateNewReservationInput, type ReservationFieldErrors } from '@/lib/reservationValidation'
 import type { ReservationTimeSlot } from '@/types'
 
@@ -29,19 +30,19 @@ const FIELD_ORDER = Object.keys(INITIAL_FORM) as BookingFieldName[]
 const SEND_ERROR = '送信に失敗しました。時間をおいて再度お試しください。'
 const DATE_FORMAT = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'full', timeZone: 'Asia/Tokyo' })
 const CONTENT = 'mx-auto w-full max-w-[692px] px-4'
-const SECTION = 'border-t border-[#d6e0eb] py-4'
+const SECTION = 'border-t border-border py-4'
 const FIELD_GRID = 'grid gap-x-4 gap-y-3 min-[544px]:grid-cols-2'
-const FIELD = 'w-full min-w-0 border-[#788da6] bg-white px-3 text-base text-[#132947] shadow-none placeholder:text-[#465b74] focus-visible:border-[#124b80] focus-visible:ring-[#124b80] aria-[invalid=true]:border-[#a32232] aria-[invalid=true]:focus-visible:ring-[#a32232]'
-const PRIMARY = 'min-h-12 w-full whitespace-normal bg-[#104f8a] px-4 py-2 text-base font-semibold shadow-none hover:bg-[#0b3d6e] active:bg-[#0b3d6e] focus-visible:ring-[#124b80]'
-const SECONDARY = 'min-h-11 max-w-full whitespace-normal border-[#788da6] bg-white px-3 py-2 text-sm text-[#132947] shadow-none hover:bg-[#eaf2fc] focus-visible:ring-[#124b80]'
-const TEXT_LINK = 'inline-flex min-h-11 items-center text-[#124b80] underline underline-offset-4 focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#124b80]'
+const FIELD = 'w-full min-w-0 px-3 text-base aria-[invalid=true]:border-[#a32232] aria-[invalid=true]:focus-visible:ring-[#a32232]'
+const PRIMARY = 'min-h-12 w-full whitespace-normal px-4 py-2 text-base font-semibold'
+const SECONDARY = 'min-h-11 max-w-full whitespace-normal border-input px-3 py-2 text-sm hover:bg-ocean-50'
+const TEXT_LINK = 'inline-flex min-h-11 items-center text-ocean-700 underline underline-offset-4 focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ocean-600'
 
 function fieldId(name: BookingFieldName) {
   return `booking-${name}`
 }
 
 function setMinimumDate(input: HTMLInputElement | null) {
-  if (input) input.min = new Date().toISOString().slice(0, 10)
+  if (input) input.min = todayInJapan()
 }
 
 function BookingField({ name, label, marker, hint, error, children }: {
@@ -173,9 +174,9 @@ export default function BookingPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fafbfd] text-[#132947] [color-scheme:light]">
-      <header className="border-b border-[#d6e0eb] bg-[#edf3fb] py-3">
-        <p className={`${CONTENT} text-sm font-bold text-[#124b80]`}>沖ダイブ・パートナー</p>
+    <main className="min-h-screen bg-background text-foreground [color-scheme:light]">
+      <header className="border-b border-border bg-background py-3">
+        <p className={`${CONTENT} text-sm font-bold text-ocean-700`}>沖ダイブ・パートナー</p>
       </header>
 
       <div className={CONTENT}>
@@ -186,7 +187,7 @@ export default function BookingPage() {
               <p className="mt-2 text-sm leading-relaxed text-[#465b74]">スタッフが内容を確認し、お電話で予約確定をご連絡します。</p>
             </div>
 
-            <dl aria-label="申し込み内容" className="mb-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-[#eaf2fc] px-4 py-3 text-sm">
+            <dl aria-label="申し込み内容" className="mb-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-ocean-50 px-4 py-3 text-sm">
               <dt className="text-[#465b74]">予約番号</dt>
               <dd className="break-words font-semibold">{receipt.id}</dd>
               <dt className="text-[#465b74]">希望日時</dt>
@@ -216,7 +217,7 @@ export default function BookingPage() {
                 <Button type="button" variant="outline" className={SECONDARY} onClick={downloadQr}>問診票のQRを保存</Button>
               </div>
               <details className="mt-1 text-[13px]">
-                <summary className="w-fit cursor-pointer py-3 text-[#124b80] underline underline-offset-4">問診票のQRを表示</summary>
+                <summary className="w-fit cursor-pointer py-3 text-ocean-700 underline underline-offset-4">問診票のQRを表示</summary>
                 <QRCodeCanvas ref={qrCanvas} value={`${window.location.origin}${questionnairePath}`} size={180} marginSize={4} title="問診票入力用QRコード" />
               </details>
             </section>

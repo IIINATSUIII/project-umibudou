@@ -33,7 +33,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/questionnaire/scan',
     label: 'QR受付',
-    mobileLabel: 'QR',
+    mobileLabel: 'QR受付',
     icon: QrCode,
     requiredAny: ['questionnaires.read', 'questionnaires.write', 'roster.write'],
   },
@@ -58,6 +58,10 @@ export function visibleNavItems(user: NavUser | undefined, items: readonly NavIt
     if (user === undefined) return item.href !== '/staff'
     return hasAnyPermission(user, item.requiredAny)
   })
+}
+
+export function isNavItemActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`)
 }
 
 /** 「新規予約を追加」の近道を出すか（予約の作成には reservations.write が必要） */

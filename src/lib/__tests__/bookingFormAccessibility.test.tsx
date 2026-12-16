@@ -59,4 +59,10 @@ describe('公開予約フォームの8項目のラベル関連付け（Issue #16
     expect(source).toContain("fieldErrors[name] && `${id}-error`")
     expect(source).toContain('document.getElementById(focusTarget.current)?.focus()')
   })
+
+  it('希望日の最小値（min）が UTC ではなく日本時間の今日（todayInJapan）で設定される（#190）', () => {
+    const source = readFileSync(path.resolve(process.cwd(), 'src/app/booking/page.tsx'), 'utf8')
+    expect(source).toContain('if (input) input.min = todayInJapan()')
+    expect(source).not.toContain('new Date().toISOString().slice(0, 10)')
+  })
 })

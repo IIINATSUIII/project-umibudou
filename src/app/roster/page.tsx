@@ -136,6 +136,8 @@ function RosterContent() {
   const router = useRouter()
   const [roster, setRoster] = useState<RosterEntry[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [reload, setReload] = useState(0)
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('')
   const [courseFilter, setCourseFilter] = useState('')
@@ -162,11 +164,15 @@ function RosterContent() {
       router.push('/login')
       return
     }
-    fetchRoster({ includeDiveLevel: true }).then((data) => {
-      setRoster(data)
-      setLoading(false)
-    })
-  }, [user, router])
+    let active = true
+    setLoading(true)
+    setLoadError(false)
+    fetchRoster({ includeDiveLevel: true })
+      .then((data) => { if (active) setRoster(data) })
+      .catch(() => { if (active) setLoadError(true) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [user, router, reload])
 
   const courses = useMemo(
     () => Array.from(new Set(roster.map((r) => r.course).filter(Boolean))),
@@ -189,6 +195,7 @@ function RosterContent() {
       )
   }, [roster, dateFilter, courseFilter, search])
 
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
   const isFiltered = Boolean(search.trim() || dateFilter || courseFilter)
   const cancelledFilteredCount = useMemo(
     () => filtered.filter((r) => r.visitCancelled).length,
@@ -257,6 +264,17 @@ function RosterContent() {
     )
   }
 
+  if (loadError) {
+    return (
+      <AppShell title="名簿">
+        <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
+          <p role="alert" className="text-sm text-rose-900">名簿を読み込めませんでした。通信状態を確認して再試行してください。</p>
+          <Button type="button" variant="outline" onClick={() => setReload((value) => value + 1)}>再試行</Button>
+        </div>
+      </AppShell>
+    )
+  }
+
   return (
     <AppShell
       title="名簿"
@@ -309,6 +327,15 @@ function RosterContent() {
             aria-label="ダイブ日で絞り込み"
             className="h-8 w-36 rounded-md text-xs"
           />
+          <Button
+            type="button"
+            size="sm"
+            variant={dateFilter === today ? 'default' : 'outline'}
+            aria-pressed={dateFilter === today}
+            onClick={() => setDateFilter((current) => current === today ? '' : today)}
+          >
+            今日だけ
+          </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

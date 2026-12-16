@@ -1,0 +1,352 @@
+[
+  {
+    "id": 150,
+    "ja": "クロメガネスズメダイ",
+    "scientific": "Pomacentrus vaiuli",
+    "observations": 19,
+    "taxonId": 135270
+  },
+  {
+    "id": 151,
+    "ja": "アミキカイウツボ",
+    "scientific": "Uropterygius micropterus",
+    "observations": 19,
+    "taxonId": 486615
+  },
+  {
+    "id": 152,
+    "ja": "アカハラヤッコ",
+    "scientific": "Centropyge ferrugata",
+    "observations": 18,
+    "taxonId": 96945
+  },
+  {
+    "id": 153,
+    "ja": "ナメラヤッコ",
+    "scientific": "Centropyge vrolikii",
+    "observations": 18,
+    "taxonId": 96966
+  },
+  {
+    "id": 154,
+    "ja": "セジロクマノミ",
+    "scientific": "Amphiprion sandaracinos",
+    "observations": 17,
+    "taxonId": 93956
+  },
+  {
+    "id": 155,
+    "ja": "イッテンチョウチョウウオ",
+    "scientific": "Chaetodon unimaculatus",
+    "observations": 17,
+    "taxonId": 97209
+  },
+  {
+    "id": 156,
+    "ja": "オトメベラ",
+    "scientific": "Thalassoma lunare",
+    "observations": 17,
+    "taxonId": 113980
+  },
+  {
+    "id": 157,
+    "ja": "サラサゴンベ",
+    "scientific": "Cirrhitichthys falco",
+    "observations": 17,
+    "taxonId": 119398
+  },
+  {
+    "id": 158,
+    "ja": "ダンダラトラギス",
+    "scientific": "Parapercis cylindrica",
+    "observations": 17,
+    "taxonId": 196572
+  },
+  {
+    "id": 159,
+    "ja": "オキナワフグ",
+    "scientific": "Chelonodon kappa",
+    "observations": 17,
+    "taxonId": 1595787
+  },
+  {
+    "id": 160,
+    "ja": "ユカタハタ",
+    "scientific": "Cephalopholis miniata",
+    "observations": 16,
+    "taxonId": 49639
+  },
+  {
+    "id": 161,
+    "ja": "アカハタ",
+    "scientific": "Epinephelus fasciatus",
+    "observations": 16,
+    "taxonId": 100099
+  },
+  {
+    "id": 162,
+    "ja": "シコクスズメダイ",
+    "scientific": "Pycnochromis margaritifer",
+    "observations": 16,
+    "taxonId": 1316755
+  },
+  {
+    "id": 163,
+    "ja": "ハナゴイ",
+    "scientific": "Mirolabrichthys pascalus",
+    "observations": 16,
+    "taxonId": 1356514
+  },
+  {
+    "id": 164,
+    "ja": "オキザヨリ",
+    "scientific": "Tylosurus crocodilus",
+    "observations": 15,
+    "taxonId": 52460
+  },
+  {
+    "id": 165,
+    "ja": "カマスベラ",
+    "scientific": "Cheilio inermis",
+    "observations": 15,
+    "taxonId": 97312
+  },
+  {
+    "id": 166,
+    "ja": "スジアラ",
+    "scientific": "Plectropomus leopardus",
+    "observations": 15,
+    "taxonId": 109743
+  },
+  {
+    "id": 167,
+    "ja": "イッテンフエダイ",
+    "scientific": "Lutjanus monostigma",
+    "observations": 15,
+    "taxonId": 121001
+  },
+  {
+    "id": 168,
+    "ja": "ヒレグロコショウダイ",
+    "scientific": "Plectorhinchus lessonii",
+    "observations": 15,
+    "taxonId": 134157
+  },
+  {
+    "id": 169,
+    "ja": "イシガキスズメダイ",
+    "scientific": "Plectroglyphidodon dickii",
+    "observations": 15,
+    "taxonId": 204597
+  },
+  {
+    "id": 170,
+    "ja": "サザナミハゼ",
+    "scientific": "Valenciennea longipinnis",
+    "observations": 15,
+    "taxonId": 530134
+  },
+  {
+    "id": 171,
+    "ja": "タスキモンガラ",
+    "scientific": "Rhinecanthus rectangulus",
+    "observations": 14,
+    "taxonId": 52449
+  },
+  {
+    "id": 172,
+    "ja": "ミゾレチョウチョウウオ",
+    "scientific": "Chaetodon kleinii",
+    "observations": 14,
+    "taxonId": 97167
+  },
+  {
+    "id": 173,
+    "ja": "コダマタツ",
+    "scientific": "Hippocampus bargibanti",
+    "observations": 14,
+    "taxonId": 102812
+  },
+  {
+    "id": 174,
+    "ja": "ヨスジフエダイ",
+    "scientific": "Lutjanus kasmira",
+    "observations": 14,
+    "taxonId": 118574
+  },
+  {
+    "id": 175,
+    "ja": "ムスメハギ",
+    "scientific": "Sufflamen bursa",
+    "observations": 14,
+    "taxonId": 121576
+  },
+  {
+    "id": 176,
+    "ja": "チョウチョウコショウダイ",
+    "scientific": "Plectorhinchus chaetodonoides",
+    "observations": 14,
+    "taxonId": 122002
+  },
+  {
+    "id": 177,
+    "ja": "ホウライヒメジ",
+    "scientific": "Parupeneus ciliatus",
+    "observations": 14,
+    "taxonId": 123343
+  },
+  {
+    "id": 178,
+    "ja": "マジリアイゴ",
+    "scientific": "Siganus puellus",
+    "observations": 14,
+    "taxonId": 135218
+  },
+  {
+    "id": 179,
+    "ja": "ヒメフエダイ",
+    "scientific": "Lutjanus gibbus",
+    "observations": 14,
+    "taxonId": 142704
+  },
+  {
+    "id": 180,
+    "ja": "アサドスズメダイ",
+    "scientific": "Pomacentrus lepidogenys",
+    "observations": 14,
+    "taxonId": 311360
+  },
+  {
+    "id": 181,
+    "ja": "オウゴンニジギンポ",
+    "scientific": "Meiacanthus atrodorsalis",
+    "observations": 14,
+    "taxonId": 320024
+  },
+  {
+    "id": 182,
+    "ja": "ダンダラスズメダイ",
+    "scientific": "Dischistodus prosopotaenia",
+    "observations": 14,
+    "taxonId": 326585
+  },
+  {
+    "id": 183,
+    "ja": "コガシラベラ",
+    "scientific": "Thalassoma amblycephalum",
+    "observations": 14,
+    "taxonId": 1561489
+  },
+  {
+    "id": 184,
+    "ja": "ソウシハギ",
+    "scientific": "Aluterus scriptus",
+    "observations": 13,
+    "taxonId": 49498
+  },
+  {
+    "id": 185,
+    "ja": "ハコベラ",
+    "scientific": "Thalassoma quinquevittatum",
+    "observations": 13,
+    "taxonId": 58467
+  },
+  {
+    "id": 186,
+    "ja": "オニダルマオコゼ",
+    "scientific": "Synanceia verrucosa",
+    "observations": 13,
+    "taxonId": 64490
+  },
+  {
+    "id": 187,
+    "ja": "ソメワケベラ",
+    "scientific": "Labroides bicolor",
+    "observations": 13,
+    "taxonId": 103900
+  },
+  {
+    "id": 188,
+    "ja": "カワリブダイ",
+    "scientific": "Scarus dimidiatus",
+    "observations": 13,
+    "taxonId": 112138
+  },
+  {
+    "id": 189,
+    "ja": "ヒメブダイ",
+    "scientific": "Scarus oviceps",
+    "observations": 13,
+    "taxonId": 112155
+  },
+  {
+    "id": 190,
+    "ja": "アカオビベラ",
+    "scientific": "Stethojulis bandanensis",
+    "observations": 13,
+    "taxonId": 113202
+  },
+  {
+    "id": 191,
+    "ja": "オジロバラハタ",
+    "scientific": "Variola albimarginata",
+    "observations": 13,
+    "taxonId": 114929
+  },
+  {
+    "id": 192,
+    "ja": "ニセカンランハギ",
+    "scientific": "Acanthurus dussumieri",
+    "observations": 13,
+    "taxonId": 121597
+  },
+  {
+    "id": 193,
+    "ja": "キツネアマダイ",
+    "scientific": "Malacanthus latovittatus",
+    "observations": 13,
+    "taxonId": 196482
+  },
+  {
+    "id": 194,
+    "ja": "センカエルウオ",
+    "scientific": "Istiblennius lineatus",
+    "observations": 13,
+    "taxonId": 196701
+  },
+  {
+    "id": 195,
+    "ja": "カモハラギンポ",
+    "scientific": "Meiacanthus kamoharai",
+    "observations": 13,
+    "taxonId": 418236
+  },
+  {
+    "id": 196,
+    "ja": "アオノメハタ",
+    "scientific": "Cephalopholis argus",
+    "observations": 12,
+    "taxonId": 52456
+  },
+  {
+    "id": 197,
+    "ja": "ノドグロベラ",
+    "scientific": "Macropharyngodon meleagris",
+    "observations": 12,
+    "taxonId": 81498
+  },
+  {
+    "id": 198,
+    "ja": "ハナアイゴ",
+    "scientific": "Siganus argenteus",
+    "observations": 12,
+    "taxonId": 84095
+  },
+  {
+    "id": 199,
+    "ja": "ウミヅキチョウチョウウオ",
+    "scientific": "Chaetodon bennetti",
+    "observations": 12,
+    "taxonId": 97147
+  }
+]
