@@ -68,9 +68,9 @@ STAFF_ADMIN_EMAIL=admin@okidive.com
 RESEND_API_KEY=re_your_api_key
 EMAIL_FROM=沖ダイブ・パートナー <noreply@example.com>
 # 任意: 返信先・店舗名・問い合わせ先（メール本文フッターに表示）
-EMAIL_REPLY_TO=info@example.com
-SHOP_NAME=沖ダイブ・パートナー
-SHOP_CONTACT_INFO=TEL 098-000-0000 / info@example.com
+# EMAIL_REPLY_TO=info@example.com
+# SHOP_NAME=沖ダイブ・パートナー
+# SHOP_CONTACT_INFO=TEL 098-000-0000 / info@example.com
 APP_BASE_URL=http://127.0.0.1:3030
 ```
 

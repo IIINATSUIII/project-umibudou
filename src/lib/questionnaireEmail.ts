@@ -48,6 +48,7 @@ async function sendViaWebhook(payload: {
   html: string
   logLabel: string
 }): Promise<QuestionnaireEmailResult> {
+  const replyTo = getEmailReplyTo()
   try {
     const response = await fetch(payload.webhookUrl, {
       method: 'POST',
@@ -61,7 +62,7 @@ async function sendViaWebhook(payload: {
         text: payload.text,
         html: payload.html,
         senderName: getEmailShopName(),
-        ...(getEmailReplyTo() ? { replyTo: getEmailReplyTo() } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }),
       signal: AbortSignal.timeout(15_000),
     })

@@ -41,6 +41,7 @@ describe('スタッフ承認メール', () => {
     }))
     const request = fetchMock.mock.calls[0]?.[1]
     const body = JSON.parse(String(request?.body)) as { to: string[]; text: string; html: string }
+    expect(body).not.toHaveProperty('reply_to')
     expect(body.to).toEqual(['staff@example.com'])
     expect(body.text).toContain('登録メールアドレス: staff@example.com')
     expect(body.text).toContain('https://example.com/login')

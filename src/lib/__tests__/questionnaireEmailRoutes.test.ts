@@ -266,8 +266,64 @@ describe('問診票メール送信 API（スタッフ問診URL送信 / 問診完
     const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
     expect(sentBody.subject).toContain('【沖縄マリンショップ】')
     expect(sentBody.reply_to).toBe('support@example.com')
-    expect(sentBody.text).toContain('本メールは送信専用アドレスから自動送信されています')
+    expect(sentBody.text).not.toContain('本メールは送信専用アドレスから自動送信されています')
     expect(sentBody.text).toContain('お問い合わせ先: TEL 098-111-2222')
     expect(sentBody.html).toContain('お問い合わせ先: TEL 098-111-2222')
+  })
+
+  it('POST /api/public/questionnaires/receipt-email にも SHOP_NAME・EMAIL_REPLY_TO・SHOP_CONTACT_INFO を反映し健康情報を含めない', async () => {
+    vi.stubEnv('SHOP_NAME', '沖縄ダイブ')
+    vi.stubEnv('EMAIL_REPLY_TO', 'info@example.com')
+    vi.stubEnv('SHOP_CONTACT_INFO', 'TEL 098-111-2222')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: 'email_receipt_cfg' }), { status: 200 }),
+    )
+    const req = new NextRequest('http://localhost/api/public/questionnaires/receipt-email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        reservationToken: RESERVATION_TOKEN,
+        questionnaireId: 'Q-200',
+        qrToken: QR_TOKEN,
+      }),
+    })
+
+    const res = await sendPublicReceiptEmail(req)
+    expect(res.status).toBe(200)
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(sentBody.subject).toContain('【沖縄ダイブ】')
+    expect(sentBody.reply_to).toBe('info@example.com')
+    expect(sentBody.text).toContain('お問い合わせ先: TEL 098-111-2222')
+    expect(sentBody.text).not.toContain('本メールは送信専用アドレスから自動送信されています')
+    expect(sentBody.text).not.toContain('秘密の薬')
+    expect(sentBody.html).not.toContain('秘密の薬')
+  })
+
+  it('RESEND_API_KEY のみ設定（EMAIL_FROM 未設定）のときは GAS Webhook へフォールバックし senderName と replyTo を渡す', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_only_key')
+    vi.stubEnv('EMAIL_FROM', '')
+    vi.stubEnv('EMAIL_WEBHOOK_URL', 'https://script.google.com/macros/s/test-deploy/exec')
+    vi.stubEnv('EMAIL_WEBHOOK_SECRET', 'gas-shared-secret-value')
+    vi.stubEnv('SHOP_NAME', 'テストダイブ')
+    vi.stubEnv('EMAIL_REPLY_TO', 'reply@example.com')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    )
+    const token = await createSessionToken('owner@example.com', { role: 'admin' })
+    const req = new NextRequest('http://localhost/api/reservations/questionnaire-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE}=${token}`,
+      },
+      body: JSON.stringify({ id: 'R-100' }),
+    })
+
+    const res = await sendStaffQuestionnaireUrlEmail(req)
+    expect(res.status).toBe(200)
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe('https://script.google.com/macros/s/test-deploy/exec')
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(sentBody.senderName).toBe('テストダイブ')
+    expect(sentBody.replyTo).toBe('reply@example.com')
   })
 })

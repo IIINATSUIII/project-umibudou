@@ -57,8 +57,25 @@ describe('reservation receipt email', () => {
     const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
     expect(sentBody.subject).toBe('【テストダイブショップ】予約受付完了（仮予約） R-20261020-abc')
     expect(sentBody.reply_to).toBe('info@example.com')
+    expect(sentBody.text).not.toContain('本メールは送信専用アドレスから自動送信されています')
+    expect(sentBody.html).not.toContain('本メールは送信専用アドレスから自動送信されています')
     expect(sentBody.text).toContain('お問い合わせ先: TEL 098-000-0000 <info@example.com>')
     expect(sentBody.html).toContain('お問い合わせ先: TEL 098-000-0000 &lt;info@example.com&gt;')
+  })
+
+  it('EMAIL_REPLY_TO が不正形式のときは reply_to を省略し送信専用注記を出力する', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_test')
+    vi.stubEnv('EMAIL_FROM', '店 <noreply@example.com>')
+    vi.stubEnv('EMAIL_REPLY_TO', 'not-an-email')
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'provider-3' }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(sendReservationReceiptEmail(email)).resolves.toBe('provider-3')
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    expect(sentBody).not.toHaveProperty('reply_to')
+    expect(sentBody.text).toContain('本メールは送信専用アドレスから自動送信されています')
   })
 
   it('Resendへ予約ID固定の冪等キーを付けて送信する', async () => {
