@@ -41,8 +41,9 @@ export async function withLocalWriteLock(directory, work, { waitMs = LOCK_WAIT_M
     }
   }
   const ownerFile = path.join(lockPath, 'owner.json')
+  const owner = lockOwner()
   try {
-    await writeFile(ownerFile, lockOwner(), 'utf8')
+    await writeFile(ownerFile, owner, 'utf8')
   } catch (err) {
     await rmdir(lockPath)
     throw err
@@ -50,8 +51,14 @@ export async function withLocalWriteLock(directory, work, { waitMs = LOCK_WAIT_M
   try {
     return await work()
   } finally {
-    await unlink(ownerFile)
-    await rmdir(lockPath)
+    // 処理が長引いてアプリに引き継がれていたら（期限切れ）、アプリのロックは消さない
+    const current = await readFile(ownerFile, 'utf8').catch(() => '')
+    if (current === owner) {
+      await unlink(ownerFile)
+      await rmdir(lockPath)
+    } else {
+      console.warn('書込ロックが期限切れで引き継がれていたため、解除しませんでした。')
+    }
   }
 }
 
@@ -68,6 +75,7 @@ async function withFirestoreWriteLock(work, { waitMs = LOCK_WAIT_MS } = {}) {
   })
   const documents = google.firestore({ version: 'v1', auth }).projects.databases.documents
   const parent = `projects/${project}/databases/(default)/documents`
+  const owner = lockOwner()
   const deadline = Date.now() + waitMs
   for (;;) {
     try {
@@ -77,7 +85,7 @@ async function withFirestoreWriteLock(work, { waitMs = LOCK_WAIT_MS } = {}) {
         documentId: 'write',
         requestBody: {
           fields: {
-            owner: { stringValue: lockOwner() },
+            owner: { stringValue: owner },
             acquiredAt: { timestampValue: new Date().toISOString() },
           },
         },
@@ -92,7 +100,18 @@ async function withFirestoreWriteLock(work, { waitMs = LOCK_WAIT_MS } = {}) {
   try {
     return await work()
   } finally {
-    await documents.delete({ name: `${parent}/odpLocks/write` })
+    // 自分のロックだけを消す（期限切れでアプリに引き継がれていたら消さない）
+    const name = `${parent}/odpLocks/write`
+    try {
+      const { data } = await documents.get({ name })
+      if (data.fields?.owner?.stringValue === owner) {
+        await documents.delete({ name, ...(data.updateTime ? { 'currentDocument.updateTime': data.updateTime } : {}) })
+      } else {
+        console.warn('書込ロックが期限切れで引き継がれていたため、解除しませんでした。')
+      }
+    } catch (err) {
+      if (![400, 404, 409, 412].includes(err?.code)) throw err
+    }
   }
 }
 

@@ -139,7 +139,7 @@ GOOGLE_SPREADSHEET_ID=1ABC...  # スプレッドシート URL に含まれる ID
 GOOGLE_DATASTORE_LOCK_PROJECT_ID=your-lock-project
 ```
 
-Sheetsへの書き込みはFirestoreの分散ロックを使用します。同じスプレッドシートを利用する全インスタンスで同じロックプロジェクトを指定してください。設定方法と障害復旧は [レビュー修正・移行手順](docs/reviews/2026-10-06-review-fixes.md) を参照してください。
+Sheetsへの書き込みはFirestoreの分散ロックを使用します。ロックには5分の有効期限があり（`STORE_LOCK_LEASE_MS` で変更可。下限60秒。ロックを待つ時間は `STORE_LOCK_WAIT_MS`、既定10秒）、処理の異常終了で解除されずに残ったロックは、期限後の書き込みで自動的に引き継がれます（ローカルJSONの `data/.write-lock` も同じ）。期限はサーバー処理の最大実行時間より長くしてください。同じスプレッドシートを利用する全インスタンスで同じロックプロジェクトを指定してください。設定方法と障害復旧は [レビュー修正・移行手順](docs/reviews/2026-10-06-review-fixes.md) を参照してください。
 
 ### スプレッドシートの初期化・移行
 
