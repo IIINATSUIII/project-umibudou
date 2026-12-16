@@ -3,7 +3,7 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MODEL_SPECIES, SPECIES, cautionFor, type FishFocus, type FishResult } from '@/lib/fish/classify'
-import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
+import { classifyPhoto, loadModel, ModelLoadTimeoutError } from '@/lib/fish/browserClassifier'
 import { CollectionStore, isCollectionSupported, requestPersistentStorage } from '@/lib/fish/collectionStore'
 import { countFound } from '@/lib/fish/collection'
 import { downscalePhoto } from '@/lib/fish/downscalePhoto'
@@ -103,9 +103,9 @@ export default function FishGuidePage() {
     setJudgmentState('loading')
     try {
       await loadModel()
-    } catch {
+    } catch (cause) {
       if (request !== judgmentRequest.current) return
-      setError('判定の準備に失敗しました。通信状態を確認して、もう一度お試しください。')
+      setError(cause instanceof ModelLoadTimeoutError ? cause.message : '判定の準備に失敗しました。通信状態を確認して、もう一度お試しください。')
       setJudgmentState('load-error')
       return
     }
@@ -262,7 +262,7 @@ export default function FishGuidePage() {
           )}
 
           {judgmentState === 'loading' && (
-            <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">判定の準備をしています…（初回は、少し時間がかかります）</p>
+            <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">判定の準備をしています…（初回だけ約30MBを読み込みます。Wi-Fiでのご利用をおすすめします）</p>
           )}
           {judgmentState === 'judging' && <p role="status" className="text-center text-sm text-slate-600">判定中…</p>}
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}

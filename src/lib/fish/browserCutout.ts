@@ -3,7 +3,7 @@
  * うまく切り抜けなかった写真は null を返す（その場合、水槽では、写真を泡に包んで泳がせる）。
  * 写真は外部へ送らない。
  */
-import { classifyPhoto, loadOrt, type OrtSession } from './browserClassifier'
+import { classifyPhoto, loadOrt, MODEL_LOAD_TIMEOUT_MS, withTimeout, type OrtSession } from './browserClassifier'
 import { MODEL_SPECIES } from './classify'
 import {
   CUTOUT_INPUT_SIZE,
@@ -19,6 +19,7 @@ import {
   type Box,
   type CutoutVerdict,
 } from './cutout'
+import { decodePhoto } from './decodePhoto'
 
 /** U²-Netp（u2netp-v1.onnx）の入力名と、いちばん仕上がった出力の名前。モデルを差し替えるときは、確かめ直すこと */
 const INPUT_NAME = 'input.1'
@@ -36,7 +37,9 @@ function loadCutoutModel(): Promise<OrtSession> {
     sessionLoading = null
     throw error
   })
-  return sessionLoading
+  // 通信が止まっても「魚を切り抜いています…」のまま戻らないよう、待つのは時間までにする
+  // （切り抜けなかった扱いで泡になる）。読み込み自体は続け、次に切り抜くときに使う
+  return withTimeout(sessionLoading, MODEL_LOAD_TIMEOUT_MS)
 }
 
 function makeCanvas(width: number, height: number): HTMLCanvasElement {
@@ -71,7 +74,7 @@ async function saliencyMap(bitmap: ImageBitmap, region: Box): Promise<Float32Arr
 export async function cutOutFish(photo: Blob): Promise<Blob | null> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(photo, { imageOrientation: 'from-image' })
+    bitmap = await decodePhoto(photo)
   } catch {
     return null
   }
