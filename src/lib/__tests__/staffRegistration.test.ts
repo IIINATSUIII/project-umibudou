@@ -13,6 +13,7 @@ const deps = vi.hoisted(() => ({
   listPublicRoleOptions: vi.fn(),
   getStaffRoleById: vi.fn(),
   requirePermission: vi.fn(),
+  listStaffUsers: vi.fn(),
 }))
 
 vi.mock('@/lib/staffAccounts', async (importOriginal) => ({
@@ -24,6 +25,7 @@ vi.mock('@/lib/staffAccounts', async (importOriginal) => ({
   updateStaffUser: deps.updateStaffUser,
   getStaffUserById: deps.getStaffUserById,
   hasStaffDatabase: deps.hasStaffDatabase,
+  listStaffUsers: deps.listStaffUsers,
 }))
 vi.mock('@/lib/staffRoles', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/staffRoles')>(),
@@ -38,7 +40,7 @@ vi.mock('@/lib/staffAuth', async (importOriginal) => ({
 }))
 
 import { GET as registerOptions, POST as register } from '@/app/api/auth/register/route'
-import { DELETE as rejectStaff, PATCH as updateStaff } from '@/app/api/auth/staff/route'
+import { DELETE as rejectStaff, GET as listStaff, PATCH as updateStaff } from '@/app/api/auth/staff/route'
 import { AdminAlreadyExistsError, DuplicateStaffAccountError } from '@/lib/staffAccounts'
 import { publicRolePresets } from '@/lib/staffRoles'
 import { SESSION_COOKIE } from '@/lib/session'
@@ -79,6 +81,7 @@ beforeEach(() => {
   })
   deps.hasActiveAdmin.mockReset().mockResolvedValue(false)
   deps.updateStaffUser.mockReset()
+  deps.listStaffUsers.mockReset().mockResolvedValue([])
   deps.getStaffUserById.mockReset().mockResolvedValue(null)
   deps.hasStaffDatabase.mockReset().mockReturnValue(true)
   deps.sendStaffApprovalEmail.mockReset().mockResolvedValue({ sent: true, provider: 'resend' })
@@ -399,5 +402,70 @@ describe('管理者による承認', () => {
     const promote = await patchRequest({ id: 'STU-1', roleId: 'role_owner', status: 'active' })
     expect(promote.status).toBe(403)
     expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+})
+
+describe('スタッフ一覧取得で返す登録用 URL（#183 の追補）', () => {
+  function getRequest(url = 'https://preview-abc.vercel.app/api/auth/staff') {
+    return listStaff(new NextRequest(url, { method: 'GET' }))
+  }
+
+  it('APP_BASE_URL があれば、開いているホストではなくそのオリジンで登録用 URL を返す', async () => {
+    vi.stubEnv('APP_BASE_URL', 'https://umibudou.example.com/')
+
+    const response = await getRequest()
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      staff: [],
+      registrationUrl: 'https://umibudou.example.com/login?mode=register',
+    })
+  })
+
+  it('APP_BASE_URL が未設定なら、リクエスト元のオリジンで登録用 URL を返す', async () => {
+    vi.stubEnv('APP_BASE_URL', '')
+
+    const response = await getRequest('https://project-umibudou-mu.vercel.app/api/auth/staff')
+
+    expect(await response.json()).toMatchObject({ registrationUrl: 'https://project-umibudou-mu.vercel.app/login?mode=register' })
+  })
+
+  it('APP_BASE_URL が不正な値なら、リクエスト元のオリジンへ戻す', async () => {
+    vi.stubEnv('APP_BASE_URL', 'not a url')
+
+    const response = await getRequest('https://project-umibudou-mu.vercel.app/api/auth/staff')
+
+    expect(await response.json()).toMatchObject({ registrationUrl: 'https://project-umibudou-mu.vercel.app/login?mode=register' })
+  })
+
+  it('staff.manage 権限がなければ登録用 URL を返さない', async () => {
+    deps.requirePermission.mockResolvedValueOnce({
+      ok: false,
+      response: new Response(JSON.stringify({ error: 'FORBIDDEN' }), { status: 403 }),
+    })
+
+    const response = await getRequest()
+
+    expect(response.status).toBe(403)
+    expect(await response.text()).not.toContain('registrationUrl')
+    expect(deps.listStaffUsers).not.toHaveBeenCalled()
+  })
+
+  it('承認メールのログインリンクも同じ APP_BASE_URL を使う', async () => {
+    vi.stubEnv('APP_BASE_URL', 'https://umibudou.example.com')
+    deps.updateStaffUser.mockResolvedValue({
+      staff: { id: 'STU-1', email: 'new.staff@example.com', displayName: '新人スタッフ', role: 'staff', status: 'active', sessionVersion: 1, lastLoginAt: null },
+      approved: true,
+    })
+
+    await updateStaff(new NextRequest('https://preview-abc.vercel.app/api/auth/staff', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'STU-1', status: 'active' }),
+    }))
+
+    expect(deps.sendStaffApprovalEmail).toHaveBeenCalledWith(expect.objectContaining({
+      loginUrl: 'https://umibudou.example.com/login',
+    }))
   })
 })

@@ -4,25 +4,9 @@ import StaffRegistrationUrlCard from '@/components/StaffRegistrationUrlCard'
 import {
   resolveLoginMode,
   STAFF_REGISTER_LOGIN_PATH,
-  staffRegistrationUrl,
 } from '@/lib/staffLoginDestination'
 
-describe('staffRegistrationUrl / resolveLoginMode — スタッフ登録用 URL 共有（#183）', () => {
-  it('オリジン指定時は /login?mode=register を付けた完全な URL を返す', () => {
-    expect(staffRegistrationUrl('https://project-umibudou-mu.vercel.app')).toBe(
-      'https://project-umibudou-mu.vercel.app/login?mode=register',
-    )
-    expect(staffRegistrationUrl('https://project-umibudou-mu.vercel.app/')).toBe(
-      'https://project-umibudou-mu.vercel.app/login?mode=register',
-    )
-  })
-
-  it('オリジン未指定時は相対パス /login?mode=register を返す', () => {
-    expect(staffRegistrationUrl()).toBe(STAFF_REGISTER_LOGIN_PATH)
-    expect(staffRegistrationUrl('')).toBe(STAFF_REGISTER_LOGIN_PATH)
-    expect(staffRegistrationUrl(null)).toBe(STAFF_REGISTER_LOGIN_PATH)
-  })
-
+describe('resolveLoginMode / StaffRegistrationUrlCard — スタッフ登録用 URL 共有（#183）', () => {
   it('mode=register クエリがあるときだけアカウント作成モードを返す', () => {
     expect(resolveLoginMode('?mode=register')).toBe('register')
     expect(resolveLoginMode('?next=%2Fdashboard&mode=register')).toBe('register')
@@ -32,14 +16,32 @@ describe('staffRegistrationUrl / resolveLoginMode — スタッフ登録用 URL 
     expect(resolveLoginMode(null)).toBe('login')
   })
 
-  it('StaffRegistrationUrlCard が登録用 URL の読み取り専用欄とコピーボタンを描画する', () => {
+  it('StaffRegistrationUrlCard がサーバーから受け取った登録用 URL の読み取り専用欄とコピーボタンを描画する', () => {
     const html = renderToStaticMarkup(
-      <StaffRegistrationUrlCard origin="https://project-umibudou-mu.vercel.app" />,
+      <StaffRegistrationUrlCard url="https://project-umibudou-mu.vercel.app/login?mode=register" />,
     )
 
     expect(html).toContain('スタッフ登録用 URL')
     expect(html).toContain('value="https://project-umibudou-mu.vercel.app/login?mode=register"')
     expect(html).toMatch(/\breadonly=""/i)
     expect(html).toContain('URL をコピー')
+    expect(html).not.toMatch(/<button[^>]*\sdisabled=""/)
+  })
+
+  it('読み込み中は URL 欄を空にしてコピーボタンを押せなくする（相対パスをコピーさせない）', () => {
+    const html = renderToStaticMarkup(<StaffRegistrationUrlCard url={undefined} />)
+
+    expect(html).toContain('value=""')
+    expect(html).toContain('placeholder="読み込み中…"')
+    expect(html).not.toContain(STAFF_REGISTER_LOGIN_PATH)
+    expect(html).toMatch(/<button[^>]*\sdisabled=""/)
+  })
+
+  it('URL を取得できなかったときは案内を出し、コピーボタンを押せなくする', () => {
+    const html = renderToStaticMarkup(<StaffRegistrationUrlCard url={null} />)
+
+    expect(html).toContain('value=""')
+    expect(html).toContain('スタッフ登録用 URL を取得できませんでした')
+    expect(html).toMatch(/<button[^>]*\sdisabled=""/)
   })
 })

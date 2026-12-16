@@ -1,31 +1,32 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { staffRegistrationUrl } from '@/lib/staffLoginDestination'
+import { useEffect, useRef, useState } from 'react'
 
 type Props = {
-  /** テストや SSR 向けに明示指定できるオリジン。未指定時はブラウザの `window.location.origin` を使う。 */
-  origin?: string
+  /**
+   * サーバー（`GET /api/auth/staff`）が `APP_BASE_URL` を優先して組み立てた共有用の登録 URL。
+   * `undefined` は読み込み中、`null` は取得失敗。ブラウザで開いているオリジンからは組み立てない
+   * （プレビュー環境や localhost の URL を新人スタッフへ渡してしまうのを防ぐため）。
+   */
+  url: string | null | undefined
 }
 
-export default function StaffRegistrationUrlCard({ origin }: Props) {
-  const [resolvedOrigin, setResolvedOrigin] = useState(origin ?? '')
+const COPIED_MESSAGE_MS = 2500
+
+export default function StaffRegistrationUrlCard({ url }: Props) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const timerRef = useRef<number | null>(null)
 
-  useEffect(() => {
-    if (origin !== undefined) {
-      setResolvedOrigin(origin)
-      return
-    }
-    if (typeof window !== 'undefined' && window.location.origin) {
-      setResolvedOrigin(window.location.origin)
-    }
-  }, [origin])
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
 
-  const url = staffRegistrationUrl(resolvedOrigin)
+  const ready = typeof url === 'string' && url.length > 0
+  const placeholder = url === undefined ? '読み込み中…' : 'URL を取得できませんでした'
 
   async function handleCopy() {
+    if (!ready) return
     setCopyError('')
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -34,7 +35,11 @@ export default function StaffRegistrationUrlCard({ origin }: Props) {
         throw new Error('clipboard unavailable')
       }
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 2500)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null
+        setCopied(false)
+      }, COPIED_MESSAGE_MS)
     } catch {
       setCopied(false)
       setCopyError('自動コピーできませんでした。URL欄を選択してコピーしてください。')
@@ -52,18 +57,25 @@ export default function StaffRegistrationUrlCard({ origin }: Props) {
           type="text"
           readOnly
           aria-label="スタッフ登録用 URL"
-          value={url}
+          value={ready ? url : ''}
+          placeholder={placeholder}
           onFocus={(e) => e.currentTarget.select()}
           className="w-full flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700"
         />
         <button
           type="button"
           onClick={handleCopy}
-          className="shrink-0 rounded-lg bg-ocean-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-ocean-700"
+          disabled={!ready}
+          className="shrink-0 rounded-lg bg-ocean-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-ocean-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {copied ? 'コピーしました' : 'URL をコピー'}
         </button>
       </div>
+      {url === null && (
+        <p role="alert" className="mt-2 text-xs text-red-700">
+          スタッフ登録用 URL を取得できませんでした。画面を再読み込みしてください。
+        </p>
+      )}
       {copied && (
         <p role="status" className="mt-2 text-xs font-medium text-green-700">
           スタッフ登録用 URL をクリップボードにコピーしました。

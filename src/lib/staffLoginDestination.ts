@@ -15,12 +15,6 @@ export function staffLoginUrl(pathname: string): string {
 
 export const STAFF_REGISTER_LOGIN_PATH = '/login?mode=register'
 
-/** スタッフ招待・アカウント作成画面の共有 URL を組み立てる。 */
-export function staffRegistrationUrl(origin?: string | null): string {
-  const normalizedOrigin = origin?.trim().replace(/\/+$/, '')
-  return normalizedOrigin ? `${normalizedOrigin}${STAFF_REGISTER_LOGIN_PATH}` : STAFF_REGISTER_LOGIN_PATH
-}
-
 /** ログイン画面のクエリ文字列から初期表示モード（ログイン / アカウント作成）を判定する。 */
 export function resolveLoginMode(search: string | null | undefined): 'login' | 'register' {
   if (!search) return 'login'

@@ -211,7 +211,7 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 | `RESEND_API_KEY` | Resend APIキー |
 | `EMAIL_FROM` | Resendで認証済みの送信元 |
 | `CRON_SECRET` | Sheets同期・受付メール送信・問診下書き期限削除のcron認証キー |
-| `APP_BASE_URL` | メール内ログインリンクのベースURL |
+| `APP_BASE_URL` | メール内ログインリンクとスタッフ登録用URLのベースURL（本番では必須。未設定時はリクエスト元のURL） |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | サービスアカウントのメール |
 | `GOOGLE_PRIVATE_KEY` | `"-----BEGIN PRIVATE KEY-----\n..."` |
 | `GOOGLE_SPREADSHEET_ID` | スプレッドシート ID |

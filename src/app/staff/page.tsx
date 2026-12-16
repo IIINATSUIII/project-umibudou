@@ -43,6 +43,8 @@ export default function StaffPage() {
   const [approvalRoleIds, setApprovalRoleIds] = useState<Record<string, string>>({})
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  // undefined: 読み込み中 / null: 取得失敗 / string: サーバーが返した共有用の登録 URL
+  const [registrationUrl, setRegistrationUrl] = useState<string | null | undefined>(undefined)
 
   const canManageStaff = hasPermission(user, 'staff.manage')
   const canManageRoles = user?.role === 'admin' && hasPermission(user, 'roles.manage')
@@ -60,6 +62,7 @@ export default function StaffPage() {
         fetch('/api/auth/staff', { cache: 'no-store' }).then(async (res) => {
           if (!res.ok) throw new Error('スタッフ一覧を取得できませんでした')
           const data = await res.json()
+          setRegistrationUrl(typeof data.registrationUrl === 'string' && data.registrationUrl ? data.registrationUrl : null)
           const loadedStaff = (data.staff ?? []) as Staff[]
           setStaff(loadedStaff)
           setApprovalRoleIds((prev) => {
@@ -86,6 +89,8 @@ export default function StaffPage() {
     try {
       await Promise.all(requests)
     } catch (err) {
+      // 通信失敗・JSON 不正でも「読み込み中」のまま残さない。取得済みの URL があれば保持する。
+      setRegistrationUrl((prev) => prev ?? null)
       setError(err instanceof Error ? err.message : 'スタッフ管理情報を取得できません')
     }
   }, [canManageStaff])
@@ -234,7 +239,7 @@ export default function StaffPage() {
               </p>
             )}
 
-            <StaffRegistrationUrlCard />
+            <StaffRegistrationUrlCard url={registrationUrl} />
 
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="mb-1 font-semibold text-slate-800">承認待ち（{pending.length}件）</h2>

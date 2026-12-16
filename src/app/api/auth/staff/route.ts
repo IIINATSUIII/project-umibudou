@@ -1,4 +1,6 @@
 import { NextRequest } from 'next/server'
+import { resolveAppUrl } from '@/lib/appBaseUrl'
+import { STAFF_REGISTER_LOGIN_PATH } from '@/lib/staffLoginDestination'
 import { requirePermission, staffJson } from '@/lib/staffAuth'
 import { sendStaffApprovalEmail } from '@/lib/staffEmail'
 import { getStaffRoleById } from '@/lib/staffRoles'
@@ -17,19 +19,20 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 function getLoginUrl(req: NextRequest): string {
-  const configuredBaseUrl = process.env.APP_BASE_URL?.trim()
-  try {
-    return new URL('/login', configuredBaseUrl || new URL(req.url).origin).toString()
-  } catch {
-    return new URL('/login', 'http://127.0.0.1:3030').toString()
-  }
+  return resolveAppUrl('/login', req.url)
 }
 
 export async function GET(req: NextRequest) {
   const auth = await requirePermission(req, 'staff.manage')
   if (!auth.ok) return auth.response
   if (!hasStaffDatabase()) return staffJson({ error: 'AUTH_UNAVAILABLE' }, { status: 503 })
-  try { return staffJson({ staff: await listStaffUsers() }) }
+  try {
+    return staffJson({
+      staff: await listStaffUsers(),
+      // 承認メールのログインリンクと同じく APP_BASE_URL を優先して、共有用の登録 URL を返す。
+      registrationUrl: resolveAppUrl(STAFF_REGISTER_LOGIN_PATH, req.url),
+    })
+  }
   catch { return staffJson({ error: 'スタッフ一覧を取得できませんでした' }, { status: 503 }) }
 }
 
