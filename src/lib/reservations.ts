@@ -29,6 +29,18 @@ export type CreateReservationOptions = {
   requestKey?: string
   /** 承認済みスタッフアカウントから解決した担当スタッフ名（指定時は固定マスタより優先）。 */
   resolvedStaffName?: string
+  /**
+   * 受付メールを送らずに保留する（公開予約の全体の上限に達したとき）。予約は保存し、メールは
+   * 送らない状態（dead_letter、lastError=HELD_BY_RATE_LIMIT）で記録する。スタッフは受付メールの再送で後から送れる。
+   */
+  holdReceipt?: boolean
+}
+
+/** 回数制限のために送らずに保留した受付メールの印 */
+export const RECEIPT_HELD_BY_RATE_LIMIT = 'HELD_BY_RATE_LIMIT'
+
+function heldReceipt(email: ReservationEmail, hold: boolean | undefined): ReservationEmail {
+  return hold ? { ...email, status: 'dead_letter', lastError: RECEIPT_HELD_BY_RATE_LIMIT } : email
 }
 
 export class ReservationIdempotencyConflictError extends Error {
@@ -77,13 +89,13 @@ function receiptFromReservation(
   }
 }
 
-async function queueReceiptIfMissing(reservation: Reservation, requestKey: string): Promise<void> {
+async function queueReceiptIfMissing(reservation: Reservation, requestKey: string, hold?: boolean): Promise<void> {
   try {
     const existing = (await store.getReservationEmails()).some(
       (email) => email.reservationId === reservation.id,
     )
     if (!existing)
-      await store.addReservationEmail(receiptFromReservation(reservation, requestKey, new Date().toISOString()))
+      await store.addReservationEmail(heldReceipt(receiptFromReservation(reservation, requestKey, new Date().toISOString()), hold))
   } catch {
     // The reservation is durable. The worker reconciles missing Outbox rows after storage recovers.
     console.error('[reservation-receipt] OUTBOX_WRITE_FAILED')
@@ -138,7 +150,7 @@ export async function createReservation(
       if (existing) {
         if (!samePublicRequest(existing, validated))
           throw new ReservationIdempotencyConflictError()
-        await queueReceiptIfMissing(existing, options.requestKey)
+        await queueReceiptIfMissing(existing, options.requestKey, options.holdReceipt)
         return existing
       }
     }
@@ -175,14 +187,14 @@ export async function createReservation(
     if (options.sendReceipt && options.requestKey && store.createPublicReservationWithReceipt) {
       const result = await store.createPublicReservationWithReceipt(
         reservation,
-        receiptFromReservation(reservation, options.requestKey, now),
+        heldReceipt(receiptFromReservation(reservation, options.requestKey, now), options.holdReceipt),
       )
       if (result.status === 'conflict') throw new ReservationIdempotencyConflictError()
       return result.reservation
     }
     await store.addReservation(reservation)
     if (options.sendReceipt && options.requestKey)
-      await queueReceiptIfMissing(reservation, options.requestKey)
+      await queueReceiptIfMissing(reservation, options.requestKey, options.holdReceipt)
     return reservation
   })
 }

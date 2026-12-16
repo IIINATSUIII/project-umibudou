@@ -12,6 +12,7 @@ import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError } from '@/lib/storeLock'
 import type { Reservation } from '@/types'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -44,6 +45,8 @@ async function findVerifiedReservation(reservationId: string, reservationToken: 
  * action: 'status' は申請状況の確認、'request' は申請の登録。申請だけではキャンセルは成立しない。
  */
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const body: unknown = await req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

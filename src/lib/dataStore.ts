@@ -88,6 +88,10 @@ export type RosterWriteOptions = { requireConfirmedReservation?: boolean }
 
 export interface DataStore {
   getReservations(): Promise<Reservation[]>
+  /** 公開予約の Idempotency-Key でできた予約を探す（PostgreSQL。未実装のストアは getReservations から探す） */
+  findReservationByPublicRequestKey?(requestKey: string): Promise<Reservation | undefined>
+  /** 指定の時刻以降に公開予約フォームから同じメールアドレス（小文字）でできた予約の数（PostgreSQL） */
+  countRecentPublicReservationsByEmail?(normalizedEmail: string, sinceIso: string): Promise<number>
   addReservation(data: ReservationInput): Promise<Reservation>
   getReservationEmails(): Promise<ReservationEmail[]>
   addReservationEmail(email: ReservationEmail): Promise<void | ReservationEmail>
