@@ -29,6 +29,8 @@ import {
 
 /** 水槽に入れる魚の数の上限（描画を軽く保つため）。新しいものから入れる */
 const MAX_IN_TANK = 24
+/** 食べたエサの数をまとめて保存する間隔 */
+const FEED_FLUSH_INTERVAL_MS = 3000
 
 function drawBackdrop(width: number, height: number, floor: number, ratio: number): HTMLCanvasElement {
   const backdrop = document.createElement('canvas')
@@ -149,6 +151,8 @@ export default function AquariumPage() {
   // 食べたエサの数を保存する先（読み込み時に開いて、ページを閉じるときに閉じる）
   const storeRef = useRef<CollectionStore | null>(null)
   const unsavedFeeds = useRef(new Map<string, number>())
+  // 食べたエサの数は、数秒ごとにまとめて保存する（1つ食べるたびに写真ごと書き直さない）
+  const queuedFeeds = useRef(new Map<string, number>())
   const stateRef = useRef({
     fishes: [] as SwimmingFish[],
     foods: [] as Food[],
@@ -163,6 +167,26 @@ export default function AquariumPage() {
     size: { cssWidth: 360, cssHeight: 450, ratio: 1 },
     backdrop: null as HTMLCanvasElement | null,
   })
+
+  const saveFeeds = useCallback(async (store: CollectionStore, amounts: ReadonlyMap<string, number>) => {
+    if (amounts.size === 0) return
+    try {
+      await store.addFedMany(amounts)
+    } catch {
+      if (store !== storeRef.current) return
+      const pending = unsavedFeeds.current
+      for (const [id, amount] of amounts) pending.set(id, (pending.get(id) ?? 0) + amount)
+      setFeedSaveFailed(true)
+    }
+  }, [])
+
+  /** たまったエサの数を、まとめて保存する */
+  const flushFeeds = useCallback(async (store: CollectionStore) => {
+    const queued = queuedFeeds.current
+    if (queued.size === 0) return
+    queuedFeeds.current = new Map()
+    await saveFeeds(store, queued)
+  }, [saveFeeds])
 
   // ---- コレクションを読み込む（切り抜きを選んでいない・切り抜けなかった魚は、泡に包んで泳がせる） ----
   useEffect(() => {
@@ -185,12 +209,29 @@ export default function AquariumPage() {
         }
       }
     })()
+    // まとめて保存する。画面を隠した・閉じたときも、残りを書く（スマホではそのまま閉じられることが多いため）
+    const flush = () => flushFeeds(store)
+    const timer = window.setInterval(flush, FEED_FLUSH_INTERVAL_MS)
+    const onHidden = () => { if (document.visibilityState === 'hidden') void flush() }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onHidden)
     return () => {
       cancelled = true
-      storeRef.current = null
-      void store.close().catch(() => undefined)
+      window.clearInterval(timer)
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onHidden)
+      // 以前に保存できなかった分も、最後にもう一度まとめて書く（画面を離れると再試行ボタンが押せないため）
+      for (const [id, amount] of unsavedFeeds.current) {
+        queuedFeeds.current.set(id, (queuedFeeds.current.get(id) ?? 0) + amount)
+      }
+      unsavedFeeds.current = new Map()
+      void flush().finally(() => {
+        // 作り直された（再表示された）後の保存先は消さない
+        if (storeRef.current === store) storeRef.current = null
+        void store.close().catch(() => undefined)
+      })
     }
-  }, [])
+  }, [flushFeeds])
 
   // ---- 魚を水槽に入れる ----
   useEffect(() => {
@@ -225,24 +266,13 @@ export default function AquariumPage() {
     }
   }, [entries])
 
-  const saveFeeds = useCallback(async (store: CollectionStore, id: string, amount = 1) => {
-    try {
-      await store.addFed(id, amount)
-    } catch {
-      if (store !== storeRef.current) return
-      const pending = unsavedFeeds.current
-      pending.set(id, (pending.get(id) ?? 0) + amount)
-      setFeedSaveFailed(true)
-    }
-  }, [])
-
   async function retryFeedSave() {
     const store = storeRef.current
     if (!store || unsavedFeeds.current.size === 0) return
     const pending = unsavedFeeds.current
     unsavedFeeds.current = new Map()
     setRetryingFeedSave(true)
-    await Promise.all(Array.from(pending, ([id, amount]) => saveFeeds(store, id, amount)))
+    await saveFeeds(store, pending)
     if (store !== storeRef.current) return
     setFeedSaveFailed(unsavedFeeds.current.size > 0)
     setRetryingFeedSave(false)
@@ -408,9 +438,8 @@ export default function AquariumPage() {
       state.fishes = result.fishes
       state.foods = result.foods
       // 食べたエサの数を保存する。段階が上がったら、知らせる
-      const store = storeRef.current
       for (const id of result.eaten) {
-        if (store) void saveFeeds(store, id)
+        queuedFeeds.current.set(id, (queuedFeeds.current.get(id) ?? 0) + 1)
         const fish = state.fishes.find((f) => f.id === id)
         if (fish) setSelectedFish((selected) => selected?.id === id ? { id, fed: fish.fed } : selected)
         if (fish && growthStage(fish.fed) > growthStage(fish.fed - 1)) {
