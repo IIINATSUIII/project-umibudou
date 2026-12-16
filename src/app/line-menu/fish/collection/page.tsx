@@ -36,10 +36,14 @@ export default function FishCollectionPage() {
   const [supported, setSupported] = useState<boolean | null>(null)
 
   const reload = useCallback(async () => {
+    const database = store.current ??= new CollectionStore()
     try {
-      store.current ??= new CollectionStore()
-      setEntries(sortNewestFirst(await store.current.list()))
+      const records = await database.list()
+      if (store.current !== database) return
+      setEntries(sortNewestFirst(records))
+      setError('')
     } catch (cause) {
+      if (store.current !== database) return
       setError(cause instanceof Error ? cause.message : 'コレクションを読み込めませんでした。')
       setEntries([])
     }
@@ -114,7 +118,15 @@ export default function FishCollectionPage() {
             この端末（ブラウザ）では、コレクションを保存できません。プライベートブラウズを使っている場合は、通常のブラウザで開いてください。
           </p>
         )}
-        {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && (
+          <div className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            <p role="alert">{error}</p>
+            {supported && (
+              <button type="button" onClick={() => void reload()}
+                className="mt-2 rounded-lg border border-red-700 px-3 py-2 font-semibold">読み込みを再試行</button>
+            )}
+          </div>
+        )}
 
         {entries === null ? (
           <p role="status" className="text-center text-sm text-slate-500">読み込み中…</p>

@@ -125,8 +125,11 @@ describe('メニューの表示（Navigation・AppShell）', () => {
 
     const html = renderToStaticMarkup(<Navigation />)
 
-    // 上部メニューと下部メニューの2か所で、同じ項目だけが強調される
-    expect(currentHrefs(html)).toEqual([expected, expected])
+    for (const page of [html, renderToStaticMarkup(<AppShell>本文</AppShell>)]) {
+      const header = page.match(/<header[^>]*sticky top-0[^>]*>.*?<\/header>/)?.[0] ?? ''
+      expect(currentHrefs(header)).toEqual([expected])
+      expect(page).not.toContain('fixed bottom-0')
+    }
   })
 
   it('別のパスが同じ文字列で始まっても予約管理を強調しない', () => {

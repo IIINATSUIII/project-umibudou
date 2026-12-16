@@ -3,6 +3,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import { QRCodeSVG } from 'qrcode.react'
+import QuestionnaireDoneNavigation from '@/components/QuestionnaireDoneNavigation'
+import { useAuthUser } from '@/lib/authContext'
 import type { QuestionnaireFormData } from '@/types'
 import { usePostalAddress } from '@/lib/usePostalAddress'
 
@@ -177,6 +179,7 @@ function submittedName(response: Partial<Pick<FormData, 'lastName' | 'firstName'
 
 export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
+  const authUser = useAuthUser()
   const [step, setStep] = useState<Step>('intro')
   const [form, setForm] = useState(BLANK)
   const { input: lookupPostalAddress, cancel: cancelPostalLookup, addressLookupFailed } = usePostalAddress((update) =>
@@ -185,6 +188,9 @@ export default function QuestionnairePage() {
   const [qId, setQId] = useState('')
   const [qrToken, setQrToken] = useState('')
   const [qrExpiresAt, setQrExpiresAt] = useState('')
+  const [sendingReceiptEmail, setSendingReceiptEmail] = useState(false)
+  const [receiptEmailSent, setReceiptEmailSent] = useState(false)
+  const [receiptEmailError, setReceiptEmailError] = useState('')
   const submissionLock = useRef(false)
   const initializedFor = useRef('')
   const submissionStorageKey = `questionnaire-submission:${id}`
@@ -1572,6 +1578,64 @@ export default function QuestionnairePage() {
                 {form.lastNameKana} {form.firstNameKana}
               </p>
             </div>
+            {qrToken && qId && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={!(form.email ?? '').trim() || sendingReceiptEmail}
+                  onClick={async () => {
+                    if (!(form.email ?? '').trim() || sendingReceiptEmail) return
+                    setSendingReceiptEmail(true)
+                    setReceiptEmailSent(false)
+                    setReceiptEmailError('')
+                    try {
+                      const res = await fetch('/api/public/questionnaires/receipt-email', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          reservationToken: id,
+                          questionnaireId: qId,
+                          qrToken,
+                        }),
+                      })
+                      const data = await res.json().catch(() => ({}))
+                      if (!res.ok) {
+                        setReceiptEmailError(
+                          typeof data.error === 'string'
+                            ? data.error
+                            : 'メールの送信に失敗しました。時間をおいて再度お試しください',
+                        )
+                        return
+                      }
+                      setReceiptEmailSent(true)
+                    } catch {
+                      setReceiptEmailError('通信エラーによりメールを送信できませんでした')
+                    } finally {
+                      setSendingReceiptEmail(false)
+                    }
+                  }}
+                  className="w-full rounded-xl bg-ocean-600 py-3 px-4 text-sm font-medium text-white transition-colors hover:bg-ocean-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {sendingReceiptEmail
+                    ? '送信中...'
+                    : receiptEmailSent
+                      ? '登録したメールアドレスへ送信しました'
+                      : (form.email ?? '').trim()
+                        ? '登録したメールアドレスに完了控えを送信'
+                        : 'メールアドレス未入力のため送信不可'}
+                </button>
+                {receiptEmailSent && (
+                  <p role="status" className="text-xs text-emerald-700">
+                    問診票で登録したメールアドレスへ完了控えを送信しました。
+                  </p>
+                )}
+                {receiptEmailError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {receiptEmailError}
+                  </p>
+                )}
+              </div>
+            )}
             {!isReplacementUrl && pendingSubmissions.length > 0 && (
               <div className="border-t border-gray-100 pt-4 space-y-2">
                 <p className="text-sm font-medium text-gray-700">未完了の送信があります</p>
@@ -1590,6 +1654,7 @@ export default function QuestionnairePage() {
                 次の参加者の問診票を入力する
               </button>
             )}
+            <QuestionnaireDoneNavigation user={authUser} />
           </div>
         )}
       </div>

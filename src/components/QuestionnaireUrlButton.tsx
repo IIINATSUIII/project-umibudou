@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Link2,
   Loader2,
+  Mail,
   QrCode,
   RefreshCw,
 } from 'lucide-react'
@@ -82,6 +83,31 @@ export default function QuestionnaireUrlButton({
     }
   }
 
+  async function sendEmail() {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/reservations/questionnaire-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: reservationId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === 'string' ? data.error : '問診票URLメールを送信できませんでした',
+        )
+      }
+      toast.success('登録メールアドレスへ問診URLを送信しました')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '問診票URLメールを送信できませんでした'
+      onError(msg)
+      toast.error(msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <DropdownMenu
@@ -122,6 +148,10 @@ export default function QuestionnaireUrlButton({
           <DropdownMenuItem onSelect={() => issue('copy')}>
             <Copy className="h-3.5 w-3.5 text-slate-500" />
             <span>問診URLをコピー</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={sendEmail}>
+            <Mail className="h-3.5 w-3.5 text-ocean-600" />
+            <span>メールで問診URLを送信</span>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => issue('checkin')}>
             <QrCode className="h-3.5 w-3.5 text-teal-600" />

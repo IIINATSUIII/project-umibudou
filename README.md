@@ -210,6 +210,8 @@ Vercel ダッシュボード → Settings → Environment Variables で以下を
 | `SESSION_SECRET` | ランダム 32 バイト hex |
 | `RESEND_API_KEY` | Resend APIキー |
 | `EMAIL_FROM` | Resendで認証済みの送信元 |
+| `EMAIL_WEBHOOK_URL` | 問診メールをGoogle Apps Script（Gmail）経由で送る場合のHTTPS Webhook URL（任意） |
+| `EMAIL_WEBHOOK_SECRET` | `EMAIL_WEBHOOK_URL` 用の共有シークレット（任意） |
 | `CRON_SECRET` | Sheets同期・受付メール送信・問診下書き期限削除のcron認証キー |
 | `APP_BASE_URL` | メール内ログインリンクとスタッフ登録用URLのベースURL（本番では必須。未設定時はリクエスト元のURL） |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | サービスアカウントのメール |

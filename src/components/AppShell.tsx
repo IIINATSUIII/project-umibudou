@@ -7,13 +7,14 @@ import { ChevronDown, LogOut, Menu, Plus, Waves, X } from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
 import { Button } from '@/components/ui/button'
+import TopTabs from '@/components/TopTabs'
 import CheckinNavCount from '@/components/CheckinNavCount'
 import { canCreateReservation, isNavItemActive, visibleNavItems } from '@/lib/navigation'
 import { useNavigationCheckinCount } from '@/lib/useCheckinInbox'
 import { cn } from '@/lib/utils'
 
 /**
- * スタッフ画面の共通の枠（上部バー・左メニュー・モバイルの下部メニュー）。
+ * スタッフ画面の共通の枠（上部バー・共通タブ・左メニュー）。
  * メニューは Navigation と同じく、役職の権限で使える画面だけを出す。
  */
 export default function AppShell({
@@ -120,6 +121,7 @@ export default function AppShell({
 
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </div>
+        <TopTabs navItems={navItems} pathname={pathname} pendingCheckinCount={pendingCheckinCount} />
       </header>
 
       <dialog
@@ -242,7 +244,7 @@ export default function AppShell({
       </dialog>
 
       {/* メイン領域 */}
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-4 py-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:py-6 md:pb-10 print:max-w-none print:p-0">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-4 py-5 md:px-6 md:py-6 md:pb-10 print:max-w-none print:p-0">
         {title && (
           <div className="md:hidden print:hidden">
             <h1 className="text-lg font-bold tracking-tight text-slate-900">{title}</h1>
@@ -251,41 +253,6 @@ export default function AppShell({
         )}
         {children}
       </main>
-
-      {/* モバイルボトムナビ */}
-      <nav
-        aria-label="モバイルナビゲーション"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
-      >
-        <div className="flex items-stretch">
-          {navItems.map((item) => {
-            const Icon = item.icon
-            const active = isNavItemActive(pathname, item.href)
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] leading-tight transition-colors',
-                  active ? 'font-semibold text-ocean-700' : 'font-medium text-slate-600 hover:text-slate-900'
-                )}
-              >
-                <span
-                  className={cn(
-                    'relative flex h-7 w-10 max-w-full items-center justify-center rounded-full transition-colors',
-                    active && 'bg-ocean-50 text-ocean-700'
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  <CheckinNavCount href={item.href} count={pendingCheckinCount} className="absolute -right-1 -top-1" />
-                </span>
-                <span>{item.mobileLabel}</span>
-              </Link>
-            )
-          })}
-        </div>
-      </nav>
     </div>
   )
 }

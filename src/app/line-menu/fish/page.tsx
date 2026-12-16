@@ -11,6 +11,7 @@ import FishFocusPreview from './FishFocusPreview'
 import SpriteChooser from './SpriteChooser'
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
+const LEAVE_MESSAGE = 'まだコレクションに保存されていません。このページを離れますか？'
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 const SPECIES_BY_NAME = [...SPECIES].sort((a, b) => a.ja.localeCompare(b.ja, 'ja'))
 
@@ -30,6 +31,7 @@ export default function FishGuidePage() {
   const [lastFocus, setLastFocus] = useState<FishFocus | undefined>()
   // コレクション（その端末のブラウザの中だけに保存）
   const store = useRef<CollectionStore | null>(null)
+  const savingCollection = useRef(false)
   const [pickedSpecies, setPickedSpecies] = useState<string>('') // '' = 判定の1位 / 'none' = わからない / 数字 = 選び直した魚
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [saveMessage, setSaveMessage] = useState('')
@@ -38,6 +40,8 @@ export default function FishGuidePage() {
   const [canCollect, setCanCollect] = useState(false)
   // 水槽で泳ぐ姿を選ぶ確認画面（縮小した写真を入れると開く）
   const [choosing, setChoosing] = useState<Blob | null>(null)
+  // 確認画面の場所（開いたら画面内へスクロールして、保存がまだ終わっていないことに気づけるようにする）
+  const chooserRef = useRef<HTMLDivElement>(null)
 
   function collection(): CollectionStore {
     store.current ??= new CollectionStore()
@@ -48,12 +52,36 @@ export default function FishGuidePage() {
   useEffect(() => {
     if (!isCollectionSupported()) return
     setCanCollect(true)
-    collection().list().then((entries) => setFoundCount(countFound(entries))).catch(() => setFoundCount(null))
+    const database = collection()
+    database.list().then((entries) => {
+      if (store.current === database) setFoundCount(countFound(entries))
+    }).catch(() => {
+      if (store.current === database) setFoundCount(null)
+    })
     return () => {
-      void store.current?.close()
       store.current = null
+      void database.close()
     }
   }, [])
+
+  // 確認画面を開いたら、画面の中へスクロールする（スマホでは画面外に出てしまい、保存済みと思って離れてしまうため）
+  useEffect(() => {
+    if (!choosing) return
+    // 「動きを減らす」設定のときは、なめらかなスクロールをしない
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    chooserRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
+  }, [choosing])
+
+  // 確認画面を開いたまま（まだ保存していない状態で）ページを離れようとしたら、ブラウザの確認を出す
+  useEffect(() => {
+    if (!choosing) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [choosing])
 
   useEffect(() => {
     if (!image) {
@@ -134,42 +162,64 @@ export default function FishGuidePage() {
   // 「コレクションに追加」: 写真を縮小して、水槽で泳ぐ姿を選ぶ確認画面を開く（保存は、選んだあと）
   async function startAdding() {
     if (!image || choosingOrSaving || judging) return
+    const request = judgmentRequest.current
     setSaveState('saving')
     setSaveMessage('')
     try {
-      setChoosing(await downscalePhoto(image))
+      const photo = await downscalePhoto(image)
+      if (request === judgmentRequest.current) setChoosing(photo)
     } catch (cause) {
-      setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      if (request === judgmentRequest.current) {
+        setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      }
     } finally {
-      setSaveState('idle')
+      if (request === judgmentRequest.current) setSaveState('idle')
     }
   }
 
   // 確認画面で姿を選んだら保存する（sprite が null なら、泡に包んで泳ぐ）
   async function addToCollection(sprite: Blob | null) {
-    if (!choosing) return
+    if (!choosing || savingCollection.current) return
+    const database = collection()
+    savingCollection.current = true
+    setSaveMessage('')
     try {
-      await collection().add({
+      await database.add({
         speciesId: speciesIdToAdd,
         source: pickedSpecies === '' ? 'ai' : 'manual',
         topProbability: topCandidate?.probability ?? 0,
         photo: choosing,
         sprite,
       })
+      if (store.current !== database) return
       void requestPersistentStorage()
       setSaveState('saved')
       setSaveMessage(sprite ? 'コレクションに追加しました。水槽で、この姿で泳ぎます。' : 'コレクションに追加しました。水槽では、泡に包まれて泳ぎます。')
       setChoosing(null)
-      void collection().list().then((entries) => setFoundCount(countFound(entries))).catch(() => setFoundCount(null))
+      void database.list().then((entries) => {
+        if (store.current === database) setFoundCount(countFound(entries))
+      }).catch(() => {
+        if (store.current === database) setFoundCount(null)
+      })
     } catch (cause) {
-      setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      if (store.current === database) {
+        setSaveMessage(cause instanceof Error ? cause.message : '追加できませんでした。')
+      }
+    } finally {
+      savingCollection.current = false
     }
+  }
+
+  // 画面内のリンク（Next.js のページ移動）では beforeunload が出ないため、保存前なら確かめる。
+  // onNavigate は、Ctrl／⌘・中クリックで新しいタブに開くときは呼ばれない（そのときは確かめない）
+  function confirmLeave(event: { preventDefault(): void }) {
+    if (choosing && !window.confirm(LEAVE_MESSAGE)) event.preventDefault()
   }
 
   return (
     <main className="min-h-screen bg-background px-4 py-7">
       <div className="mx-auto max-w-md">
-        <Link href="/line-menu" className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
+        <Link href="/line-menu" onNavigate={confirmLeave} className="text-sm font-medium text-teal-800 hover:underline">← メニューへ</Link>
         <header className="mb-6 mt-5 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-600 text-3xl text-white shadow" aria-hidden="true">🐠</div>
           <h1 className="mt-4 text-2xl font-bold text-slate-900">おさかな図鑑</h1>
@@ -266,22 +316,30 @@ export default function FishGuidePage() {
                     </select>
                   </label>
                   {choosing ? (
-                    <SpriteChooser
-                      photo={choosing}
-                      expectedSpeciesId={speciesIdToAdd}
-                      originalProbability={topCandidate?.probability ?? 0}
-                      confirmLabel="コレクションに追加"
-                      onConfirm={addToCollection}
-                      onCancel={() => setChoosing(null)}
-                    />
+                    <div ref={chooserRef} className="space-y-2">
+                      <p role="status" data-testid="chooser-not-saved-yet" className="rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-950">
+                        まだ保存されていません。泳ぐ姿を選んで「コレクションに追加」を押すと保存されます。
+                      </p>
+                      <SpriteChooser
+                        photo={choosing}
+                        expectedSpeciesId={speciesIdToAdd}
+                        originalProbability={topCandidate?.probability ?? 0}
+                        confirmLabel="コレクションに追加"
+                        onConfirm={addToCollection}
+                        onCancel={() => setChoosing(null)}
+                      />
+                    </div>
                   ) : (
                     <button type="button" onClick={() => void startAdding()} disabled={saveState !== 'idle'}
                       className="w-full rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60">
-                      {saveState === 'saving' ? '準備しています…' : saveState === 'saved' ? '✓ 追加しました' : '📚 コレクションに追加'}
+                      {saveState === 'saving' ? '準備しています…' : saveState === 'saved' ? '✓ 追加しました' : '📚 コレクションに追加（次に泳ぐ姿を選びます）'}
                     </button>
                   )}
                   {saveMessage && <p role="status" className={`text-xs ${saveState === 'saved' ? 'text-emerald-700' : 'text-red-700'}`}>{saveMessage}</p>}
-                  <p className="text-xs leading-relaxed text-slate-500">写真は縮小して、<b>この端末の中だけ</b>に保存します（撮影場所の情報は残りません）。</p>
+                  <p className="text-xs leading-relaxed text-slate-500" data-testid="storage-note">
+                    写真は縮小して、<b>この端末・このブラウザの中だけ</b>に保存します（撮影場所の情報は残りません）。
+                    LINEの中で開いた場合とSafari・Chromeで開いた場合は保存先が別のため、いつも同じ開き方で使ってください。
+                  </p>
                 </div>
               ) : (
                 <p className="text-xs text-slate-500">この端末（ブラウザ）では、コレクションに保存できません。</p>
@@ -289,7 +347,7 @@ export default function FishGuidePage() {
           )}
         </section>
 
-        <Link href="/line-menu/fish/collection" data-testid="collection-link"
+        <Link href="/line-menu/fish/collection" onNavigate={confirmLeave} data-testid="collection-link"
           className="mt-4 flex items-center justify-between rounded-2xl border border-sky-200 bg-white p-4 text-sm font-semibold text-sky-800 shadow-sm transition hover:bg-sky-50">
           <span>📚 コレクションを見る</span>
           <span className="text-xs font-normal text-slate-500">{foundCount === null ? '' : `${foundCount} / ${SPECIES.length}種 見つけた`}</span>

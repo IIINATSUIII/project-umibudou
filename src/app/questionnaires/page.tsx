@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import Navigation from '@/components/Navigation'
+import AppShell from '@/components/AppShell'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth } from '@/lib/authContext'
 import { fetchQuestionnaireListItems } from '@/lib/api'
@@ -55,7 +55,13 @@ const CHECKIN_FILTER_LABELS: Record<CheckinFilter, string> = {
 }
 
 function LoadingScreen() {
-  return <div className="min-h-screen flex items-center justify-center text-gray-400 text-sm">読み込み中…</div>
+  return (
+    <AppShell title="問診票">
+      <div className="flex min-h-[40vh] items-center justify-center text-sm text-muted-foreground">
+        読み込み中…
+      </div>
+    </AppShell>
+  )
 }
 
 // useSearchParams を使う都合上、Suspense 境界の内側に本体を置く
@@ -130,14 +136,20 @@ function QuestionnairesView() {
   const remaining = filtered.length - visible.length
 
   return (
-    <div className="min-h-screen">
-      <Navigation />
-      <main className="max-w-5xl mx-auto px-4 py-6 pb-20 md:pb-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold text-gray-800 flex-1">🩺 問診票</h1>
-          <span className="text-sm text-gray-500">{filtered.length}件</span>
-          <button onClick={() => void load()} className="text-xs border rounded-lg px-2 py-1">更新</button>
-        </div>
+    <AppShell
+      title="問診票"
+      subtitle={`${filtered.length}件`}
+      actions={
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+        >
+          更新
+        </button>
+      }
+    >
+      <div className="space-y-4">
 
         {error && (
           <div role="alert" className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">{error}</div>
@@ -257,8 +269,8 @@ function QuestionnairesView() {
             )}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </AppShell>
   )
 }
 

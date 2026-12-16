@@ -85,6 +85,10 @@ export type CreatedReservationResponse = {
   id?: string
   questionnaireToken?: string
   questionnaireTokenExpiresAt?: string
+  questionnaireEmail?: {
+    sent: boolean
+    reason?: 'not_configured' | 'send_failed'
+  }
 }
 
 export async function createReservation(
