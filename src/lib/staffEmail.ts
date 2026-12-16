@@ -1,3 +1,5 @@
+import { escapeEmailHtml, getEmailReplyTo, getEmailShopName } from '@/lib/emailConfig'
+
 export type StaffApprovalEmailResult =
   | { sent: true; provider: 'resend' }
   | { sent: false; reason: 'not_configured' | 'send_failed' }
@@ -8,15 +10,6 @@ type StaffApprovalEmailInput = {
   role: 'admin' | 'staff'
   roleName?: string
   loginUrl: string
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
 }
 
 function roleLabel(role: StaffApprovalEmailInput['role'], roleName?: string): string {
@@ -36,14 +29,17 @@ export async function sendStaffApprovalEmail(
   const from = process.env.EMAIL_FROM?.trim()
   if (!apiKey || !from) return { sent: false, reason: 'not_configured' }
 
-  const safeName = escapeHtml(input.displayName)
-  const safeEmail = escapeHtml(input.to)
-  const safeLoginUrl = escapeHtml(input.loginUrl)
-  const safeRole = escapeHtml(roleLabel(input.role, input.roleName))
+  const shopName = getEmailShopName()
+  const replyTo = getEmailReplyTo()
+  const safeShopName = escapeEmailHtml(shopName)
+  const safeName = escapeEmailHtml(input.displayName)
+  const safeEmail = escapeEmailHtml(input.to)
+  const safeLoginUrl = escapeEmailHtml(input.loginUrl)
+  const safeRole = escapeEmailHtml(roleLabel(input.role, input.roleName))
   const text = [
     `${input.displayName} 様`,
     '',
-    '沖ダイブ・パートナーのスタッフアカウントが管理者に承認され、ログインできるようになりました。',
+    `${shopName}のスタッフアカウントが管理者に承認され、ログインできるようになりました。`,
     `登録メールアドレス: ${input.to}`,
     `役職: ${roleLabel(input.role, input.roleName)}`,
     '',
@@ -54,7 +50,7 @@ export async function sendStaffApprovalEmail(
   ].join('\n')
   const html = `
     <p>${safeName} 様</p>
-    <p>沖ダイブ・パートナーのスタッフアカウントが管理者に承認され、ログインできるようになりました。</p>
+    <p>${safeShopName}のスタッフアカウントが管理者に承認され、ログインできるようになりました。</p>
     <p>登録メールアドレス: ${safeEmail}</p>
     <p>権限: ${safeRole}</p>
     <p><a href="${safeLoginUrl}">ログイン画面を開く</a></p>
@@ -71,7 +67,8 @@ export async function sendStaffApprovalEmail(
       body: JSON.stringify({
         from,
         to: [input.to],
-        subject: 'スタッフアカウントが承認されました',
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        subject: `【${shopName}】スタッフアカウントが承認されました`,
         text,
         html,
       }),

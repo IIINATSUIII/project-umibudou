@@ -237,5 +237,37 @@ describe('問診票メール送信 API（スタッフ問診URL送信 / 問診完
     expect(sentBody.text).toContain(
       `https://project-umibudou-mu.vercel.app/questionnaire/${RESERVATION_TOKEN}`,
     )
+    expect(sentBody.text).toContain('本メールは送信専用アドレスから自動送信されています')
+  })
+
+  it('Resend と GAS Webhook が両方設定されている場合は Resend を優先し、reply_to と店舗問い合わせ先を反映する', async () => {
+    vi.stubEnv('EMAIL_WEBHOOK_URL', 'https://script.google.com/macros/s/test-deploy/exec')
+    vi.stubEnv('EMAIL_WEBHOOK_SECRET', 'gas-shared-secret-value')
+    vi.stubEnv('EMAIL_REPLY_TO', 'support@example.com')
+    vi.stubEnv('SHOP_NAME', '沖縄マリンショップ')
+    vi.stubEnv('SHOP_CONTACT_INFO', 'TEL 098-111-2222')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: 'email_resend_priority' }), { status: 200 }),
+    )
+    const token = await createSessionToken('owner@example.com', { role: 'admin' })
+    const req = new NextRequest('http://localhost/api/reservations/questionnaire-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE}=${token}`,
+      },
+      body: JSON.stringify({ id: 'R-100' }),
+    })
+
+    const res = await sendStaffQuestionnaireUrlEmail(req)
+    expect(res.status).toBe(200)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe('https://api.resend.com/emails')
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(sentBody.subject).toContain('【沖縄マリンショップ】')
+    expect(sentBody.reply_to).toBe('support@example.com')
+    expect(sentBody.text).toContain('本メールは送信専用アドレスから自動送信されています')
+    expect(sentBody.text).toContain('お問い合わせ先: TEL 098-111-2222')
+    expect(sentBody.html).toContain('お問い合わせ先: TEL 098-111-2222')
   })
 })

@@ -96,15 +96,24 @@ GOOGLE_SPREADSHEET_ID=your_spreadsheet_id
 - サービスアカウントの作成手順・シート構成は [03_基本設計書_DB設計編.md](03_基本設計書_DB設計編.md) を参照
 - 未設定の間は自動的にローカル保存（`data/*.json`）にフォールバックします
 
-## 6. 予約受付メール（任意）
+## 6. 本番メール送信設定（任意・納品時必須）
 
-申込者への受付完了メールを有効にする場合は、Resendで送信ドメインを認証し、次の環境変数を設定します。
+お客様向けの予約受付メール・問診票 URL 案内・問診完了控え・スタッフ承認メールを有効にする場合は、**クライアント所有の独自ドメインを Resend で認証**し、次の環境変数を設定します。
 
 ```env
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxx
-RESEND_FROM_EMAIL="海ぶどうギャング <noreply@example.com>"
+EMAIL_FROM="沖ダイブ・パートナー <noreply@example.com>"
+# 任意（返信先・件名の店舗名・本文末尾の問い合わせ先）
+EMAIL_REPLY_TO=info@example.com
+SHOP_NAME=沖ダイブ・パートナー
+SHOP_CONTACT_INFO="TEL 098-000-0000 / info@example.com"
 CRON_SECRET=ランダムな長い文字列
 ```
+
+### 本番納品時のドメイン認証・切り替え手順
+1. クライアント名義の Resend アカウントで送信元ドメイン（例: `example.com`）を追加し、DNS に **SPF / DKIM / DMARC** レコードを設定して認証（Verified）を完了する。
+2. テスト送信を行い、Gmail 受信画面の「メッセージのソースを表示」で `Authentication-Results` が `spf=pass` / `dkim=pass` / `dmarc=pass` になっていることを確認する。
+3. 本番環境（Vercel 等）の環境変数から開発・暫定用の `EMAIL_WEBHOOK_URL` / `EMAIL_WEBHOOK_SECRET` を削除し、開発者個人の Google Apps Script（GAS）デプロイも停止・削除する（※ `RESEND_API_KEY` と `EMAIL_FROM` が設定されている場合はコード側でも Resend を優先します）。
 
 Google Sheets構成では、設定後にスタッフ認証済みで `POST /api/setup` を実行し、「予約受付メール」シートを追加します。`POST /api/cron/reservation-emails` を外部スケジューラーから `Authorization: Bearer ${CRON_SECRET}` 付きで定期実行してください。
 

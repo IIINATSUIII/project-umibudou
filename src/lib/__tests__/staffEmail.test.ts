@@ -61,6 +61,28 @@ describe('スタッフ承認メール', () => {
       loginUrl: 'https://example.com/login',
     })).resolves.toEqual({ sent: false, reason: 'send_failed' })
   })
+
+  it('SHOP_NAME と EMAIL_REPLY_TO を件名・本文・reply_to へ反映する', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_test_key')
+    vi.stubEnv('EMAIL_FROM', 'noreply@example.com')
+    vi.stubEnv('EMAIL_REPLY_TO', 'owner@example.com')
+    vi.stubEnv('SHOP_NAME', '南国ダイブ')
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: 'email-id-2' }), { status: 200 }),
+    )
+
+    await expect(sendStaffApprovalEmail({
+      to: 'staff@example.com',
+      displayName: 'テストスタッフ',
+      role: 'staff',
+      loginUrl: 'https://example.com/login',
+    })).resolves.toEqual({ sent: true, provider: 'resend' })
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    expect(body.subject).toBe('【南国ダイブ】スタッフアカウントが承認されました')
+    expect(body.reply_to).toBe('owner@example.com')
+    expect(body.text).toContain('南国ダイブのスタッフアカウントが管理者に承認され')
+  })
 })
 
 

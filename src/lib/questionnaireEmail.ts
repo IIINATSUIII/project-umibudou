@@ -1,3 +1,11 @@
+import {
+  buildNoReplyFooterHtml,
+  buildNoReplyFooterLines,
+  escapeEmailHtml,
+  getEmailReplyTo,
+  getEmailShopName,
+} from '@/lib/emailConfig'
+
 export type QuestionnaireEmailResult =
   | { sent: true; provider: 'resend' | 'webhook' }
   | { sent: false; reason: 'not_configured' | 'send_failed' }
@@ -20,15 +28,6 @@ type QuestionnaireCompletionEmailInput = {
   courseName: string
   qrExpiresAt?: string
   checkinPageUrl?: string
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
 }
 
 /** APP_BASE_URL が設定されていれば優先し、なければリクエストオリジンから公開ベース URL を組み立てる。 */
@@ -61,7 +60,8 @@ async function sendViaWebhook(payload: {
         subject: payload.subject,
         text: payload.text,
         html: payload.html,
-        senderName: '沖ダイブ・パートナー',
+        senderName: getEmailShopName(),
+        ...(getEmailReplyTo() ? { replyTo: getEmailReplyTo() } : {}),
       }),
       signal: AbortSignal.timeout(15_000),
     })
@@ -92,59 +92,65 @@ async function sendEmail(payload: {
   html: string
   logLabel: string
 }): Promise<QuestionnaireEmailResult> {
+  // 本番推奨の Resend 設定が揃っていれば優先し、未設定時のみ開発・暫定用の Webhook（GAS）へフォールバックする。
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  const from = process.env.EMAIL_FROM?.trim()
+  if (apiKey && from) {
+    const replyTo = getEmailReplyTo()
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [payload.to],
+          ...(replyTo ? { reply_to: replyTo } : {}),
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+
+      if (!response.ok) {
+        console.error(`[${payload.logLabel}] provider rejected message`, { status: response.status })
+        return { sent: false, reason: 'send_failed' }
+      }
+      return { sent: true, provider: 'resend' }
+    } catch (error) {
+      console.error(
+        `[${payload.logLabel}] provider request failed`,
+        error instanceof Error ? error.message : 'unknown error',
+      )
+      return { sent: false, reason: 'send_failed' }
+    }
+  }
+
   const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim()
   const webhookSecret = process.env.EMAIL_WEBHOOK_SECRET?.trim()
   if (webhookUrl && webhookSecret && /^https:\/\//i.test(webhookUrl)) {
     return sendViaWebhook({ ...payload, webhookUrl, secret: webhookSecret })
   }
 
-  const apiKey = process.env.RESEND_API_KEY?.trim()
-  const from = process.env.EMAIL_FROM?.trim()
-  if (!apiKey || !from) return { sent: false, reason: 'not_configured' }
-
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from,
-        to: [payload.to],
-        subject: payload.subject,
-        text: payload.text,
-        html: payload.html,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    })
-
-    if (!response.ok) {
-      console.error(`[${payload.logLabel}] provider rejected message`, { status: response.status })
-      return { sent: false, reason: 'send_failed' }
-    }
-    return { sent: true, provider: 'resend' }
-  } catch (error) {
-    console.error(
-      `[${payload.logLabel}] provider request failed`,
-      error instanceof Error ? error.message : 'unknown error',
-    )
-    return { sent: false, reason: 'send_failed' }
-  }
+  return { sent: false, reason: 'not_configured' }
 }
 
 /** スタッフの新規予約登録後に、予約時のメールアドレスへ問診票 URL を送信する。 */
 export async function sendQuestionnaireUrlEmail(
   input: QuestionnaireUrlEmailInput,
 ): Promise<QuestionnaireEmailResult> {
-  const safeName = escapeHtml(input.guestName)
-  const safeReservationId = escapeHtml(input.reservationId)
-  const safeDiveDate = escapeHtml(input.diveDate)
-  const safeTimeSlot = escapeHtml(input.timeSlotLabel)
-  const safeCourse = escapeHtml(input.courseName)
-  const safeUrl = escapeHtml(input.questionnaireUrl)
+  const shopName = getEmailShopName()
+  const safeName = escapeEmailHtml(input.guestName)
+  const safeReservationId = escapeEmailHtml(input.reservationId)
+  const safeDiveDate = escapeEmailHtml(input.diveDate)
+  const safeTimeSlot = escapeEmailHtml(input.timeSlotLabel)
+  const safeCourse = escapeEmailHtml(input.courseName)
+  const safeUrl = escapeEmailHtml(input.questionnaireUrl)
 
-  const subject = `【沖ダイブ・パートナー】電子問診票のご入力案内（${input.diveDate}）`
+  const subject = `【${shopName}】電子問診票のご入力案内（${input.diveDate}）`
   const text = [
     `${input.guestName} 様`,
     '',
@@ -158,6 +164,7 @@ export async function sendQuestionnaireUrlEmail(
     `コース: ${input.courseName}`,
     '',
     'ご不明な点がありましたらショップまでお問い合わせください。',
+    ...buildNoReplyFooterLines(),
   ].join('\n')
 
   const html = `
@@ -171,6 +178,7 @@ export async function sendQuestionnaireUrlEmail(
       <tr><th align="left">コース</th><td>${safeCourse}</td></tr>
     </tbody></table>
     <p>ご不明な点がありましたらショップまでお問い合わせください。</p>
+    ${buildNoReplyFooterHtml()}
   `
 
   return sendEmail({
@@ -189,17 +197,18 @@ export async function sendQuestionnaireUrlEmail(
 export async function sendQuestionnaireCompletionEmail(
   input: QuestionnaireCompletionEmailInput,
 ): Promise<QuestionnaireEmailResult> {
-  const safeName = escapeHtml(input.guestName)
-  const safeQId = escapeHtml(input.questionnaireId)
-  const safeDiveDate = escapeHtml(input.diveDate)
-  const safeCourse = escapeHtml(input.courseName)
+  const shopName = getEmailShopName()
+  const safeName = escapeEmailHtml(input.guestName)
+  const safeQId = escapeEmailHtml(input.questionnaireId)
+  const safeDiveDate = escapeEmailHtml(input.diveDate)
+  const safeCourse = escapeEmailHtml(input.courseName)
   const expiryText = input.qrExpiresAt
     ? new Date(input.qrExpiresAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
     : ''
-  const safeExpiry = escapeHtml(expiryText)
-  const safeCheckinUrl = input.checkinPageUrl ? escapeHtml(input.checkinPageUrl) : ''
+  const safeExpiry = escapeEmailHtml(expiryText)
+  const safeCheckinUrl = input.checkinPageUrl ? escapeEmailHtml(input.checkinPageUrl) : ''
 
-  const subject = `【沖ダイブ・パートナー】問診票の提出完了のお知らせ（${input.diveDate}）`
+  const subject = `【${shopName}】問診票の提出完了のお知らせ（${input.diveDate}）`
   const textLines = [
     `${input.guestName} 様`,
     '',
@@ -213,6 +222,7 @@ export async function sendQuestionnaireCompletionEmail(
     ...(input.checkinPageUrl ? ['', `受付 QR の再確認ページ: ${input.checkinPageUrl}`] : []),
     '',
     '※ 本メールには健康状態などの回答内容は記載していません。',
+    ...buildNoReplyFooterLines(),
   ]
 
   const html = `
@@ -226,6 +236,7 @@ export async function sendQuestionnaireCompletionEmail(
     </tbody></table>
     ${safeCheckinUrl ? `<p><a href="${safeCheckinUrl}">受付 QR を再確認する</a></p>` : ''}
     <p>※ 本メールには健康状態などの回答内容は記載していません。</p>
+    ${buildNoReplyFooterHtml()}
   `
 
   return sendEmail({
