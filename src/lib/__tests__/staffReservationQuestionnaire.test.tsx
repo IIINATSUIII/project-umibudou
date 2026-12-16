@@ -10,11 +10,6 @@ const mock = vi.hoisted(() => ({
   getStaffUserById: vi.fn(),
 }))
 
-vi.mock('qrcode.react', () => ({
-  QRCodeSVG: ({ value, size }: { value: string; size?: number }) => (
-    <svg data-testid="questionnaire-qr" data-value={value} width={size} />
-  ),
-}))
 vi.mock('@/lib/dataStore', () => ({
   store: {
     getReservations: vi.fn(),
@@ -253,15 +248,14 @@ describe('POST /api/reservations — 問診票トークン返却（#142）', () 
   })
 })
 
-describe('StaffReservationComplete（#142）', () => {
+describe('StaffReservationComplete', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('有効な問診トークンと origin がある場合、予約内容・QRコード・問診回答リンク・コピー・一覧戻り導線を表示する', () => {
+  it('有効な問診トークンとメールアドレスがある場合、予約完了表示と問診票送信ボタンのみを表示し、QRコードやURLコピー・直接回答リンクは出さない', () => {
     const html = renderToStaticMarkup(
       <StaffReservationComplete
-        origin="https://example.com"
         reservation={{
           id: 'R-20990101-abc',
           diveDate: '2099-01-01',
@@ -269,6 +263,7 @@ describe('StaffReservationComplete（#142）', () => {
           courseName: '体験ダイビング',
           guestName: '山田 太郎',
           guestCount: 2,
+          guestEmail: 'taro@example.com',
           questionnaireToken: 'tok+a/b?c#d',
           questionnaireTokenExpiresAt: '2099-01-01T15:00:00.000Z',
         }}
@@ -276,47 +271,69 @@ describe('StaffReservationComplete（#142）', () => {
       />
     )
 
-    expect(html).toContain('予約を登録しました')
+    expect(html).toContain('予約が完了しました')
     expect(html).toContain('R-20990101-abc')
     expect(html).toContain('2099-01-01（午前）')
     expect(html).toContain('体験ダイビング')
     expect(html).toContain('山田 太郎 様（2名）')
-    expect(html).toContain('href="/questionnaire/tok%2Ba%2Fb%3Fc%23d"')
-    expect(html).toContain('問診票を回答する')
-    expect(html).toContain('問診URLをコピー')
-    expect(html).toContain('data-testid="questionnaire-qr"')
-    expect(html).toContain('data-value="https://example.com/questionnaire/tok%2Ba%2Fb%3Fc%23d"')
+    expect(html).toContain('問診票を送信')
+    expect(html).not.toContain('href="/questionnaire/')
+    expect(html).not.toContain('問診票を回答する')
+    expect(html).not.toContain('問診URLをコピー')
+    expect(html).not.toContain('data-testid="questionnaire-qr"')
+    expect(html).not.toContain('QRコード')
     expect(html).toContain('href="/reservations"')
     expect(html).toContain('予約一覧へ戻る')
     expect(html).toContain('続けて予約を登録する')
   })
 
-  it('SSR など origin 未確定時は相対パスの QR コードを描画せずコピーボタンを無効にする', () => {
+  it('自動送信済みの場合は送信完了メッセージと再送信ボタンを表示する', () => {
     const html = renderToStaticMarkup(
       <StaffReservationComplete
         reservation={{
-          id: 'R-20990101-ssr',
+          id: 'R-20990101-sent',
           diveDate: '2099-01-01',
           timeSlotLabel: '午前',
           courseName: '体験ダイビング',
           guestName: '山田 太郎',
           guestCount: 1,
-          questionnaireToken: 'tok_ssr_123',
+          guestEmail: 'taro@example.com',
+          questionnaireToken: 'tok_sent_123',
+          questionnaireTokenExpiresAt: '2099-01-01T15:00:00.000Z',
+          questionnaireEmail: { sent: true },
+        }}
+        onCreateAnother={() => undefined}
+      />
+    )
+
+    expect(html).toContain('問診票を再送信')
+    expect(html).toContain('登録されたメールアドレスへ問診票を送信しました。')
+  })
+
+  it('メールアドレス未入力時は送信ボタンを無効にする', () => {
+    const html = renderToStaticMarkup(
+      <StaffReservationComplete
+        reservation={{
+          id: 'R-20990101-noemail',
+          diveDate: '2099-01-01',
+          timeSlotLabel: '午前',
+          courseName: '体験ダイビング',
+          guestName: '山田 太郎',
+          guestCount: 1,
+          questionnaireToken: 'tok_noemail_123',
           questionnaireTokenExpiresAt: '2099-01-01T15:00:00.000Z',
         }}
         onCreateAnother={() => undefined}
       />
     )
 
-    expect(html).toContain('href="/questionnaire/tok_ssr_123"')
-    expect(html).not.toContain('data-testid="questionnaire-qr"')
+    expect(html).toContain('登録メールアドレス未入力のため送信不可')
     expect(html).toContain('disabled=""')
   })
 
-  it('過去日（ダイブ日超過）では問診リンクやQRコードを出さず、再発行を促さない期限切れ案内を表示する', () => {
+  it('過去日（ダイブ日超過）では問診票送信ボタンやQRコードを出さず、再発行を促さない期限切れ案内を表示する', () => {
     const html = renderToStaticMarkup(
       <StaffReservationComplete
-        origin="https://example.com"
         reservation={{
           id: 'R-20200101-old',
           diveDate: '2020-01-01',
@@ -324,6 +341,7 @@ describe('StaffReservationComplete（#142）', () => {
           courseName: 'ファンダイビング',
           guestName: '過去 太郎',
           guestCount: 1,
+          guestEmail: 'old@example.com',
           questionnaireToken: 'tok_expired_123',
           questionnaireTokenExpiresAt: '2020-01-01T15:00:00.000Z',
         }}
@@ -331,9 +349,7 @@ describe('StaffReservationComplete（#142）', () => {
       />
     )
 
-    expect(html).not.toContain('href="/questionnaire/tok_expired_123"')
-    expect(html).not.toContain('問診票を回答する')
-    expect(html).not.toContain('問診URLをコピー')
+    expect(html).not.toContain('問診票を送信')
     expect(html).not.toContain('data-testid="questionnaire-qr"')
     expect(html).toContain('ダイブ日を過ぎているため、問診票URLは有効期限切れです。')
     expect(html).not.toContain('再発行')
@@ -345,13 +361,12 @@ describe('StaffReservationComplete（#142）', () => {
     ['未発行', undefined, undefined],
     ['不正な期限文字列', 'tok_invalid_date', 'not-a-date'],
     ['期限と同時刻（境界値）', 'tok_boundary', '2099-01-01T15:00:00.000Z'],
-  ])('%sでは問診リンクやQRコードを出さず案内文を表示する', (_label, token, expiresAt) => {
+  ])('%sでは問診票送信ボタンやQRコードを出さず案内文を表示する', (_label, token, expiresAt) => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2099-01-01T15:00:00.000Z'))
 
     const html = renderToStaticMarkup(
       <StaffReservationComplete
-        origin="https://example.com"
         reservation={{
           id: 'R-20990102-edge',
           diveDate: '2099-01-02',
@@ -359,6 +374,7 @@ describe('StaffReservationComplete（#142）', () => {
           courseName: '体験ダイビング',
           guestName: '境界 太郎',
           guestCount: 1,
+          guestEmail: 'edge@example.com',
           questionnaireToken: token,
           questionnaireTokenExpiresAt: expiresAt,
         }}
@@ -366,8 +382,7 @@ describe('StaffReservationComplete（#142）', () => {
       />
     )
 
-    expect(html).not.toContain('問診票を回答する')
-    expect(html).not.toContain('問診URLをコピー')
+    expect(html).not.toContain('問診票を送信')
     expect(html).not.toContain('data-testid="questionnaire-qr"')
     expect(html).toContain('未発行または利用できない状態')
   })

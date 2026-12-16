@@ -1,9 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
-import { QRCodeSVG } from 'qrcode.react'
-import { CheckCircle2, ClipboardList, Copy, Check, Mail, Plus, ArrowLeft } from 'lucide-react'
+import { CheckCircle2, Mail, Plus, ArrowLeft } from 'lucide-react'
 
 export type StaffCreatedReservation = {
   id: string
@@ -43,41 +42,19 @@ function isTokenActive(
 export default function StaffReservationComplete({
   reservation,
   onCreateAnother,
-  origin: initialOrigin,
 }: {
   reservation: StaffCreatedReservation
   onCreateAnother: () => void
-  origin?: string
 }) {
-  const [copied, setCopied] = useState(false)
-  const [copyError, setCopyError] = useState('')
   const [sendingEmail, setSendingEmail] = useState(false)
   const [emailSent, setEmailSent] = useState(reservation.questionnaireEmail?.sent === true)
   const [emailError, setEmailError] = useState(
     reservation.questionnaireEmail?.sent === false
       ? reservation.questionnaireEmail.reason === 'not_configured'
         ? 'メール送信設定（RESEND_API_KEY / EMAIL_FROM）が未設定のため自動送信されませんでした。'
-        : '問診票URLメールの自動送信に失敗しました。下のボタンから再送信してください。'
+        : '問診票メールの自動送信に失敗しました。下のボタンから再送信してください。'
       : '',
   )
-  const [clientOrigin, setClientOrigin] = useState('')
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    if (!initialOrigin && typeof window !== 'undefined') {
-      setClientOrigin(window.location.origin)
-    }
-  }, [initialOrigin])
-
-  const origin = initialOrigin || clientOrigin
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-      }
-    }
-  }, [])
 
   const diveDateExpired = isDiveDateExpired(reservation.diveDate)
   const hasValidToken = isTokenActive(
@@ -85,10 +62,6 @@ export default function StaffReservationComplete({
     reservation.questionnaireTokenExpiresAt,
     reservation.diveDate
   )
-  const questionnairePath = hasValidToken
-    ? `/questionnaire/${encodeURIComponent(reservation.questionnaireToken!)}`
-    : ''
-  const questionnaireUrl = origin && questionnairePath ? `${origin}${questionnairePath}` : ''
   const hasGuestEmail = Boolean(reservation.guestEmail?.trim())
 
   async function handleSendEmail() {
@@ -107,33 +80,15 @@ export default function StaffReservationComplete({
         setEmailError(
           typeof data.error === 'string'
             ? data.error
-            : '問診票URLメールの送信に失敗しました',
+            : '問診票メールの送信に失敗しました',
         )
         return
       }
       setEmailSent(true)
     } catch {
-      setEmailError('通信エラーにより問診票URLメールを送信できませんでした')
+      setEmailError('通信エラーにより問診票メールを送信できませんでした')
     } finally {
       setSendingEmail(false)
-    }
-  }
-
-  async function handleCopy() {
-    if (!questionnaireUrl) return
-    setCopyError('')
-    try {
-      await navigator.clipboard.writeText(questionnaireUrl)
-      setCopied(true)
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-      }
-      copyTimerRef.current = setTimeout(() => {
-        setCopied(false)
-        copyTimerRef.current = null
-      }, 2500)
-    } catch {
-      setCopyError('URLをコピーできませんでした。問診票リンクから直接開いてください。')
     }
   }
 
@@ -143,11 +98,11 @@ export default function StaffReservationComplete({
         <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
           <CheckCircle2 className="h-6 w-6" />
         </div>
-        <h2 className="text-lg font-bold text-gray-800">予約を登録しました</h2>
+        <h2 className="text-lg font-bold text-gray-800">予約が完了しました</h2>
         <p className="text-sm text-gray-500">
           {hasValidToken
-            ? 'このまま問診票を回答するか、URL・QRコードをお客様に共有できます。'
-            : '予約の登録が完了しました。'}
+            ? '登録されたメールアドレスへ問診票を送信できます。'
+            : '予約内容をご確認ください。'}
         </p>
       </div>
 
@@ -172,62 +127,31 @@ export default function StaffReservationComplete({
 
         {hasValidToken ? (
           <div className="border-t border-gray-200 pt-4 space-y-3 text-center">
-            {questionnaireUrl && (
-              <div className="inline-block rounded-lg bg-white p-3 border border-gray-200">
-                <QRCodeSVG value={questionnaireUrl} size={168} includeMargin />
-              </div>
-            )}
-            <p className="text-xs text-gray-500 leading-relaxed">
-              このQRコード・URLから問診票を回答できます。問診票の提出後、顧客台帳へ反映（要確認の場合は本人確認待ちとして登録）されます。
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Link
-                href={questionnairePath}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 bg-ocean-600 text-white py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-ocean-700 transition-colors"
-              >
-                <ClipboardList className="h-4 w-4" />
-                <span>問診票を回答する</span>
-              </Link>
-              <button
-                type="button"
-                onClick={handleCopy}
-                disabled={!questionnaireUrl}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 border border-gray-300 bg-white text-gray-700 py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors disabled:opacity-50"
-              >
-                {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                <span>{copied ? 'URLをコピーしました' : '問診URLをコピー'}</span>
-              </button>
-            </div>
             <button
               type="button"
               onClick={handleSendEmail}
               disabled={!hasGuestEmail || sendingEmail}
-              className="w-full inline-flex items-center justify-center gap-1.5 border border-ocean-300 bg-white text-ocean-700 py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-ocean-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full inline-flex items-center justify-center gap-1.5 bg-ocean-600 text-white py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-ocean-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Mail className="h-4 w-4" />
               <span>
                 {sendingEmail
                   ? '送信中...'
                   : emailSent
-                    ? '登録メールアドレスへ問診URLを再送信'
+                    ? '問診票を再送信'
                     : hasGuestEmail
-                      ? '登録メールアドレスへ問診URLを送信'
+                      ? '問診票を送信'
                       : '登録メールアドレス未入力のため送信不可'}
               </span>
             </button>
             {emailSent && (
               <p role="status" className="text-xs text-emerald-700">
-                登録されたメールアドレスへ問診票URLを送信しました。
+                登録されたメールアドレスへ問診票を送信しました。
               </p>
             )}
             {emailError && (
               <p role="alert" className="text-xs text-red-600">
                 {emailError}
-              </p>
-            )}
-            {copyError && (
-              <p role="alert" className="text-xs text-red-600">
-                {copyError}
               </p>
             )}
           </div>
