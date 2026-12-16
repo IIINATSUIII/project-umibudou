@@ -351,14 +351,46 @@ describe('CollectionStore(接続まわりの後始末と分かりやすいエラ
     }
   })
 
-  it('接続が外から閉じられていても（InvalidStateError）、1回開き直して続ける', async () => {
+  it('保存先を開くときに同期エラーが出ても、次の操作で開き直せる', async () => {
+    const factory = new IDBFactory()
+    vi.spyOn(factory, 'open').mockImplementationOnce(() => {
+      throw new DOMException('Storage temporarily unavailable', 'SecurityError')
+    })
+    const store = new CollectionStore(factory)
+    try {
+      await expect(store.list()).rejects.toMatchObject({ name: 'SecurityError' })
+      const saved = await store.add(input())
+      expect(await store.list()).toMatchObject([{ id: saved.id }])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('開いている途中に閉じても読み込みと終了が決着し、次の保存ができる', async () => {
     const store = new CollectionStore(new IDBFactory())
+    const reading = store.list()
+    const closing = store.close()
+    try {
+      await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(closing).resolves.toBeUndefined()
+      const saved = await store.add(input())
+      expect(await store.list()).toMatchObject([{ id: saved.id }])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('接続が外から閉じられた後の並行操作が、一つの再接続で完了する', async () => {
+    const factory = new IDBFactory()
+    const open = vi.spyOn(factory, 'open')
+    const store = new CollectionStore(factory)
     try {
       await store.add(input())
       const opened = await (store as unknown as { db: Promise<IDBDatabase> }).db
       opened.close()
-      await store.add(input())
-      expect(await store.count()).toBe(2)
+      await Promise.all([store.add(input()), store.add(input())])
+      expect(await store.count()).toBe(3)
+      expect(open).toHaveBeenCalledTimes(2)
     } finally {
       await store.close()
     }
@@ -398,4 +430,3 @@ describe('CollectionStore(接続まわりの後始末と分かりやすいエラ
     }
   })
 })
-

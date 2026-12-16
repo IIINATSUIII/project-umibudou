@@ -42,16 +42,17 @@ export class CollectionStore {
 
   private open(): Promise<IDBDatabase> {
     if (this.db) return this.db
+    const req = this.factory.open(DB_NAME, DB_VERSION)
     const opening: Promise<IDBDatabase> = new Promise<IDBDatabase>((resolve, reject) => {
-      const req = this.factory.open(DB_NAME, DB_VERSION)
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' })
       }
       req.onsuccess = () => {
         const db = req.result
-        // blocked で諦めた後に、ほかのタブが閉じて開けた接続は使わずに閉じる（開きっぱなしにしない）
+        // ブロックや画面の終了で不要になった接続を閉じ、待機中の操作も終える。
         if (this.db !== opening) {
           db.close()
+          reject(new DOMException('コレクションの読み込みを中断しました。', 'AbortError'))
           return
         }
         // 別のタブが新しい版で開こうとしたら、こちらの接続を閉じて更新を止めない。次の操作で開き直す。
@@ -87,12 +88,13 @@ export class CollectionStore {
    * 1回だけ開き直して始め直す。
    */
   private async transaction(mode: IDBTransactionMode = 'readonly'): Promise<IDBTransaction> {
-    const db = await this.open()
+    const opening = this.open()
+    const db = await opening
     try {
       return db.transaction(STORE, mode)
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error
-      this.db = null
+      if (this.db === opening) this.db = null
       return (await this.open()).transaction(STORE, mode)
     }
   }
