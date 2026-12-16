@@ -4,6 +4,7 @@ import { store, USE_POSTGRES } from '@/lib/dataStore'
 import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import { buildMergedCustomerUpdate, buildMergedSourcePatch } from '@/lib/customerMerge'
 import { nextUpdatedAt } from '@/lib/updateVersion'
+import { redactCustomerHealth } from '@/lib/customerHealthAccess'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -54,8 +55,8 @@ export async function POST(req: NextRequest) {
       }
       return staffJson({
         ok: true,
-        target: result.target,
-        source: result.source,
+        target: redactCustomerHealth(result.target, auth.session),
+        source: redactCustomerHealth(result.source, auth.session),
         movedQuestionnaires: result.movedQuestionnaires,
         movedReservations: result.movedReservations,
       })
@@ -116,8 +117,8 @@ export async function POST(req: NextRequest) {
 
       return staffJson({
         ok: true,
-        target: updatedTarget,
-        source: updatedSource,
+        target: redactCustomerHealth(updatedTarget, auth.session),
+        source: redactCustomerHealth(updatedSource, auth.session),
         movedQuestionnaires: sourceQuestionnaires.length,
         movedReservations: sourceReservations.length,
       })

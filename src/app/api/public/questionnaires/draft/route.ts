@@ -1,3 +1,4 @@
+import { loadQuestionnaireAccessScope, loadQuestionnairesForReservation } from '@/lib/publicAccessScope'
 /**
  * 公開問診票のサーバー側一時保存・復元・破棄API（Issue #163）。
  *
@@ -26,6 +27,7 @@ import {
 import { StoreBusyError } from '@/lib/storeLock'
 import { RateLimitedError } from '@/lib/withRetry'
 import { MSG } from '@/lib/messages'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,6 +39,8 @@ function stringValue(value: unknown): string {
 }
 
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const body: unknown = await req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -57,7 +61,7 @@ export async function POST(req: NextRequest) {
 
     const accessToken = stringValue(values.accessToken)
     const reservation = findReservationByQuestionnaireToken(
-      await store.getReservations(),
+      (await loadQuestionnaireAccessScope(accessToken)).reservations,
       accessToken,
     )
     if (!reservation) {
@@ -68,7 +72,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'save') {
-      const questionnaires = await store.getQuestionnaires()
+      // この予約の問診だけを読む（全問診を読まない。判定は予約ごとなので結果は同じ）
+      const questionnaires = await loadQuestionnairesForReservation(reservation.id)
       if (hasAllGuestQuestionnaires(reservation, questionnaires)) {
         return NextResponse.json(
           { error: '予約人数分の問診票はすでに提出されています' },

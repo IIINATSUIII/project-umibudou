@@ -10,6 +10,8 @@ import { StoreBusyError, withStoreWriteLock } from '@/lib/storeLock'
 import type { ReservationInput, ReservationTimeSlot } from '@/types'
 import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
+import { containsUrlLikeText } from '@/lib/publicRateLimit'
+import { checkBookingLimits } from '@/lib/publicBookingLimit'
 
 export const runtime = 'nodejs'
 
@@ -49,6 +51,15 @@ export async function POST(req: NextRequest) {
       ? 'unspecified'
       : values.timeSlot
 
+    // 受付メールの本文に氏名が載るため、URLのような文字列は受け付けない（リンクとしての悪用防止）
+    if (containsUrlLikeText(guestName)) {
+      return NextResponse.json({
+        error: 'VALIDATION_ERROR',
+        message: '入力内容を確認してください。',
+        fields: { guestName: 'お名前にURLは入力できません。' },
+      }, { status: 400 })
+    }
+
     const isNewForm = Boolean(courseId && guestEmail)
     const validated = isNewForm
       ? validateNewReservationInput({
@@ -71,13 +82,18 @@ export async function POST(req: NextRequest) {
       const requestKey = req.headers.get('idempotency-key')?.trim() ?? ''
       if (!requestKey || !/^[A-Za-z0-9._:-]{1,128}$/.test(requestKey))
         return NextResponse.json({ error: 'Idempotency-Key が不正です' }, { status: 400 })
+      // 回数制限は、入力チェックを通った後・保存の直前に確かめる（再送は数えない）
+      const limits = await checkBookingLimits(req, { guestEmail, requestKey })
+      if (limits.response) return limits.response
       const saved = await createReservation({
         ...validated.data,
         channel: 'hp',
         status: DEFAULT_STATUS_ID,
-      }, { sendReceipt: true, requestKey })
+      }, { sendReceipt: true, requestKey, holdReceipt: limits.holdReceipt })
       return NextResponse.json({
         ok: true,
+        // 受付メールを保留した（全体の上限）。画面で「メールは届かないことがある」と案内する
+        ...(limits.holdReceipt ? { receiptHeld: true } : {}),
         id: saved.id,
         questionnaireToken: saved.questionnaireToken,
         questionnaireTokenExpiresAt: saved.questionnaireTokenExpiresAt,
@@ -108,6 +124,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '入力内容を確認してください' }, { status: 400 })
     if (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20)
       return NextResponse.json({ error: '人数は1〜20名で指定してください' }, { status: 400 })
+
+    // 旧フォームは受付メールを送らないので、送信元ごとの上限だけが効く
+    const limits = await checkBookingLimits(req, { guestEmail: '', requestKey: '' })
+    if (limits.response) return limits.response
 
     const now = new Date().toISOString()
     const input: ReservationInput = {

@@ -13,7 +13,10 @@ import {
   type PermissionKey,
 } from '@/lib/permissions'
 
-const PASSWORD_MIN_LENGTH = 5
+/** 新しく設定するパスワードの最低文字数（健康情報を扱うため長めにする） */
+export const PASSWORD_MIN_LENGTH = 12
+/** 以前の基準（5文字）で作られたアカウントは、ログインと環境変数からの移行だけ認める */
+const LEGACY_PASSWORD_MIN_LENGTH = 5
 const PASSWORD_MAX_LENGTH = 256
 const DISPLAY_NAME_MAX_LENGTH = 100
 const SCRYPT_N = 131072
@@ -260,8 +263,14 @@ export function isValidDisplayName(name: string): boolean {
   return name.trim().length > 0 && name.length <= DISPLAY_NAME_MAX_LENGTH
 }
 
+/** 新しく設定するパスワードが基準を満たすか（登録・変更用） */
 export function validateStaffPassword(password: string): boolean {
   return password.length >= PASSWORD_MIN_LENGTH && password.length <= PASSWORD_MAX_LENGTH
+}
+
+/** ログイン時に照合してよい長さか。以前の基準で作られた既存アカウントも通す */
+function isVerifiablePassword(password: string): boolean {
+  return password.length >= LEGACY_PASSWORD_MIN_LENGTH && password.length <= PASSWORD_MAX_LENGTH
 }
 
 function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
@@ -275,15 +284,17 @@ function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
   })
 }
 
-export async function hashStaffPassword(password: string): Promise<string> {
-  if (!validateStaffPassword(password)) throw new Error('Password does not meet the minimum requirements')
+export async function hashStaffPassword(password: string, minLength = PASSWORD_MIN_LENGTH): Promise<string> {
+  if (password.length < minLength || password.length > PASSWORD_MAX_LENGTH) {
+    throw new Error('Password does not meet the minimum requirements')
+  }
   const salt = randomBytes(16)
   const key = await deriveKey(password, salt)
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString('base64url')}$${key.toString('base64url')}`
 }
 
 export async function verifyStaffPassword(password: string, encoded: string): Promise<boolean> {
-  if (!validateStaffPassword(password)) return false
+  if (!isVerifiablePassword(password)) return false
   const parts = encoded.split('$')
   if (parts.length !== 6 || parts[0] !== 'scrypt') return false
   const n = Number(parts[1]); const r = Number(parts[2]); const p = Number(parts[3])
@@ -323,7 +334,8 @@ export async function ensureLegacyStaffUser(email: string, password: string): Pr
   const normalizedEmail = normalizeStaffEmail(email)
   const existing = await getStaffUserByEmail(normalizedEmail)
   if (existing) return existing.user
-  const passwordHash = await hashStaffPassword(password)
+  // 環境変数（STAFF_CREDENTIALS）の既存パスワードは以前の基準で作られているため、移行時だけ短くても受け付ける
+  const passwordHash = await hashStaffPassword(password, LEGACY_PASSWORD_MIN_LENGTH)
   const role: StaffRole = normalizeStaffEmail(process.env.STAFF_ADMIN_EMAIL ?? '') === normalizedEmail ? 'admin' : 'staff'
   const roleId = role === 'admin' ? OWNER_ROLE_ID : DEFAULT_STAFF_ROLE_ID
   try {

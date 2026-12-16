@@ -3,7 +3,9 @@
  * テストでは、IDBFactory を差し替えて使う（fake-indexeddb）。
  */
 import {
+  COLLECTION_MESSAGES,
   CollectionError,
+  isSpeciesId,
   validateNewEntry,
   type CollectionEntry,
 } from './collection'
@@ -12,7 +14,7 @@ const DB_NAME = 'okidive-fish-collection'
 const DB_VERSION = 1
 const STORE = 'entries'
 
-export type NewEntryInput = Pick<CollectionEntry, 'speciesId' | 'source' | 'topProbability' | 'photo'> & { sprite?: Blob | null }
+export type NewEntryInput = Pick<CollectionEntry, 'speciesId' | 'source' | 'topProbability' | 'photo' | 'modelVersion'> & { sprite?: Blob | null }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -122,6 +124,7 @@ export class CollectionStore {
       topProbability: input.topProbability,
       photo: input.photo,
       ...(input.sprite !== undefined ? { sprite: input.sprite } : {}),
+      ...(input.modelVersion ? { modelVersion: input.modelVersion } : {}),
     }
     const tx = await this.transaction('readwrite')
     const completion = done(tx)
@@ -155,12 +158,49 @@ export class CollectionStore {
     await done(tx)
   }
 
+  /**
+   * 魚の種類を直す（誤った判定や「わからない」で保存した記録を、あとから正しい魚にする）。
+   * 自分で選び直した記録になる（source: 'manual'）。写真・切り抜き・育てた成長（fed）はそのまま残す。
+   * 元の判定の確率（topProbability）は別の魚のものなので 0 にする（水槽での姿を選び直すとき、
+   * 切り抜きが「疑わしい」と出やすくならないように）。
+   * 記録がなければ何もしない。
+   */
+  async setSpecies(id: string, speciesId: number | null): Promise<void> {
+    if (speciesId !== null && !isSpeciesId(speciesId)) {
+      throw new CollectionError('INVALID_SPECIES', COLLECTION_MESSAGES.INVALID_SPECIES)
+    }
+    const db = await this.open()
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const current = await request<CollectionEntry | undefined>(store.get(id))
+    if (current) store.put({ ...current, speciesId, source: 'manual', topProbability: 0 })
+    await done(tx)
+  }
+
   /** 水槽で食べたエサの数を、増やす。記録が無ければ（削除された後など）何もしない。 */
   async addFed(id: string, amount = 1): Promise<void> {
     const tx = await this.transaction('readwrite')
     const store = tx.objectStore(STORE)
     const current = await request<CollectionEntry | undefined>(store.get(id))
     if (current) store.put({ ...current, fed: (current.fed ?? 0) + amount })
+    await done(tx)
+  }
+
+  /**
+   * 複数の魚の、食べたエサの数をまとめて増やす（1回の書き込みで済ませる）。
+   * エサを1つ食べるたびに写真ごと記録を書き直すと、スマホでは書き込みが多くなるため、水槽はこれで数秒ごとにまとめて保存する。
+   * 記録が無い魚（削除された後など）は飛ばす。
+   */
+  async addFedMany(amounts: ReadonlyMap<string, number>): Promise<void> {
+    if (amounts.size === 0) return
+    const db = await this.open()
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    for (const [id, amount] of amounts) {
+      if (!(amount > 0)) continue
+      const current = await request<CollectionEntry | undefined>(store.get(id))
+      if (current) store.put({ ...current, fed: (current.fed ?? 0) + amount })
+    }
     await done(tx)
   }
 

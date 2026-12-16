@@ -144,6 +144,8 @@ function CustomerDetailContent() {
   const { id } = useParams<{ id: string }>()
   const user = useAuth()
   const canWriteCustomers = usePermission('customers.write')
+  // 健康情報（病歴・服薬・アレルギー）は問診・健康情報の閲覧権限がある場合だけ表示・編集する
+  const canViewHealth = usePermission('questionnaires.read')
   const router = useRouter()
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [allCustomers, setAllCustomers] = useState<Customer[]>([])
@@ -454,7 +456,7 @@ function CustomerDetailContent() {
         </div>
       )}
 
-      {customer.healthNotes && customer.healthNotes !== '特記なし' && (
+      {canViewHealth && customer.healthNotes && customer.healthNotes !== '特記なし' && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">
           <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold">
             <TriangleAlert className="h-4 w-4" /> 健康・注意事項
@@ -706,18 +708,20 @@ function CustomerDetailContent() {
                   </div>
                 )}
 
-                <Field label="備考・アレルギー" error={fieldErrors.healthNotes}>
-                  <textarea
-                    disabled={saving}
-                    value={form.healthNotes}
-                    onChange={(e) =>
-                      setForm({ ...form, healthNotes: e.target.value })
-                    }
-                    rows={3}
-                    placeholder="既往歴・食物アレルギー・特記事項など"
-                    className={`${INPUT_CLASS} resize-none`}
-                  />
-                </Field>
+                {canViewHealth && (
+                  <Field label="備考・アレルギー" error={fieldErrors.healthNotes}>
+                    <textarea
+                      disabled={saving}
+                      value={form.healthNotes}
+                      onChange={(e) =>
+                        setForm({ ...form, healthNotes: e.target.value })
+                      }
+                      rows={3}
+                      placeholder="既往歴・食物アレルギー・特記事項など"
+                      className={`${INPUT_CLASS} resize-none`}
+                    />
+                  </Field>
+                )}
 
                 <div className="flex gap-2 pt-1">
                   <button

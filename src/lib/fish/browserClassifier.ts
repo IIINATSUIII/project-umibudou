@@ -16,6 +16,7 @@ import {
   type FishFocus,
   type FishResult,
 } from './classify'
+import { decodePhoto } from './decodePhoto'
 
 const ORT_SCRIPT = '/ort/ort.wasm.min.js'
 const ORT_BASE = '/ort/'
@@ -42,12 +43,20 @@ export function loadOrt(): Promise<OrtGlobal> {
     const script = document.createElement('script')
     script.src = ORT_SCRIPT
     script.async = true
+    // 読み込みが止まったまま onload も onerror も来ないときは、やり直せるように要素を外して失敗にする
+    const stalled = setTimeout(() => {
+      script.remove()
+      reject(new Error('判定の部品を読み込めませんでした。通信状態を確認してください。'))
+    }, ORT_SCRIPT_TIMEOUT_MS)
     script.onload = () => {
+      clearTimeout(stalled)
       const ort = (window as unknown as { ort?: OrtGlobal }).ort
       if (ort) resolve(ort)
       else reject(new Error('判定の部品を読み込めませんでした'))
     }
     script.onerror = () => {
+      clearTimeout(stalled)
+      script.remove()
       reject(new Error('判定の部品を読み込めませんでした。通信状態を確認してください。'))
     }
     document.head.appendChild(script)
@@ -58,8 +67,36 @@ export function loadOrt(): Promise<OrtGlobal> {
   return ortLoading
 }
 
+/**
+ * モデルの読み込みを待つ上限。電波の弱い海辺などで通信が止まると、以前は「判定の準備をしています」のまま
+ * 戻らず、再試行ボタンも出なかった。時間切れにすると、画面は案内と「判定を再試行」を出す。
+ *
+ * 時間切れは「待つのをやめる」だけで、読み込みは止めずに続ける（キャッシュも消さない）。
+ * 再試行すると、続いている同じ読み込みを待つ。遅い回線でも、再試行のたびに最初からやり直して
+ * 通信量とメモリを倍にすることはない。
+ */
+export const MODEL_LOAD_TIMEOUT_MS = 90_000
+/** 実行用の部品（<script>）の読み込みが止まったと判断するまでの時間 */
+const ORT_SCRIPT_TIMEOUT_MS = 60_000
+
+export class ModelLoadTimeoutError extends Error {
+  constructor() {
+    super('判定の準備に時間がかかっています。読み込みは続けているので、しばらくしてから「判定を再試行」を押してください。')
+    this.name = 'ModelLoadTimeoutError'
+  }
+}
+
+/** work が timeoutMs までに終わらなければ ModelLoadTimeoutError にする（work 自体は止めない） */
+export function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ModelLoadTimeoutError()), timeoutMs)
+  })
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
+}
+
 /** モデルを読み込む（初回だけ時間がかかる。2回目以降は、同じものを使い回す）。 */
-export function loadModel(): Promise<OrtSession> {
+export function loadModel(timeoutMs = MODEL_LOAD_TIMEOUT_MS): Promise<OrtSession> {
   sessionLoading ??= (async () => {
     const ort = await loadOrt()
     // 絶対パスで指定する（相対パスだとモジュールとして読み込めない）
@@ -68,17 +105,18 @@ export function loadModel(): Promise<OrtSession> {
     ort.env.wasm.numThreads = 1
     return ort.InferenceSession.create(MODEL_URL, { executionProviders: ['wasm'] })
   })().catch((error) => {
+    // 本当に失敗したときだけ、次はやり直す（時間切れでは消さない）
     sessionLoading = null
     throw error
   })
-  return sessionLoading
+  return withTimeout(sessionLoading, timeoutMs)
 }
 
 /** 写真を、モデルの入力（短い辺をそろえて、中央を切り出した画像）に変える。向き（EXIF）は自動で直す。 */
 async function photoToInput(file: Blob, focus?: FishFocus): Promise<Float32Array> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    bitmap = await decodePhoto(file)
   } catch {
     // ブラウザの英語のエラー文をそのまま見せない
     throw new Error('この写真は読み取れませんでした。別の写真でお試しください。')

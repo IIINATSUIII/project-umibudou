@@ -1,3 +1,4 @@
+import { loadQuestionnaireAccessScope, loadSubmissionScope } from '@/lib/publicAccessScope'
 import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
@@ -42,6 +43,7 @@ import {
   SUBMISSION_IDS_HEADER,
 } from '@/lib/questionnaireCompletedSubmission'
 import { deleteQuestionnaireDraft, isSheetsDraftStore } from '@/lib/questionnaireDraftStore'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 
@@ -99,6 +101,8 @@ function qrExpiryForDiveDate(diveDate: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   if (USE_POSTGRES) return handlePost(req)
   try {
     // Legacy Sheets/JSON stores need the shared lock for the multi-write flow.
@@ -125,12 +129,12 @@ export async function POST(req: NextRequest) {
  * A device may send several IDs (newest first); IDs of other reservations never match.
  */
 export async function GET(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const token = req.nextUrl.searchParams.get('accessToken') || ''
-    const [reservations, questionnaires] = await Promise.all([
-      store.getReservations(),
-      store.getQuestionnaires(),
-    ])
+    // トークンに対応する予約と、その予約の問診だけを読む（全予約・全問診を読まない）
+    const { reservations, questionnaires } = await loadQuestionnaireAccessScope(token)
     const sharedReservation = findReservationByQuestionnaireToken(reservations, token)
     const replacement = !sharedReservation
       ? findReplacementQuestionnaireAccess(reservations, questionnaires, token)
@@ -291,10 +295,12 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     const draftResumeCode = stringValue(values.draftResumeCode)
 
     // 実在する予約に対する提出のみ受け付ける（共有問診トークンまたは1回限りの交代専用トークン）
-    const [reservations, questionnaires] = await Promise.all([
-      store.getReservations(),
-      store.getQuestionnaires(),
-    ])
+    // PostgreSQL では、トークンに対応する予約とその予約の問診、同じ送信IDの問診だけを読む（全件を読まない）。
+    // JSON / Sheets は、この後の顧客照合で全問診を使うため、従来どおり全件を読む。
+    const { reservations, questionnaires } = USE_POSTGRES
+      ? await loadSubmissionScope(accessToken, submissionId)
+      : await Promise.all([store.getReservations(), store.getQuestionnaires()])
+        .then(([allReservations, allQuestionnaires]) => ({ reservations: allReservations, questionnaires: allQuestionnaires }))
     const sharedReservation = reservations.find((r) => r.questionnaireToken === accessToken)
     const replacementSource = !sharedReservation
       ? questionnaires.find(

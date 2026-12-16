@@ -67,6 +67,15 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200))
   }
 
+  // セキュリティヘッダーが、画面・リダイレクト・API・404 のすべてに付くこと（Issue #210）
+  for (const url of ['/', '/login', '/dashboard', '/api/customers', '/not-found-page']) {
+    const response = await fetch(base + url, { redirect: 'manual' })
+    assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/, `CSP missing: ${url}`)
+    assert.equal(response.headers.get('x-frame-options'), 'DENY', `X-Frame-Options missing: ${url}`)
+    assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin', `Referrer-Policy missing: ${url}`)
+    assert.equal(response.headers.get('x-powered-by'), null, `X-Powered-By present: ${url}`)
+  }
+
   const staff = [
     ['GET', '/api/customers'], ['POST', '/api/customers'], ['PATCH', '/api/customers'],
     ['GET', '/api/reservations'], ['POST', '/api/reservations'], ['PATCH', '/api/reservations'],

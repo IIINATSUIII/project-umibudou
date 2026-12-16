@@ -1,3 +1,4 @@
+import { loadReservationById } from '@/lib/publicAccessScope'
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
@@ -12,6 +13,7 @@ import { MSG } from '@/lib/messages'
 import { RateLimitedError } from '@/lib/withRetry'
 import { StoreBusyError } from '@/lib/storeLock'
 import type { Reservation } from '@/types'
+import { guestRateLimitResponse } from '@/lib/publicRateLimit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -31,7 +33,8 @@ function matchesToken(provided: string, expected: string): boolean {
 
 /** 予約番号と確認コードが両方一致し、確認コードが有効な予約だけを返す。 */
 async function findVerifiedReservation(reservationId: string, reservationToken: string): Promise<Reservation | undefined> {
-  const reservation = (await store.getReservations()).find((item) => item.id === reservationId)
+  // 予約番号の1件だけを読む（全予約を読まない）
+  const reservation = await loadReservationById(reservationId)
   const expected = reservation?.questionnaireToken
   if (!reservation || !expected || !matchesToken(reservationToken, expected)) return undefined
   const expiry = reservation.questionnaireTokenExpiresAt ? Date.parse(reservation.questionnaireTokenExpiresAt) : Number.NaN
@@ -44,6 +47,8 @@ async function findVerifiedReservation(reservationId: string, reservationToken: 
  * action: 'status' は申請状況の確認、'request' は申請の登録。申請だけではキャンセルは成立しない。
  */
 export async function POST(req: NextRequest) {
+  const limited = await guestRateLimitResponse(req)
+  if (limited) return limited
   try {
     const body: unknown = await req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

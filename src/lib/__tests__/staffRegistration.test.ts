@@ -49,8 +49,8 @@ import { consumeRegistrationAttempt, registrationClientKey, resetRegistrationAtt
 const validBody = {
   email: ' New.Staff@Example.com ',
   displayName: '新人スタッフ',
-  password: 'secret-pass',
-  passwordConfirmation: 'secret-pass',
+  password: 'secret-passphrase',
+  passwordConfirmation: 'secret-passphrase',
 }
 
 function registerRequest(body: unknown) {
@@ -112,7 +112,7 @@ describe('招待なしのスタッフ登録', () => {
     expect(await response.json()).toEqual({ ok: true, pending: true })
     expect(response.headers.get('set-cookie')).toBeNull()
     expect(deps.registerStaffAccount).toHaveBeenCalledWith({
-      email: 'new.staff@example.com', displayName: '新人スタッフ', password: 'secret-pass',
+      email: 'new.staff@example.com', displayName: '新人スタッフ', password: 'secret-passphrase',
     })
   })
 
@@ -129,7 +129,7 @@ describe('招待なしのスタッフ登録', () => {
     expect(deps.registerStaffAccount).toHaveBeenCalledWith({
       email: 'new.staff@example.com',
       displayName: '新人スタッフ',
-      password: 'secret-pass',
+      password: 'secret-passphrase',
       requestedRoleId: 'role_instructor',
     })
 
@@ -402,6 +402,78 @@ describe('管理者による承認', () => {
     const promote = await patchRequest({ id: 'STU-1', roleId: 'role_owner', status: 'active' })
     expect(promote.status).toBe(403)
     expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+})
+
+describe('スタッフ管理者（オーナー以外）の権限昇格防止', () => {
+  const manager = {
+    ok: true,
+    session: {
+      email: 'manager@example.com', role: 'staff', userId: 'STU-manager', sessionVersion: 0,
+      permissions: ['staff.manage', 'reservations.read', 'customers.read'],
+    },
+  }
+  const activeStaff = {
+    id: 'STU-1', email: 'staff@example.com', displayName: 'スタッフ', role: 'staff', roleId: 'role_reception',
+    permissions: ['reservations.read'], status: 'active', sessionVersion: 0, lastLoginAt: null,
+  }
+  const role = (id: string, permissions: string[]) => ({
+    id, name: id, description: '', color: '#64748b', permissions, isSystem: false, isAdmin: false, sortOrder: 50,
+  })
+
+  beforeEach(() => {
+    deps.requirePermission.mockResolvedValue(manager)
+    deps.getStaffUserById.mockResolvedValue(activeStaff)
+    deps.updateStaffUser.mockResolvedValue({ staff: activeStaff, approved: false })
+  })
+
+  it('自分自身の役職は変更できない', async () => {
+    const response = await patchRequest({ id: 'STU-manager', roleId: 'role_manager' })
+    expect(response.status).toBe(403)
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+
+  it('自分自身の利用停止・再開もできない', async () => {
+    const response = await patchRequest({ id: 'STU-manager', status: 'active' })
+    expect(response.status).toBe(403)
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+
+  it('自分が持っていない権限（健康情報の閲覧など）を含む役職は付与できない', async () => {
+    deps.getStaffRoleById.mockResolvedValue(role('role_manager', ['reservations.read', 'questionnaires.read', 'staff.manage']))
+    const response = await patchRequest({ id: 'STU-1', roleId: 'role_manager' })
+    expect(response.status).toBe(403)
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+
+  it('承認待ちの登録を承認するときも、付く役職の権限を確かめる', async () => {
+    deps.getStaffUserById.mockResolvedValue({ ...activeStaff, status: 'suspended', roleId: 'role_staff' })
+    deps.getStaffRoleById.mockResolvedValue(role('role_staff', ['reservations.read', 'questionnaires.read']))
+    const response = await patchRequest({ id: 'STU-1', status: 'active' })
+    expect(response.status).toBe(403)
+    expect(deps.getStaffRoleById).toHaveBeenCalledWith('role_staff')
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+
+  it('自分より多くの権限を持つスタッフは停止できない', async () => {
+    deps.getStaffUserById.mockResolvedValue({ ...activeStaff, permissions: ['reservations.read', 'questionnaires.read'] })
+    const response = await patchRequest({ id: 'STU-1', status: 'suspended' })
+    expect(response.status).toBe(403)
+    expect(deps.updateStaffUser).not.toHaveBeenCalled()
+  })
+
+  it('自分の権限の範囲内の役職なら付与できる', async () => {
+    deps.getStaffRoleById.mockResolvedValue(role('role_reception', ['reservations.read', 'customers.read']))
+    const response = await patchRequest({ id: 'STU-1', roleId: 'role_reception' })
+    expect(response.status).toBe(200)
+    expect(deps.updateStaffUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('オーナーは従来どおり、どの役職でも付与できる', async () => {
+    deps.requirePermission.mockResolvedValue({ ok: true, session: { email: 'admin@example.com', role: 'admin', userId: 'STU-admin' } })
+    deps.getStaffRoleById.mockResolvedValue(role('role_manager', ['questionnaires.read', 'staff.manage']))
+    const response = await patchRequest({ id: 'STU-1', roleId: 'role_manager' })
+    expect(response.status).toBe(200)
   })
 })
 

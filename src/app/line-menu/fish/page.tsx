@@ -3,12 +3,15 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MODEL_SPECIES, SPECIES, cautionFor, type FishFocus, type FishResult } from '@/lib/fish/classify'
-import { classifyPhoto, loadModel } from '@/lib/fish/browserClassifier'
+import { classifyPhoto, loadModel, ModelLoadTimeoutError } from '@/lib/fish/browserClassifier'
 import { CollectionStore, isCollectionSupported, requestPersistentStorage } from '@/lib/fish/collectionStore'
 import { countFound } from '@/lib/fish/collection'
 import { downscalePhoto } from '@/lib/fish/downscalePhoto'
+import { MODEL_VERSION } from '@/lib/fish/classify'
 import FishFocusPreview from './FishFocusPreview'
 import SpriteChooser from './SpriteChooser'
+import SpeciesFilterInput from './SpeciesFilterInput'
+import { filterSpecies } from '@/lib/fish/speciesSearch'
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 const LEAVE_MESSAGE = 'まだコレクションに保存されていません。このページを離れますか？'
@@ -36,6 +39,8 @@ export default function FishGuidePage() {
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [saveMessage, setSaveMessage] = useState('')
   const [foundCount, setFoundCount] = useState<number | null>(null)
+  // 「ほかの魚から選ぶ」を名前で絞り込む
+  const [speciesQuery, setSpeciesQuery] = useState('')
   // IndexedDB が使えるか（ブラウザで表示したあとに調べる。サーバーが作る最初の画面と食い違わないように）
   const [canCollect, setCanCollect] = useState(false)
   // 水槽で泳ぐ姿を選ぶ確認画面（縮小した写真を入れると開く）
@@ -103,9 +108,9 @@ export default function FishGuidePage() {
     setJudgmentState('loading')
     try {
       await loadModel()
-    } catch {
+    } catch (cause) {
       if (request !== judgmentRequest.current) return
-      setError('判定の準備に失敗しました。通信状態を確認して、もう一度お試しください。')
+      setError(cause instanceof ModelLoadTimeoutError ? cause.message : '判定の準備に失敗しました。通信状態を確認して、もう一度お試しください。')
       setJudgmentState('load-error')
       return
     }
@@ -141,6 +146,7 @@ export default function FishGuidePage() {
     setSaveState('idle')
     setSaveMessage('')
     setChoosing(null)
+    setSpeciesQuery('')
     if (!ACCEPTED_TYPES.includes(selected.type)) {
       setImage(null)
       setError('JPG、PNG、WebP、GIF形式の写真を選んでください。')
@@ -153,6 +159,10 @@ export default function FishGuidePage() {
     }
   }
 
+  const otherSpecies = filterSpecies(
+    SPECIES_BY_NAME.filter((species) => !result?.candidates.some((c) => c.species.id === species.id)),
+    speciesQuery,
+  )
   const topCandidate = result?.candidates[0]
   const speciesIdToAdd = pickedSpecies === '' ? topCandidate?.species.id ?? null :
     pickedSpecies === 'none' ? null : Number(pickedSpecies)
@@ -188,6 +198,8 @@ export default function FishGuidePage() {
         speciesId: speciesIdToAdd,
         source: pickedSpecies === '' ? 'ai' : 'manual',
         topProbability: topCandidate?.probability ?? 0,
+        // どのモデルの判定だったかを残す（判定の結果が無いときは残さない）
+        ...(topCandidate ? { modelVersion: MODEL_VERSION } : {}),
         photo: choosing,
         sprite,
       })
@@ -262,7 +274,7 @@ export default function FishGuidePage() {
           )}
 
           {judgmentState === 'loading' && (
-            <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">判定の準備をしています…（初回は、少し時間がかかります）</p>
+            <p role="status" data-testid="model-status" className="text-center text-xs text-slate-500">判定の準備をしています…（初回だけ約30MBを読み込みます。Wi-Fiでのご利用をおすすめします）</p>
           )}
           {judgmentState === 'judging' && <p role="status" className="text-center text-sm text-slate-600">判定中…</p>}
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -299,6 +311,7 @@ export default function FishGuidePage() {
           {image && !judging && !focus && (
             canCollect ? (
                 <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3" data-testid="collection-add">
+                  <SpeciesFilterInput value={speciesQuery} onChange={setSpeciesQuery} matchCount={otherSpecies.length} disabled={choosingOrSaving} />
                   <label className="block text-sm font-medium text-slate-700">
                     コレクションに追加する魚
                     <select value={pickedSpecies} disabled={choosingOrSaving} onChange={(e) => { setPickedSpecies(e.target.value); setSaveState('idle'); setSaveMessage(''); setChoosing(null) }}
@@ -308,10 +321,15 @@ export default function FishGuidePage() {
                         <option key={candidate.species.id} value={candidate.species.id}>{candidate.species.ja}</option>
                       ))}
                       <option value="none">わからない・この中にいない</option>
-                      <optgroup label="ほかの魚から選ぶ">
-                        {SPECIES_BY_NAME.filter((species) => !result?.candidates.some((c) => c.species.id === species.id)).map((species) => (
+                      <optgroup label={speciesQuery.trim() ? `ほかの魚から選ぶ（「${speciesQuery.trim()}」で絞り込み）` : 'ほかの魚から選ぶ'}>
+                        {otherSpecies.map((species) => (
                           <option key={species.id} value={species.id}>{species.ja}</option>
                         ))}
+                        {/* 絞り込みで選択中の魚が消えても、選択が外れないように残す */}
+                        {/^\d+$/.test(pickedSpecies) && !otherSpecies.some((species) => String(species.id) === pickedSpecies) &&
+                          !result?.candidates.some((c) => String(c.species.id) === pickedSpecies) && SPECIES[Number(pickedSpecies)] && (
+                          <option value={pickedSpecies}>{SPECIES[Number(pickedSpecies)].ja}</option>
+                        )}
                       </optgroup>
                     </select>
                   </label>

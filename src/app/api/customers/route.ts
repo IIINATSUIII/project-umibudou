@@ -23,6 +23,7 @@ import {
 import { describeReasons } from '@/lib/customerMatching'
 import type { Customer } from '@/types'
 import { nextCustomerId } from '@/lib/customerRegistration'
+import { canAccessCustomerHealth, dropCustomerHealthInput, redactCustomerHealth } from '@/lib/customerHealthAccess'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +37,8 @@ export async function GET(req: NextRequest) {
     const includeMerged = req.nextUrl.searchParams.get('includeMerged') === '1'
     const customers = query ? await store.searchCustomers(query) : await store.getCustomers()
     return staffJson(
-      includeMerged ? customers : customers.filter((customer) => !customer.mergedIntoCustomerId)
+      (includeMerged ? customers : customers.filter((customer) => !customer.mergedIntoCustomerId))
+        .map((customer) => redactCustomerHealth(customer, auth.session))
     )
   } catch (err) {
     console.error('[GET /api/customers]', err)
@@ -74,7 +76,9 @@ export async function POST(req: NextRequest) {
       )
     }
     const values = body as Record<string, unknown>
-    const input = pickNewCustomerFields(values)
+    // 健康情報（healthNotes）は、問診・健康情報の閲覧権限を持つスタッフだけが登録できる
+    const picked = pickNewCustomerFields(values)
+    const input = canAccessCustomerHealth(auth.session) ? picked : { ...picked, healthNotes: '' }
     const fields = validateNewCustomer(input)
     if (Object.keys(fields).length > 0) {
       return staffJson(
@@ -120,7 +124,7 @@ export async function POST(req: NextRequest) {
       )
     }
     return staffJson(
-      { ok: true, message: '顧客を登録しました。', customer },
+      { ok: true, message: '顧客を登録しました。', customer: redactCustomerHealth(customer, auth.session) },
       { status: 201 }
     )
   } catch (err) {
@@ -183,12 +187,13 @@ export async function PATCH(req: NextRequest) {
         (current.updatedAt ?? '') !== expectedUpdatedAt
       ) {
         return staffJson(
-          { error: 'CONFLICT', message: MSG.CONFLICT, customer: current },
+          { error: 'CONFLICT', message: MSG.CONFLICT, customer: redactCustomerHealth(current, auth.session) },
           { status: 409 }
         )
       }
 
-      const delta = pickEditableFields(body)
+      // 健康情報を見られないスタッフの画面は healthNotes を空で送るため、受け付けずに既存の値を残す
+      const delta = dropCustomerHealthInput(pickEditableFields(body), auth.session)
       const hasPrivacyRequest = body.privacyRequest !== undefined
       if (Object.keys(delta).length === 0 && !hasPrivacyRequest) {
         return staffJson(
@@ -246,7 +251,7 @@ export async function PATCH(req: NextRequest) {
         if (!(error instanceof DataStoreConflictError)) throw error
         const latest = (await store.getCustomers()).find((customer) => customer.id === id)
         return staffJson(
-          { error: 'CONFLICT', message: MSG.CONFLICT, customer: latest ?? current },
+          { error: 'CONFLICT', message: MSG.CONFLICT, customer: redactCustomerHealth(latest ?? current, auth.session) },
           { status: 409 }
         )
       }
@@ -254,7 +259,7 @@ export async function PATCH(req: NextRequest) {
       return staffJson({
         ok: true,
         message: MSG.SAVED,
-        customer: { ...current, ...delta, updatedAt },
+        customer: redactCustomerHealth({ ...current, ...delta, updatedAt }, auth.session),
       })
     })
   } catch (err) {

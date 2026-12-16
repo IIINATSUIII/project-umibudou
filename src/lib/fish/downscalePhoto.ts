@@ -3,13 +3,14 @@
  * 書き直すので、撮影場所などの情報（EXIF）は残らない。向き（回転）は、書き直す前に直す。
  */
 import { downscaledSize } from './collection'
+import { decodePhoto } from './decodePhoto'
 
 const JPEG_QUALITY = 0.82
 
 export async function downscalePhoto(file: Blob): Promise<Blob> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    bitmap = await decodePhoto(file)
   } catch {
     throw new Error('この写真は読み取れませんでした。別の写真でお試しください。')
   }
