@@ -51,7 +51,7 @@ export default function StaffReservationComplete({
   const [emailError, setEmailError] = useState(
     reservation.questionnaireEmail?.sent === false
       ? reservation.questionnaireEmail.reason === 'not_configured'
-        ? 'メール送信設定（RESEND_API_KEY / EMAIL_FROM）が未設定のため自動送信されませんでした。'
+        ? 'メール送信設定（EMAIL_WEBHOOK_URL または RESEND_API_KEY）が未設定のため自動送信されませんでした。'
         : '問診票メールの自動送信に失敗しました。下のボタンから再送信してください。'
       : '',
   )

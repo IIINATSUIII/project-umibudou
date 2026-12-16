@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     if (!result.sent) {
       if (result.reason === 'not_configured') {
         return staffJson(
-          { error: 'メール送信設定（RESEND_API_KEY / EMAIL_FROM）が未設定のため送信できません' },
+          { error: 'メール送信設定（EMAIL_WEBHOOK_URL または RESEND_API_KEY）が未設定のため送信できません' },
           { status: 503 },
         )
       }
