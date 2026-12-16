@@ -3,6 +3,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import { QRCodeSVG } from 'qrcode.react'
+import QuestionnaireDoneNavigation from '@/components/QuestionnaireDoneNavigation'
+import { useAuthUser } from '@/lib/authContext'
 import type { QuestionnaireFormData } from '@/types'
 import { usePostalAddress } from '@/lib/usePostalAddress'
 
@@ -177,6 +179,7 @@ function submittedName(response: Partial<Pick<FormData, 'lastName' | 'firstName'
 
 export default function QuestionnairePage() {
   const { id } = useParams<{ id: string }>()
+  const authUser = useAuthUser()
   const [step, setStep] = useState<Step>('intro')
   const [form, setForm] = useState(BLANK)
   const { input: lookupPostalAddress, cancel: cancelPostalLookup, addressLookupFailed } = usePostalAddress((update) =>
@@ -1590,6 +1593,7 @@ export default function QuestionnairePage() {
                 次の参加者の問診票を入力する
               </button>
             )}
+            <QuestionnaireDoneNavigation user={authUser} />
           </div>
         )}
       </div>
