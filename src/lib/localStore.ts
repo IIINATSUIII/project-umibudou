@@ -196,6 +196,33 @@ export async function updateReservation(
   })
 }
 
+export async function deleteReservation(
+  id: string,
+): Promise<'deleted' | 'not_found' | 'has_related_records'> {
+  return withStoreWriteLock(async () => {
+    const all = await getReservations()
+    const index = all.findIndex((row) => row.id === id)
+    if (index < 0) return 'not_found'
+
+    const [questionnaires, roster] = await Promise.all([getQuestionnaires(), getRoster()])
+    if (
+      questionnaires.some((item) => item.reservationId === id) ||
+      roster.some((item) => item.reservationId === id)
+    ) {
+      return 'has_related_records'
+    }
+
+    all.splice(index, 1)
+    await write('RESERVATIONS', all)
+    const emails = await getReservationEmails()
+    const remainingEmails = emails.filter((item) => item.reservationId !== id)
+    if (remainingEmails.length !== emails.length) {
+      await write('RESERVATION_EMAILS', remainingEmails)
+    }
+    return 'deleted'
+  })
+}
+
 // ─── Questionnaires ───────────────────────────────────────────
 
 export const getQuestionnaires = () =>

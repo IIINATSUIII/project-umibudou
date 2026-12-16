@@ -252,3 +252,10 @@ export function hasAnyPermission(
 ): boolean {
   return permissions.some((permission) => hasPermission(subject, permission))
 }
+
+/** 予約削除権限（オーナー・店長：staff.manage と reservations.write の両方を持つ役職）。 */
+export function canDeleteReservation(
+  subject: { role?: 'admin' | 'staff'; permissions?: readonly PermissionKey[] } | null | undefined,
+): boolean {
+  return hasPermission(subject, 'staff.manage') && hasPermission(subject, 'reservations.write')
+}

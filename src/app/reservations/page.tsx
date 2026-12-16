@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Plus } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import AppShell from '@/components/AppShell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -18,7 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import PermissionGuard from '@/components/PermissionGuard'
 import { useAuth, usePermission } from '@/lib/authContext'
 import { useReservationLists } from '@/lib/useReservationLists'
-import { fetchCustomers, patchReservation, addReservationShopContactLog, ApiRequestError } from '@/lib/api'
+import { fetchCustomers, patchReservation, deleteReservation, addReservationShopContactLog, ApiRequestError } from '@/lib/api'
 import { matchesCustomer, normalizeCustomerText } from '@/lib/customerSearch'
 import { getStatusName } from '@/lib/masters'
 import {
@@ -126,13 +126,15 @@ export default function ReservationsPage() {
 function ReservationsContent() {
   const user = useAuth()
   const canWriteReservations = usePermission('reservations.write')
+  const canManageStaff = usePermission('staff.manage')
+  const canDeleteReservations = canWriteReservations && canManageStaff
   const canReadQuestionnaires = usePermission('questionnaires.read')
   const canReadCustomers = usePermission('customers.read')
   const canReadRoster = usePermission('roster.read')
   const router = useRouter()
   const [actionError,setActionError]=useState('')
   const [successMessage, setSuccessMessage] = useState('')
-  const [pendingAction, setPendingAction] = useState<{ type: 'cancel' | 'reject'; reservation: Reservation } | null>(null)
+  const [pendingAction, setPendingAction] = useState<{ type: 'cancel' | 'reject' | 'delete'; reservation: Reservation } | null>(null)
   const [savingAction, setSavingAction] = useState(false)
   const actionTrigger = useRef<HTMLButtonElement>(null)
   const dateInput = useRef<HTMLInputElement>(null)
@@ -266,15 +268,22 @@ function ReservationsContent() {
   async function applyPendingAction() {
     if (!pendingAction || savingAction || !canWriteReservations) return
     const { type, reservation } = pendingAction
+    if (type === 'delete' && !canDeleteReservations) return
     setSavingAction(true)
     setActionError('')
     try {
-      const patch = type === 'cancel'
-        ? { status: cancelledReservationStatus(reservation) }
-        : { cancellationRequestStatus: 'rejected' as const }
-      await patchReservation(reservation.id, patch, reservation.updatedAt ?? '')
-      await reloadReservationsFresh()
-      toast.success(type === 'cancel' ? '予約をキャンセルしました' : 'キャンセル申請を却下しました')
+      if (type === 'delete') {
+        await deleteReservation(reservation.id)
+        await reloadReservationsFresh()
+        toast.success('予約を削除しました')
+      } else {
+        const patch = type === 'cancel'
+          ? { status: cancelledReservationStatus(reservation) }
+          : { cancellationRequestStatus: 'rejected' as const }
+        await patchReservation(reservation.id, patch, reservation.updatedAt ?? '')
+        await reloadReservationsFresh()
+        toast.success(type === 'cancel' ? '予約をキャンセルしました' : 'キャンセル申請を却下しました')
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : '保存できませんでした'
       setActionError(message)
@@ -815,6 +824,21 @@ function ReservationsContent() {
                           申請を却下
                         </Button>
                       )}
+                      {canDeleteReservations && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                          onClick={(event) => {
+                            actionTrigger.current = event.currentTarget
+                            setPendingAction({ type: 'delete', reservation: r })
+                          }}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>削除</span>
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -837,27 +861,40 @@ function ReservationsContent() {
           }}>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {pendingAction?.type === 'reject' ? 'キャンセル申請を却下しますか？' : '予約をキャンセルしますか？'}
+                {pendingAction?.type === 'delete'
+                  ? '予約を完全に削除しますか？'
+                  : pendingAction?.type === 'reject'
+                    ? 'キャンセル申請を却下しますか？'
+                    : '予約をキャンセルしますか？'}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {pendingAction?.reservation.guestName}様（{pendingAction?.reservation.diveDate}）。
-                {pendingAction?.type === 'reject'
-                  ? '予約はそのまま残ります。お客様へは電話などで事情をお伝えください。'
-                  : pendingAction && hasPendingCancellationRequest(pendingAction.reservation)
-                    ? 'お客様の申請を承認します。お客様へのキャンセル成立の連絡もお願いします。'
-                    : 'この予約をキャンセル状態に変更します。'}
+                {pendingAction?.type === 'delete'
+                  ? 'この操作は元に戻せません。問診票や名簿が紐付いている予約は削除できません（キャンセル処理をご利用ください）。'
+                  : pendingAction?.type === 'reject'
+                    ? '予約はそのまま残ります。お客様へは電話などで事情をお伝えください。'
+                    : pendingAction && hasPendingCancellationRequest(pendingAction.reservation)
+                      ? 'お客様の申請を承認します。お客様へのキャンセル成立の連絡もお願いします。'
+                      : 'この予約をキャンセル状態に変更します。'}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={savingAction}>戻る</AlertDialogCancel>
               <AlertDialogAction
                 disabled={savingAction}
+                className={pendingAction?.type === 'delete' ? 'bg-red-600 text-white hover:bg-red-700' : undefined}
                 onClick={(event) => {
                   event.preventDefault()
                   void applyPendingAction()
                 }}
               >
-                {savingAction ? '処理中…' : pendingAction?.type === 'reject' ? '申請を却下' : 'キャンセルを実行'}
+                {savingAction
+                  ? '処理中…'
+                  : pendingAction?.type === 'delete'
+                    ? '削除を実行'
+                    : pendingAction?.type === 'reject'
+                      ? '申請を却下'
+                      : 'キャンセルを実行'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

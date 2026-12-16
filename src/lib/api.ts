@@ -110,6 +110,18 @@ export async function createReservation(
   return body
 }
 
+export async function deleteReservation(id: string): Promise<void> {
+  const res = await fetch('/api/reservations', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new ApiRequestError(body?.error || '予約を削除できませんでした', res.status)
+  }
+}
+
 export async function patchReservation(
   id: string,
   delta: Partial<Reservation>,
