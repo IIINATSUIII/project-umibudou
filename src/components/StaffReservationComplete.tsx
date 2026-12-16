@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { QRCodeSVG } from 'qrcode.react'
-import { CheckCircle2, ClipboardList, Copy, Check, Plus, ArrowLeft } from 'lucide-react'
+import { CheckCircle2, ClipboardList, Copy, Check, Mail, Plus, ArrowLeft } from 'lucide-react'
 
 export type StaffCreatedReservation = {
   id: string
@@ -12,6 +12,7 @@ export type StaffCreatedReservation = {
   courseName: string
   guestName: string
   guestCount: number
+  guestEmail?: string
   questionnaireToken?: string
   questionnaireTokenExpiresAt?: string
 }
@@ -46,6 +47,9 @@ export default function StaffReservationComplete({
 }) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const [sendingEmail, setSendingEmail] = useState(false)
+  const [emailSent, setEmailSent] = useState(false)
+  const [emailError, setEmailError] = useState('')
   const [clientOrigin, setClientOrigin] = useState('')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -75,6 +79,35 @@ export default function StaffReservationComplete({
     ? `/questionnaire/${encodeURIComponent(reservation.questionnaireToken!)}`
     : ''
   const questionnaireUrl = origin && questionnairePath ? `${origin}${questionnairePath}` : ''
+  const hasGuestEmail = Boolean(reservation.guestEmail?.trim())
+
+  async function handleSendEmail() {
+    if (!hasGuestEmail || sendingEmail) return
+    setSendingEmail(true)
+    setEmailSent(false)
+    setEmailError('')
+    try {
+      const res = await fetch('/api/reservations/questionnaire-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: reservation.id }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setEmailError(
+          typeof data.error === 'string'
+            ? data.error
+            : '問診票URLメールの送信に失敗しました',
+        )
+        return
+      }
+      setEmailSent(true)
+    } catch {
+      setEmailError('通信エラーにより問診票URLメールを送信できませんでした')
+    } finally {
+      setSendingEmail(false)
+    }
+  }
 
   async function handleCopy() {
     if (!questionnaireUrl) return
@@ -155,6 +188,33 @@ export default function StaffReservationComplete({
                 <span>{copied ? 'URLをコピーしました' : '問診URLをコピー'}</span>
               </button>
             </div>
+            <button
+              type="button"
+              onClick={handleSendEmail}
+              disabled={!hasGuestEmail || sendingEmail}
+              className="w-full inline-flex items-center justify-center gap-1.5 border border-ocean-300 bg-white text-ocean-700 py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-ocean-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Mail className="h-4 w-4" />
+              <span>
+                {sendingEmail
+                  ? '送信中...'
+                  : emailSent
+                    ? '登録メールアドレスへ問診URLを送信しました'
+                    : hasGuestEmail
+                      ? '登録メールアドレスへ問診URLを送信'
+                      : '登録メールアドレス未入力のため送信不可'}
+              </span>
+            </button>
+            {emailSent && (
+              <p role="status" className="text-xs text-emerald-700">
+                登録されたメールアドレスへ問診票URLを送信しました。
+              </p>
+            )}
+            {emailError && (
+              <p role="alert" className="text-xs text-red-600">
+                {emailError}
+              </p>
+            )}
             {copyError && (
               <p role="alert" className="text-xs text-red-600">
                 {copyError}
