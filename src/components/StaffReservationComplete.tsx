@@ -15,6 +15,10 @@ export type StaffCreatedReservation = {
   guestEmail?: string
   questionnaireToken?: string
   questionnaireTokenExpiresAt?: string
+  questionnaireEmail?: {
+    sent: boolean
+    reason?: 'not_configured' | 'send_failed'
+  }
 }
 
 function isDiveDateExpired(diveDate: string, now = Date.now()): boolean {
@@ -48,8 +52,14 @@ export default function StaffReservationComplete({
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
   const [sendingEmail, setSendingEmail] = useState(false)
-  const [emailSent, setEmailSent] = useState(false)
-  const [emailError, setEmailError] = useState('')
+  const [emailSent, setEmailSent] = useState(reservation.questionnaireEmail?.sent === true)
+  const [emailError, setEmailError] = useState(
+    reservation.questionnaireEmail?.sent === false
+      ? reservation.questionnaireEmail.reason === 'not_configured'
+        ? 'メール送信設定（RESEND_API_KEY / EMAIL_FROM）が未設定のため自動送信されませんでした。'
+        : '問診票URLメールの自動送信に失敗しました。下のボタンから再送信してください。'
+      : '',
+  )
   const [clientOrigin, setClientOrigin] = useState('')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -199,7 +209,7 @@ export default function StaffReservationComplete({
                 {sendingEmail
                   ? '送信中...'
                   : emailSent
-                    ? '登録メールアドレスへ問診URLを送信しました'
+                    ? '登録メールアドレスへ問診URLを再送信'
                     : hasGuestEmail
                       ? '登録メールアドレスへ問診URLを送信'
                       : '登録メールアドレス未入力のため送信不可'}
