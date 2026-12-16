@@ -64,9 +64,13 @@ SESSION_SECRET=replace_with_random_hex
 # STAFF_CREDENTIALSからDBへ移行する最初の管理者
 STAFF_ADMIN_EMAIL=admin@okidive.com
 
-# スタッフ登録完了メール（Resend）
+# メール送信（本番推奨: クライアント独自ドメイン認証済みの Resend）
 RESEND_API_KEY=re_your_api_key
 EMAIL_FROM=沖ダイブ・パートナー <noreply@example.com>
+# 任意: 返信先・店舗名・問い合わせ先（メール本文フッターに表示）
+# EMAIL_REPLY_TO=info@example.com
+# SHOP_NAME=沖ダイブ・パートナー
+# SHOP_CONTACT_INFO=TEL 098-000-0000 / info@example.com
 APP_BASE_URL=http://127.0.0.1:3030
 ```
 
