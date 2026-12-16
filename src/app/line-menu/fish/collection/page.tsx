@@ -6,6 +6,10 @@ import { SPECIES, cautionFor } from '@/lib/fish/classify'
 import { buildProgress, sortNewestFirst, type CollectionEntry } from '@/lib/fish/collection'
 import { CollectionStore, isCollectionSupported } from '@/lib/fish/collectionStore'
 import SpriteChooser from '../SpriteChooser'
+import SpeciesFilterInput from '../SpeciesFilterInput'
+import { filterSpecies } from '@/lib/fish/speciesSearch'
+
+const SPECIES_BY_NAME = [...SPECIES].sort((a, b) => a.ja.localeCompare(b.ja, 'ja'))
 
 type Tab = 'zukan' | 'album'
 
@@ -31,6 +35,10 @@ export default function FishCollectionPage() {
   const [confirmingClear, setConfirmingClear] = useState(false)
   // 水槽で泳ぐ姿を選び直している最中か
   const [choosingLook, setChoosingLook] = useState(false)
+  // 魚の種類を直している最中か（'' = わからない、数字 = 選んだ魚）
+  const [editingSpecies, setEditingSpecies] = useState<string | null>(null)
+  const [speciesQuery, setSpeciesQuery] = useState('')
+  const [savingSpecies, setSavingSpecies] = useState(false)
   const [notice, setNotice] = useState('')
   // IndexedDB が使えるかは、ブラウザで表示したあとに調べる（サーバーが作る最初の画面と食い違わないように）
   const [supported, setSupported] = useState<boolean | null>(null)
@@ -63,6 +71,8 @@ export default function FishCollectionPage() {
   // 別の写真を選んだら、姿の選び直しはやめる
   useEffect(() => {
     setChoosingLook(false)
+    setEditingSpecies(null)
+    setSpeciesQuery('')
     setNotice('')
   }, [selected?.id])
 
@@ -88,6 +98,25 @@ export default function FishCollectionPage() {
       await reload()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '変更できませんでした。')
+    }
+  }
+
+  // 魚の種類を直す。写真・水槽での姿・育てた成長はそのまま残る
+  async function changeSpecies(entry: CollectionEntry, value: string) {
+    if (savingSpecies) return
+    const speciesId = value === '' ? null : Number(value)
+    setSavingSpecies(true)
+    try {
+      await store.current?.setSpecies(entry.id, speciesId)
+      setEditingSpecies(null)
+      setSpeciesQuery('')
+      setNotice(`魚の種類を「${speciesName(speciesId)}」に直しました。`)
+      setSelected({ ...entry, speciesId, source: 'manual' })
+      await reload()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '変更できませんでした。')
+    } finally {
+      setSavingSpecies(false)
     }
   }
 
@@ -233,7 +262,32 @@ export default function FishCollectionPage() {
                   {new Date(selected.createdAt).toLocaleString('ja-JP')} に追加・{selected.source === 'ai' ? '判定の結果から' : '自分で選んだ魚'}
                   {selected.speciesId !== null && ` ・この魚の写真 ${speciesEntries(selected.speciesId).length}枚`}
                 </p>
-                {choosingLook ? (
+                {editingSpecies !== null ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3" data-testid="species-editor">
+                    <SpeciesFilterInput value={speciesQuery} onChange={setSpeciesQuery} matchCount={filterSpecies(SPECIES_BY_NAME, speciesQuery).length} />
+                    <label className="block text-sm font-medium text-slate-700">
+                      正しい魚
+                      <select value={editingSpecies} onChange={(event) => setEditingSpecies(event.target.value)} data-testid="species-select"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-base">
+                        <option value="">わからない・この中にいない</option>
+                        {filterSpecies(SPECIES_BY_NAME, speciesQuery).map((species) => (
+                          <option key={species.id} value={species.id}>{species.ja}</option>
+                        ))}
+                        {editingSpecies !== '' && !filterSpecies(SPECIES_BY_NAME, speciesQuery).some((species) => String(species.id) === editingSpecies) && (
+                          <option value={editingSpecies}>{speciesName(Number(editingSpecies))}</option>
+                        )}
+                      </select>
+                    </label>
+                    <p className="text-xs text-slate-500">写真・水槽での姿・育てた成長は、そのまま残ります。</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => { setEditingSpecies(null); setSpeciesQuery('') }}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">やめる</button>
+                      <button type="button" onClick={() => void changeSpecies(selected, editingSpecies)} data-testid="species-save"
+                        disabled={savingSpecies || editingSpecies === (selected.speciesId === null ? '' : String(selected.speciesId))}
+                        className="rounded-xl bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60">この魚にする</button>
+                    </div>
+                  </div>
+                ) : choosingLook ? (
                   <div className="mt-3">
                     <SpriteChooser
                       photo={selected.photo}
@@ -245,10 +299,16 @@ export default function FishCollectionPage() {
                     />
                   </div>
                 ) : (
-                  <button type="button" onClick={() => { setChoosingLook(true); setNotice('') }} data-testid="choose-look"
-                    className="mt-3 w-full rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-100">
-                    🐠 水槽での姿を選ぶ
-                  </button>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => { setEditingSpecies(selected.speciesId === null ? '' : String(selected.speciesId)); setNotice('') }} data-testid="edit-species"
+                      className="rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-100">
+                      ✏️ 魚の種類を直す
+                    </button>
+                    <button type="button" onClick={() => { setChoosingLook(true); setNotice('') }} data-testid="choose-look"
+                      className="rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-100">
+                      🐠 水槽での姿を選ぶ
+                    </button>
+                  </div>
                 )}
                 {notice && <p role="status" className="mt-2 text-xs text-emerald-700">{notice}</p>}
                 <div className="mt-3 grid grid-cols-2 gap-2">
