@@ -1,5 +1,5 @@
 import { NextRequest, type NextResponse } from 'next/server'
-import { requirePermission, staffJson } from '@/lib/staffAuth'
+import { requirePermission, staffJson, requireAnyPermission } from '@/lib/staffAuth'
 import { hasPermission } from '@/lib/permissions'
 import { createHash } from 'crypto'
 import { DataStoreError, store, USE_POSTGRES } from '@/lib/dataStore'
@@ -104,7 +104,12 @@ function toPostgresQuestionnaireForm(body: Record<string, unknown>):
 
 /** GET /api/questionnaires?q=... — 条件を指定して問診票を検索 */
 export async function GET(req: NextRequest) {
-  const auth = await requirePermission(req, 'questionnaires.read')
+  // 顧客詳細のダイブ履歴は、顧客と予約のつながり（顧客ID・予約ID）だけを読む。健康情報を含まないため、
+  // 顧客台帳の閲覧権限でも読めるようにする（Issue #236）。問診の一覧・1件の取得は、問診の閲覧権限が必要。
+  const linksOnly = req.nextUrl.searchParams.has('customerId') && !req.nextUrl.searchParams.has('id')
+  const auth = linksOnly
+    ? await requireAnyPermission(req, ['customers.read', 'questionnaires.read'])
+    : await requirePermission(req, 'questionnaires.read')
   if (!auth.ok) return auth.response
 
   try {
