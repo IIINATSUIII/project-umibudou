@@ -148,4 +148,64 @@ describe('問診票メール送信 API（スタッフ問診URL送信 / 問診完
     expect(res.status).toBe(404)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
+
+  it('POST /api/public/questionnaires/receipt-email は期限切れQRを 410 で拒否しメールを送信しない', async () => {
+    mocks.getQuestionnaires.mockResolvedValue([
+      {
+        id: 'Q-200',
+        reservationId: 'R-100',
+        lastName: '沖縄',
+        firstName: '太郎',
+        email: 'q-taro@example.com',
+        qrToken: QR_TOKEN,
+        qrExpiresAt: '2020-01-01T00:00:00.000Z',
+        submissionState: 'submitted',
+      },
+    ])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const req = new NextRequest('http://localhost/api/public/questionnaires/receipt-email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        reservationToken: RESERVATION_TOKEN,
+        questionnaireId: 'Q-200',
+        qrToken: QR_TOKEN,
+      }),
+    })
+
+    const res = await sendPublicReceiptEmail(req)
+    expect(res.status).toBe(410)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('POST /api/public/questionnaires/receipt-email はキャンセル済み予約を 404 で拒否しメールを送信しない', async () => {
+    mocks.getReservations.mockResolvedValue([
+      {
+        id: 'R-100',
+        diveDate: '2099-07-15',
+        timeSlot: 'morning',
+        courseName: '青の洞窟体験ダイビング',
+        guestName: '沖縄 太郎',
+        guestEmail: 'taro@example.com',
+        guestCount: 2,
+        status: 'STS-04',
+        questionnaireToken: RESERVATION_TOKEN,
+        questionnaireTokenExpiresAt: '2099-07-15T15:00:00.000Z',
+      },
+    ])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const req = new NextRequest('http://localhost/api/public/questionnaires/receipt-email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        reservationToken: RESERVATION_TOKEN,
+        questionnaireId: 'Q-200',
+        qrToken: QR_TOKEN,
+      }),
+    })
+
+    const res = await sendPublicReceiptEmail(req)
+    expect(res.status).toBe(404)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
 })

@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { store } from '@/lib/dataStore'
 import { isActiveParticipantQuestionnaire } from '@/lib/questionnaireCompletion'
+import { isReservationActive } from '@/lib/questionnaireToken'
 import { resolveEmailBaseUrl, sendQuestionnaireCompletionEmail } from '@/lib/questionnaireEmail'
 
 export const dynamic = 'force-dynamic'
@@ -71,8 +72,13 @@ export async function POST(req: NextRequest) {
     const reservation =
       matchedByReservationToken ??
       (questionnaire ? reservations.find((item) => item.id === questionnaire.reservationId) : undefined)
-    if (!reservation || !questionnaire) {
+    if (!reservation || !questionnaire || !isReservationActive(reservation)) {
       return publicJson({ error: '該当する問診票が見つかりませんでした' }, 404)
+    }
+
+    const qrExpiryMs = questionnaire.qrExpiresAt ? Date.parse(questionnaire.qrExpiresAt) : Number.NaN
+    if (!Number.isFinite(qrExpiryMs) || qrExpiryMs <= Date.now()) {
+      return publicJson({ error: '受付QRの有効期限が切れているため送信できません' }, 410)
     }
 
     const recipientEmail = questionnaire.email?.trim() ?? ''
