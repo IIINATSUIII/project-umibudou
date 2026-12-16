@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Navigation from '@/components/Navigation'
 import RoleManager from '@/components/RoleManager'
+import StaffRegistrationUrlCard from '@/components/StaffRegistrationUrlCard'
 import { useAuthRefresh, useAuthUser } from '@/lib/authContext'
 import {
   DEFAULT_STAFF_ROLE_ID,
@@ -232,6 +233,8 @@ export default function StaffPage() {
                 {message}
               </p>
             )}
+
+            <StaffRegistrationUrlCard />
 
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="mb-1 font-semibold text-slate-800">承認待ち（{pending.length}件）</h2>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { login } from '@/lib/auth'
 import { DEFAULT_STAFF_ROLE_ID, type PublicRoleOption } from '@/lib/permissions'
-import { staffLoginDestination } from '@/lib/staffLoginDestination'
+import { resolveLoginMode, staffLoginDestination } from '@/lib/staffLoginDestination'
 
 export default function LoginPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -22,6 +22,9 @@ export default function LoginPage() {
 
   // 登録画面で選択できる希望役職一覧と、最初のオーナー用の初期設定コード欄を出すかを取得する。
   useEffect(() => {
+    if (resolveLoginMode(window.location.search) === 'register') {
+      setMode('register')
+    }
     fetch('/api/auth/register', { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : null)
       .then((data) => {
