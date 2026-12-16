@@ -208,4 +208,34 @@ describe('問診票メール送信 API（スタッフ問診URL送信 / 問診完
     expect(res.status).toBe(404)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
+
+  it('EMAIL_WEBHOOK_URL と EMAIL_WEBHOOK_SECRET が設定されていれば GAS Webhook 経由で送信する', async () => {
+    vi.stubEnv('RESEND_API_KEY', '')
+    vi.stubEnv('EMAIL_FROM', '')
+    vi.stubEnv('EMAIL_WEBHOOK_URL', 'https://script.google.com/macros/s/test-deploy/exec')
+    vi.stubEnv('EMAIL_WEBHOOK_SECRET', 'gas-shared-secret-value')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    )
+    const token = await createSessionToken('owner@example.com', { role: 'admin' })
+    const req = new NextRequest('http://localhost/api/reservations/questionnaire-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE}=${token}`,
+      },
+      body: JSON.stringify({ id: 'R-100' }),
+    })
+
+    const res = await sendStaffQuestionnaireUrlEmail(req)
+    expect(res.status).toBe(200)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe('https://script.google.com/macros/s/test-deploy/exec')
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(sentBody.secret).toBe('gas-shared-secret-value')
+    expect(sentBody.to).toBe('taro@example.com')
+    expect(sentBody.text).toContain(
+      `https://project-umibudou-mu.vercel.app/questionnaire/${RESERVATION_TOKEN}`,
+    )
+  })
 })

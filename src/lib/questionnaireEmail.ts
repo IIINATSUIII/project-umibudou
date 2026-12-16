@@ -1,5 +1,5 @@
 export type QuestionnaireEmailResult =
-  | { sent: true; provider: 'resend' }
+  | { sent: true; provider: 'resend' | 'webhook' }
   | { sent: false; reason: 'not_configured' | 'send_failed' }
 
 type QuestionnaireUrlEmailInput = {
@@ -40,13 +40,64 @@ export function resolveEmailBaseUrl(requestOrigin?: string | null): string {
   return ''
 }
 
-async function sendViaResend(payload: {
+async function sendViaWebhook(payload: {
+  webhookUrl: string
+  secret: string
   to: string
   subject: string
   text: string
   html: string
   logLabel: string
 }): Promise<QuestionnaireEmailResult> {
+  try {
+    const response = await fetch(payload.webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        secret: payload.secret,
+        to: payload.to,
+        subject: payload.subject,
+        text: payload.text,
+        html: payload.html,
+        senderName: '沖ダイブ・パートナー',
+      }),
+      signal: AbortSignal.timeout(15_000),
+    })
+
+    if (!response.ok) {
+      console.error(`[${payload.logLabel}] webhook rejected message`, { status: response.status })
+      return { sent: false, reason: 'send_failed' }
+    }
+    const data: unknown = await response.json().catch(() => null)
+    if (!data || typeof data !== 'object' || (data as { ok?: unknown }).ok !== true) {
+      console.error(`[${payload.logLabel}] webhook returned unsuccessful payload`)
+      return { sent: false, reason: 'send_failed' }
+    }
+    return { sent: true, provider: 'webhook' }
+  } catch (error) {
+    console.error(
+      `[${payload.logLabel}] webhook request failed`,
+      error instanceof Error ? error.message : 'unknown error',
+    )
+    return { sent: false, reason: 'send_failed' }
+  }
+}
+
+async function sendEmail(payload: {
+  to: string
+  subject: string
+  text: string
+  html: string
+  logLabel: string
+}): Promise<QuestionnaireEmailResult> {
+  const webhookUrl = process.env.EMAIL_WEBHOOK_URL?.trim()
+  const webhookSecret = process.env.EMAIL_WEBHOOK_SECRET?.trim()
+  if (webhookUrl && webhookSecret && /^https:\/\//i.test(webhookUrl)) {
+    return sendViaWebhook({ ...payload, webhookUrl, secret: webhookSecret })
+  }
+
   const apiKey = process.env.RESEND_API_KEY?.trim()
   const from = process.env.EMAIL_FROM?.trim()
   if (!apiKey || !from) return { sent: false, reason: 'not_configured' }
@@ -122,7 +173,7 @@ export async function sendQuestionnaireUrlEmail(
     <p>ご不明な点がありましたらショップまでお問い合わせください。</p>
   `
 
-  return sendViaResend({
+  return sendEmail({
     to: input.to,
     subject,
     text,
@@ -177,7 +228,7 @@ export async function sendQuestionnaireCompletionEmail(
     <p>※ 本メールには健康状態などの回答内容は記載していません。</p>
   `
 
-  return sendViaResend({
+  return sendEmail({
     to: input.to,
     subject,
     text: textLines.join('\n'),
