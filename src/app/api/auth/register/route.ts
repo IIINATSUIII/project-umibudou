@@ -15,6 +15,7 @@ import {
   registerInitialAdmin,
   registerStaffAccount,
   validateStaffPassword,
+  PASSWORD_MIN_LENGTH,
 } from '@/lib/staffAccounts'
 
 export const dynamic = 'force-dynamic'
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   if (!hasStaffDatabase()) return staffJson({ error: '現在アカウント登録を利用できません' }, { status: 503 })
   if (!isValidStaffEmail(email)) return staffJson({ error: 'メールアドレスを正しく入力してください' }, { status: 400 })
   if (!isValidDisplayName(displayName)) return staffJson({ error: '氏名を入力してください' }, { status: 400 })
-  if (!validateStaffPassword(password)) return staffJson({ error: 'パスワードは5文字以上256文字以内で入力してください' }, { status: 400 })
+  if (!validateStaffPassword(password)) return staffJson({ error: `パスワードは${PASSWORD_MIN_LENGTH}文字以上256文字以内で入力してください` }, { status: 400 })
   if (password !== confirmation) return staffJson({ error: 'パスワード確認が一致しません' }, { status: 400 })
 
   // 正しい初期設定コードは回数制限の対象外にする。登録スパムで全体の上限が埋まっても、

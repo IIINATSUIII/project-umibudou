@@ -26,6 +26,7 @@ import {
   OWNER_ROLE_ID,
 } from '@/lib/permissions'
 import { clearLoginFailures, isLoginRateLimited, recordLoginFailure } from '@/lib/loginRateLimit'
+import { registrationClientKey } from '@/lib/registerRateLimit'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -118,7 +119,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    if (process.env.NODE_ENV !== 'test' && isLoginRateLimited(email)) {
+    // 送信元IPは信頼できる環境（Vercel）でだけ使う。それ以外はメールアドレス単位で制限する
+    const client = registrationClientKey(req)
+    if (process.env.NODE_ENV !== 'test' && isLoginRateLimited(email, client)) {
       return staffJson({ error: '試行回数が多すぎます。しばらく待ってから再度お試しください' }, { status: 429 })
     }
     const user = await authenticateStaff(email, password)
@@ -130,7 +133,7 @@ export async function POST(req: NextRequest) {
       )
     }
     if (!user) {
-      if (process.env.NODE_ENV !== 'test') recordLoginFailure(email)
+      if (process.env.NODE_ENV !== 'test') recordLoginFailure(email, client)
       return staffJson(
         { error: 'メールアドレスまたはパスワードが正しくありません' },
         { status: 401 }
